@@ -4,6 +4,7 @@
 // 在天空背景中合成纬向渐变、方向散射、太阳盘与云雾。
 
 #include "scene_fog.glsl"
+#include "sky_clouds.glsl"
 #include "solar_disk.glsl"
 
 // 先做深度测试，可跳过已被近处几何遮挡的天空和椭球相交计算。
@@ -34,9 +35,7 @@ void main() {
     color += sunlight * vec3(1.0, 0.97, 0.86) * sunVisibility *
         (2.8 * disk + 0.18 * miePhase(sunCosine, 0.91));
 
-    // 背景没有实际表面交点，分别给贴地浮雾和高空云设定路径上限。
-    // 云雾在日盘和光晕之后混合，因此能同时遮蔽二者。
+    color = compositeSkyClouds(color, ray, sun, sunlight);
     const float skyMistDistance = 1600.0;
-    const float skyCloudDistance = 16500.0;
-    outColor = vec4(applySceneFog(color, sceneMistAt(ray, skyMistDistance, skyCloudDistance)), 1.0);
+    outColor = vec4(applySceneFog(color, sceneMistAt(ray, skyMistDistance)), 1.0);
 }

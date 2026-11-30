@@ -9,6 +9,7 @@ layout(location = 2) in vec4 fragVertexColor;
 layout(location = 3) in vec3 fragWorldPosition;
 
 #include "scene_fog.glsl"
+#include "sky_clouds.glsl"
 #include "effect_lighting.glsl"
 #include "sun_shadow.glsl"
 
@@ -96,7 +97,8 @@ void main() {
         if (coverage <= 0.0 || coverage < material.waterFlow.x) discard;
     }
     // 金属度在这里调节漫反射和镜面权重。waterSurface 在此材质中复用为自发光 RGB 和强度。
-    float sunlightVisibility = sunVisibility(fragWorldPosition, shadowNormal);
+    float sunlightVisibility = sunVisibility(fragWorldPosition, shadowNormal) *
+        skyCloudSunTransmission(fragWorldPosition);
     vec3 pointLight = effectPointLighting(fragWorldPosition, normal);
     vec3 litColor = baseColor.rgb * (ambientLight + diffuseLight * diffuseFactor * sunlightVisibility + pointLight) *
         (1.0 - metallic * 0.35);

@@ -24,7 +24,8 @@ namespace VulkCore {
 
 namespace renderer_detail {
 
-constexpr std::uint32_t kMaterialImageBindingCount = 10;
+constexpr std::uint32_t kMaterialImageBindingCount = 11;
+constexpr std::uint32_t kSkyCloudFieldsBinding = 12;
 constexpr std::uint32_t kSunShadowBinding = 10;
 constexpr std::uint32_t kTerrainRoadBinding = 11;
 constexpr std::uint32_t kShadowBlendFlag = 1u << 30;

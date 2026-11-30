@@ -1,11 +1,6 @@
-// 场景雾与云的共享实现。相机、片元使用归一化场景空间，云雾和距离参数使用原始单位。
+// 距离雾与贴地浮雾。相机、片元使用归一化场景空间，雾参数使用原始单位。
 #include "scene_frame.glsl"
 #include "daylight_atmosphere.glsl"
-
-// 撤销场景归一化中的平移和统一缩放，以便与 CPU 布置的云雾中心比较。
-vec3 daylightWorldPosition(vec3 scenePosition) {
-    return (scenePosition - ubo.model[3].xyz) / max(ubo.cameraPosition.w, 1e-8);
-}
 
 float mistHash(vec2 cell) {
     vec3 p = fract(vec3(cell.xyx) * 0.1031);
@@ -61,27 +56,9 @@ float floatingMistOpacity(vec3 camera, vec3 direction, float distance) {
     return (1.0 - transmission) * smoothstep(65.0, 120.0, distance);
 }
 
-float cloudMistOpacity(vec3 camera, vec3 direction, float distance) {
-    int count = int(ubo.cloudMist.x);
-    if (count == 0) return 0.0;
-    // 如果视线段完全在云层高度范围之外，就跳过逐椭球的相交计算。
-    float endHeight = camera.y + direction.y * distance;
-    if (max(camera.y, endHeight) <= ubo.cloudMist.y || min(camera.y, endHeight) >= ubo.cloudMist.z) return 0.0;
-
-    vec2 drift = ubo.daylight.y * vec2(0.014, -0.006);
-    float transmission = 1.0;
-    for (int i = 0; i < count; ++i) {
-        float opacity = mistPuffOpacity(camera, direction, distance, ubo.cloudCenters[i], ubo.cloudInverseRadii[i], drift);
-        transmission *= 1.0 - opacity;
-    }
-    return 1.0 - transmission;
-}
-
-vec4 sceneMistAt(vec3 direction, float floatingMistDistance, float cloudDistance) {
+vec4 sceneMistAt(vec3 direction, float distance) {
     vec3 camera = daylightWorldPosition(ubo.cameraPosition.xyz);
-    float mist = floatingMistOpacity(camera, direction, floatingMistDistance);
-    float cloud = cloudMistOpacity(camera, direction, cloudDistance);
-    return vec4(vec3(0.76, 0.84, 0.86), 1.0 - (1.0 - mist) * (1.0 - cloud));
+    return vec4(vec3(0.76, 0.84, 0.86), floatingMistOpacity(camera, direction, distance));
 }
 
 vec4 distanceFogAt(vec3 direction, float distance, bool terrainFallback) {
@@ -120,7 +97,7 @@ vec4 sceneFogAt(vec3 position, bool terrainFallback) {
     float distance = normalizedDistance / max(ubo.cameraPosition.w, 1e-8);
     vec3 direction = ray / normalizedDistance;
     vec4 haze = distanceFogAt(direction, distance, terrainFallback);
-    vec4 mist = sceneMistAt(direction, distance, distance);
+    vec4 mist = sceneMistAt(direction, distance);
     if (mist.a <= 0.0) return haze;
 
     // 将浮雾叠在距离雾前面。按覆盖率合成后除以总覆盖率，得到供 mix 使用的非预乘颜色。

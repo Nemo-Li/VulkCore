@@ -21,13 +21,11 @@ layout(set = 0, binding = VULKCORE_SCENE_FRAME_BINDING) uniform UniformBufferObj
     vec4 distanceFogParams;
     vec4 distanceFogHorizon;
     vec4 distanceFogUpper;
-    vec4 daylight; // x 启用晴天散射，y 为云的时间（秒），zw 保留。
+    vec4 daylight; // x 启用晴天散射，y 云的时间（秒），z 启用云纹理，w 保留。
     vec4 floatingMist; // x 数量，y 全局浓度，z 时间，w 保留。
     vec4 mistCenters[16]; // xyz 椭球中心，w 单团密度。
     vec4 mistInverseRadii[16]; // xyz 三轴半径的倒数，w 噪声种子。
-    vec4 cloudMist; // x 数量，yz 合并后的最低和最高边界，w 保留。
-    vec4 cloudCenters[16];
-    vec4 cloudInverseRadii[16];
+    vec4 reservedCloudPuffs[33]; // 保留旧版云团占用的位置，使后续字段偏移不变。
     mat4 sunShadowMatrices[3];
     vec4 sunShadowParams; // xy 视空间分界，z 单级分辨率，w 启用标记。
     vec4 sunShadowBias;
@@ -36,5 +34,10 @@ layout(set = 0, binding = VULKCORE_SCENE_FRAME_BINDING) uniform UniformBufferObj
     vec4 effectLightPosition[8];
     vec4 effectLightColor[8];
 } ubo;
+
+// 撤销场景归一化中的平移和统一缩放，供世界空间的云和雾使用。
+vec3 daylightWorldPosition(vec3 scenePosition) {
+    return (scenePosition - ubo.model[3].xyz) / max(ubo.cameraPosition.w, 1e-8);
+}
 
 #endif

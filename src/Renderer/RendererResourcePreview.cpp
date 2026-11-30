@@ -276,11 +276,13 @@ void Renderer::createResourcePreviewBuffers() {
             const VkDescriptorBufferInfo uniform{preview.uniforms[frame]->handle(), 0, sizeof(UniformBufferObject)};
             const VkDescriptorImageInfo whiteDepth{preview.fallback->sampler(), preview.fallback->imageView(),
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-            std::array<VkWriteDescriptorSet, 2 + kPreviewTextureBindings.size()> writes{};
+            std::array<VkWriteDescriptorSet, 3 + kPreviewTextureBindings.size()> writes{};
             writes[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 0, 0, 1,
                 VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, nullptr, &uniform, nullptr};
-            writes.back() = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, kSunShadowBinding, 0, 1,
-                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &whiteDepth, nullptr, nullptr};
+            writes[writes.size() - 2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, kSunShadowBinding,
+                0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &whiteDepth, nullptr, nullptr};
+            writes.back() = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, kSkyCloudFieldsBinding,
+                0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &whiteDepth, nullptr, nullptr};
             for (std::size_t j = 0; j < images.size(); ++j) {
                 writes[j + 1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, kPreviewTextureBindings[j],
                     0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &images[j], nullptr, nullptr};

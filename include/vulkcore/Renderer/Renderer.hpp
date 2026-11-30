@@ -639,6 +639,7 @@ private:
     std::unique_ptr<Texture> fallbackTerrainLayers_;
     std::unordered_map<std::uint32_t, std::unique_ptr<Texture>> particleTextures_;
     std::unique_ptr<Texture> skyboxTexture_;
+    std::unique_ptr<Texture> skyCloudFields_;
     struct TerrainGrassResources {
         std::unique_ptr<Texture> bladeAlbedo;
         std::unique_ptr<Texture> crossAlbedo;

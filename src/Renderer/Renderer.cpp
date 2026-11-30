@@ -115,6 +115,7 @@ Renderer::~Renderer() {
     fallbackTerrainLayers_.reset();
     particleTextures_.clear();
     skyboxTexture_.reset();
+    skyCloudFields_.reset();
     terrainGrass_ = {};
     fallbackTexture_.reset();
     fallbackNormalTexture_.reset();
