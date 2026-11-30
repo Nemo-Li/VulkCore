@@ -12,6 +12,7 @@ layout(location = 5) flat in vec4 fragMapColor;
 layout(location = 6) flat in float fragCanopyBlend;
 
 #include "scene_fog.glsl"
+#include "sky_clouds.glsl"
 #include "effect_lighting.glsl"
 #include "meadow_shading.glsl"
 #include "sun_shadow.glsl"
@@ -97,7 +98,8 @@ void main() {
         }
 
         vec3 groundFacingNormal = dot(shadowNormal, normal) < 0.0 ? -shadowNormal : shadowNormal;
-        sunlight *= sunVisibility(fragWorldPosition, normalize(mix(normal, groundFacingNormal, 0.23)));
+        sunlight *= sunVisibility(fragWorldPosition, normalize(mix(normal, groundFacingNormal, 0.23))) *
+            skyCloudSunTransmission(fragWorldPosition);
         ambient += effectPointLighting(fragWorldPosition, normal);
         float diffuse = mix(0.25, 0.84, meadowDiffuse(facing));
         vec3 halfDirection = normalize(lightDirection + viewDirection);
@@ -127,7 +129,7 @@ void main() {
     float flowerDiffuse = smallYellowFlower
         ? mix(0.63, 0.98, smoothstep(0.20, 0.84, flowerFacing))
         : (flowerFacing < 0.32 ? 0.72 : (flowerFacing < 0.67 ? 0.91 : 1.12));
-    sunlight *= sunVisibility(fragWorldPosition, shadowNormal);
+    sunlight *= sunVisibility(fragWorldPosition, shadowNormal) * skyCloudSunTransmission(fragWorldPosition);
     vec3 lighting = ambient * 0.72 + sunlight * (flowerDiffuse + backLight + rim) +
         effectPointLighting(fragWorldPosition, normal);
     vec3 finalColor = albedo * lighting + vec3(0.045, 0.034, 0.004) * bladeHeight * backLight;

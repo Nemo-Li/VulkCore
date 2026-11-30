@@ -64,6 +64,8 @@ void Renderer::createDescriptorSetLayout() {
     bindings[kSunShadowBinding].binding = kSunShadowBinding;
     bindings[kTerrainRoadBinding] = {kTerrainRoadBinding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    bindings[kSkyCloudFieldsBinding] = bindings[6];
+    bindings[kSkyCloudFieldsBinding].binding = kSkyCloudFieldsBinding;
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;

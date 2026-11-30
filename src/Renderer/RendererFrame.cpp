@@ -489,7 +489,8 @@ void Renderer::recordCommandBuffer(
                 model.bounds.minimum, model.bounds.maximum);
             const auto center = placed ? (model.bounds.minimum + model.bounds.maximum) * 0.5f : glm::vec3(0.0f);
             const float distance = glm::distance(worldEye, glm::vec3(tree.transform * glm::vec4(center, 1.0f)));
-            const std::size_t lod = distance < kForestLod1Distance ? 0 : distance < kForestLod2Distance ? 1 : 2;
+            const std::size_t lod = tree.fixedLod.value_or(
+                distance < kForestLod1Distance ? 0 : distance < kForestLod2Distance ? 1 : 2);
             if (visible) ++lodCounts[lod];
             for (const auto& part : model.parts) {
                 const auto materialIndex = part.materialIndex;

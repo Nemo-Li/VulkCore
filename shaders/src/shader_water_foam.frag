@@ -49,7 +49,7 @@ void main() {
     // 取不透明快照的偏移色和镜像色进行混合。快照已包含场景雾，只给水面局部颜色施雾。
     vec3 refracted = texture(sceneColorTexture, clamp(screenUv + normal.xy * 0.03, vec2(0.001), vec2(0.999))).rgb;
     vec3 reflected = texture(sceneColorTexture, clamp(vec2(screenUv.x, 1.0 - screenUv.y) + normal.xy * 0.02, vec2(0.001), vec2(0.999))).rgb;
-    vec4 fog = sceneFogAt(fragWorldPosition);
+    AtmosphereSample fog = sceneFogAt(fragWorldPosition);
     water = mix(mix(applySceneFog(water, fog), refracted, 0.42), reflected, 0.18 + fresnel * 0.68);
 
     // 用未扰动的屏幕 UV 比较同一视线上的背景深度与水面深度。

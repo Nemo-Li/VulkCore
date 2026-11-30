@@ -30,15 +30,13 @@ struct UniformBufferObject {
     glm::vec4 distanceFogParams{0.0f}; // start, half distance, max opacity, enabled
     glm::vec4 distanceFogHorizon{0.0f}; // linear RGB
     glm::vec4 distanceFogUpper{0.0f}; // linear RGB
-    glm::vec4 daylight{0.0f}; // enabled, cloud time in seconds, reserved, reserved
+    glm::vec4 daylight{0.0f}; // daylight enabled, cloud time in seconds, cloud texture enabled, reserved
     static constexpr std::size_t kMaxFloatingMistPuffs = 16;
     glm::vec4 floatingMist{0.0f}; // count, opacity, time, reserved
     std::array<glm::vec4, kMaxFloatingMistPuffs> mistCenters{}; // world center, density
     std::array<glm::vec4, kMaxFloatingMistPuffs> mistInverseRadii{}; // xyz, noise seed
-    static constexpr std::size_t kMaxCloudPuffs = 16;
-    glm::vec4 cloudMist{0.0f}; // count, minimum height, maximum height, reserved
-    std::array<glm::vec4, kMaxCloudPuffs> cloudCenters{}; // world center, density
-    std::array<glm::vec4, kMaxCloudPuffs> cloudInverseRadii{}; // xyz, noise seed
+    // Keep the shared frame uniform offsets used by existing material shaders.
+    std::array<glm::vec4, 33> reservedCloudPuffs{};
     std::array<glm::mat4, 3> sunShadowMatrices{}; // normalized scene to cascade clip space
     glm::vec4 sunShadowParams{0.0f}; // two view-depth splits, atlas tile size, enabled
     glm::vec4 sunShadowBias{0.0f}; // comparison bias in normalized light depth for each cascade

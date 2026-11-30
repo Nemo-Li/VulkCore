@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "scene_fog.glsl"
+#include "sky_clouds.glsl"
 #include "effect_lighting.glsl"
 #include "sun_shadow.glsl"
 #include "terrain_rock.glsl"
@@ -150,6 +151,7 @@ void main() {
     vec3 lightDirection = normalize(ubo.sunLightDirection.xyz);
     float diffuse = max(dot(normal, lightDirection), 0.0);
     float visibility = mobileTerrain ? 1.0 : sunVisibility(fragWorldPosition, geometricNormal);
+    visibility *= skyCloudSunTransmission(fragWorldPosition);
     vec3 ambient = ubo.ambientLight.rgb * ubo.ambientLight.a;
     vec3 sunlight = ubo.sunLightColor.rgb * ubo.sunLightDirection.w * visibility;
     vec3 pointLight = effectPointLighting(fragWorldPosition, normal);
@@ -170,7 +172,7 @@ void main() {
             meadowCanopyAlbedo(grass.rgb) * canopyLight * canopy;
     }
     vec3 cameraRay = fragWorldPosition - ubo.cameraPosition.xyz;
-    vec4 fog = mobileTerrain
+    AtmosphereSample fog = mobileTerrain
         ? distanceFogAt(cameraRay / max(length(cameraRay), 1e-8), worldDistance, true)
         : sceneFogAt(fragWorldPosition, true);
     outColor = vec4(applySceneFog(groundColor * material.baseColor.rgb, fog), material.opacity);

@@ -4,6 +4,7 @@
 // 在天空背景中合成纬向渐变、方向散射、太阳盘与云雾。
 
 #include "scene_fog.glsl"
+#include "sky_clouds.glsl"
 #include "solar_disk.glsl"
 
 // 先做深度测试，可跳过已被近处几何遮挡的天空和椭球相交计算。
@@ -23,7 +24,11 @@ void main() {
     // 无云天空贴图沿经度颜色恒定。固定采样一列保留天顶到下方的纬度渐变，并消除经度接缝。
     float latitude = acos(clamp(ray.y, -1.0, 1.0)) / PI;
     vec3 palette = texture(skyboxTexture, vec2(0.5, latitude)).rgb;
-    vec3 color = palette + atmosphereInscatter(ray, sun, sunlight);
+    const float skyDistance = 48000.0;
+    // 天空贴图已经绘制了蓝天渐变，用固定权重叠加积分结果。
+    const float skyAtmosphereBlend = 0.35;
+    vec3 scattered = applySceneFog(palette, daylightAt(ray, 0.0, skyDistance));
+    vec3 color = mix(palette, scattered, skyAtmosphereBlend);
 
     // 单位方向之差的长度是球面弦长，随视线与太阳的夹角单调增加。
     // fwidth 估算一个像素内的弦长变化，以此软化日盘边缘并减轻锯齿。
@@ -34,9 +39,7 @@ void main() {
     color += sunlight * vec3(1.0, 0.97, 0.86) * sunVisibility *
         (2.8 * disk + 0.18 * miePhase(sunCosine, 0.91));
 
-    // 背景没有实际表面交点，分别给贴地浮雾和高空云设定路径上限。
-    // 云雾在日盘和光晕之后混合，因此能同时遮蔽二者。
+    color = compositeSkyClouds(color, ray, sun, sunlight);
     const float skyMistDistance = 1600.0;
-    const float skyCloudDistance = 16500.0;
-    outColor = vec4(applySceneFog(color, sceneMistAt(ray, skyMistDistance, skyCloudDistance)), 1.0);
+    outColor = vec4(applySceneFog(color, sceneMistAt(ray, skyMistDistance)), 1.0);
 }

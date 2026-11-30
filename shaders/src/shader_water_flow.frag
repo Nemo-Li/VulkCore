@@ -197,12 +197,12 @@ void main() {
     vec3 sceneRefraction = texture(sceneColorTexture, refractionUv).rgb;
     vec3 sceneReflection = texture(sceneColorTexture, reflectionUv).rgb;
     // 已含雾的快照直接参与混合。对本地水色施雾，并用透射率降低高光贡献。
-    vec4 fog = sceneFogAt(fragWorldPosition);
+    AtmosphereSample fog = sceneFogAt(fragWorldPosition);
     vec3 refractedColor = mix(applySceneFog(waterColor, fog), sceneRefraction, 0.48);
     vec3 reflectedColor = mix(applySceneFog(vec3(0.08, 0.3, 0.42), fog), sceneReflection, 0.78);
     waterColor = mix(refractedColor, reflectedColor, 0.2 + fresnel * 0.7);
     waterColor += specularLight * specular * mix(0.75, 1.15, metallic) * specularMapFactor *
-        (1.0 - fog.a) * sunlightVisibility;
+        fog.transmittance * sunlightVisibility;
 
     outColor = vec4(waterColor, (0.72 + fresnel * 0.2) * opacity);
 }

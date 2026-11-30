@@ -84,69 +84,6 @@ void fillFloatingMist(UniformBufferObject& ubo, const TerrainScene& terrain,
     }
 }
 
-void fillCloudMist(UniformBufferObject& ubo, float time, glm::mat4 cloudClip) {
-    struct Layer {
-        float height;
-        float cellSize;
-        float windSpeed;
-        float opacity;
-    };
-    constexpr std::array layers = {Layer{940.0f, 2200.0f, 13.0f, 0.95f},
-                                   Layer{1530.0f, 2800.0f, 19.0f, 0.58f}};
-    constexpr float maximumDistance = 15000.0f;
-    const glm::vec3 camera = (glm::vec3(ubo.cameraPosition) - glm::vec3(ubo.model[3])) / ubo.cameraPosition.w;
-    const glm::vec2 cameraXZ(camera.x, camera.z);
-
-    // Sky rays extend beyond the geometry clip planes. Keep the side planes
-    // and reject puffs entirely behind the camera.
-    for (int i = 0; i < 4; ++i) cloudClip[i][2] = 0.5f * cloudClip[i][3];
-
-    std::size_t count = 0;
-    float lowest = std::numeric_limits<float>::max();
-    float highest = std::numeric_limits<float>::lowest();
-    for (std::size_t layerIndex = 0; layerIndex < layers.size(); ++layerIndex) {
-        const Layer& layer = layers[layerIndex];
-        const glm::vec2 drift = glm::vec2(0.821f, 0.571f) * (time * layer.windSpeed);
-        const glm::vec2 localCamera = cameraXZ - drift;
-        const glm::ivec2 first(glm::floor((localCamera - maximumDistance) / layer.cellSize));
-        const glm::ivec2 last(glm::floor((localCamera + maximumDistance) / layer.cellSize));
-        std::vector<MistPuff> visible;
-        for (int z = first.y; z <= last.y; ++z) {
-            for (int x = first.x; x <= last.x; ++x) {
-                auto random = mistCellRandom(x + static_cast<int>(layerIndex) * 41, z);
-                if (random() < 0.28f) continue;
-                const float jitterX = random();
-                const float jitterZ = random();
-                const glm::vec2 position = (glm::vec2(x, z) + 0.18f +
-                    glm::vec2(jitterX, jitterZ) * 0.64f) * layer.cellSize + drift;
-                const glm::vec3 center(position.x, layer.height, position.y);
-                const float distance = glm::distance(camera, center);
-                const float fade = 1.0f - glm::smoothstep(8500.0f, maximumDistance, distance);
-                if (fade <= 0.0f) continue;
-
-                const float radiusX = layer.cellSize * std::lerp(0.36f, 0.57f, random());
-                const float radiusY = std::lerp(105.0f, 205.0f, random());
-                const float radiusZ = layer.cellSize * std::lerp(0.24f, 0.44f, random());
-                const glm::vec3 radii(radiusX, radiusY, radiusZ);
-                if (isOutsideVulkanFrustum(cloudClip, center - radii, center + radii)) continue;
-                visible.push_back({glm::vec4(center, fade * layer.opacity * std::lerp(0.62f, 1.0f, random())),
-                                   glm::vec4(1.0f / radii, random() * 51.0f), distance});
-            }
-        }
-        const std::size_t layerCount = std::min(visible.size(), ubo.cloudCenters.size() / layers.size());
-        sortNearestPuffs(visible, layerCount);
-        for (std::size_t i = 0; i < layerCount; ++i, ++count) {
-            const MistPuff& puff = visible[i];
-            ubo.cloudCenters[count] = puff.centerAndDensity;
-            ubo.cloudInverseRadii[count] = puff.inverseRadiiAndSeed;
-            const float radiusY = 1.0f / puff.inverseRadiiAndSeed.y;
-            lowest = std::min(lowest, layer.height - radiusY);
-            highest = std::max(highest, layer.height + radiusY);
-        }
-    }
-    if (count > 0) ubo.cloudMist = glm::vec4(static_cast<float>(count), lowest, highest, 0.0f);
-}
-
 } // namespace
 
 bool Renderer::importModelResource(
@@ -1336,6 +1273,20 @@ void Renderer::createDescriptorPool() {
 void Renderer::createDescriptorSets() {
     const uint32_t materialCount = static_cast<uint32_t>(meshData_.materials.size());
     const uint32_t descriptorSetCount = kMaxFramesInFlight * materialCount;
+    if (!skyCloudFields_) {
+        const auto cloudPath = defaultSkyboxPath().parent_path() / "sky_cloud_fields.png";
+        try {
+            skyCloudFields_ = std::make_unique<Texture>(*context_, cloudPath,
+                VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_REPEAT, TextureColorSpace::Linear);
+        } catch (const std::exception& error) {
+            std::cerr << "warning: failed to load cloud texture '" << cloudPath.string()
+                      << "': " << error.what() << '\n';
+        }
+    }
+    const Texture& cloudFields = skyCloudFields_ ? *skyCloudFields_ : *fallbackTexture_;
+    const VkDescriptorImageInfo cloudInfo{
+        cloudFields.sampler(), cloudFields.imageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+    };
     std::vector<VkDescriptorSetLayout> layouts(descriptorSetCount, descriptorSetLayout_);
 
     VkDescriptorSetAllocateInfo allocInfo{};
@@ -1433,6 +1384,10 @@ void Renderer::createDescriptorSets() {
             };
             const auto shadowInfo = sunShadowImageInfo(i);
             std::array<VkWriteDescriptorSet, kMaterialImageBindingCount> descriptorWrites{};
+            descriptorWrites[10] = {
+                VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, descriptorSets_[descriptorSetIndex],
+                kSkyCloudFieldsBinding, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &cloudInfo, nullptr, nullptr
+            };
             descriptorWrites[9] = {
                 VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, descriptorSets_[descriptorSetIndex],
                 kSunShadowBinding, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &shadowInfo, nullptr, nullptr
@@ -1537,7 +1492,9 @@ void Renderer::createDescriptorSets() {
         imageInfo.imageView = skyboxDescriptorTexture->imageView();
         imageInfo.sampler = skyboxDescriptorTexture->sampler();
 
-        std::array<VkWriteDescriptorSet, 2> writes{};
+        std::array<VkWriteDescriptorSet, 3> writes{};
+        writes[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, skyboxDescriptorSets_[frameIndex],
+            kSkyCloudFieldsBinding, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &cloudInfo, nullptr, nullptr};
         writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[0].dstSet = skyboxDescriptorSets_[frameIndex];
         writes[0].dstBinding = 0;
@@ -1861,7 +1818,7 @@ std::optional<glm::mat4> Renderer::updateUniformBuffer() {
     ubo.cameraPosition = glm::vec4(cameraPosition_, modelScale_);
     ubo.grassBladeWidthRange = glm::vec4(grassGrowth_.minimumBladeWidth, grassGrowth_.maximumBladeWidth, 0.0f, 0.0f);
     if (skyboxTexture_ != nullptr && skyboxEnabled_) {
-        ubo.daylight = glm::vec4(1.0f, weatherTime, 0.0f, 0.0f);
+        ubo.daylight = glm::vec4(1.0f, weatherTime, skyCloudFields_ ? 1.0f : 0.0f, 0.0f);
     }
     if (distanceFogSettings_.enabled) {
         const auto& fog = distanceFogSettings_;
@@ -1878,9 +1835,6 @@ std::optional<glm::mat4> Renderer::updateUniformBuffer() {
     }
 
     const glm::mat4 clipFromWorld = ubo.projection * ubo.view * ubo.model;
-    if (ubo.daylight.x > 0.0f) {
-        fillCloudMist(ubo, weatherTime, clipFromWorld);
-    }
     if (terrainScene_ && distanceFogSettings_.floatingMistOpacity > 0.0f) {
         fillFloatingMist(ubo, *terrainScene_, distanceFogSettings_.floatingMistOpacity, weatherTime, clipFromWorld);
     }
