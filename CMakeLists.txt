@@ -334,12 +334,18 @@ if(NOT TARGET yaml-cpp::yaml-cpp)
     vulkcore_fetch_yaml_cpp()
 endif()
 
+add_library(vulkcore_placement STATIC src/Terrain/ScenePlacement.cpp)
+set_target_properties(vulkcore_placement PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(vulkcore_placement PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(vulkcore_placement PUBLIC ${VULKCORE_GLM_TARGET} PRIVATE yaml-cpp::yaml-cpp)
+
 set(VULKCORE_RUNTIME_SOURCES
     src/Renderer/Buffer.cpp
     src/Renderer/ParticleSystem.cpp
     src/Renderer/Renderer.cpp
     src/Renderer/RendererFrame.cpp
     src/Renderer/RendererForest.cpp
+    src/Renderer/RendererPlacement.cpp
     src/Renderer/RendererModelViewer.cpp
     src/Renderer/HdrComposition.cpp
     src/Renderer/RendererPipelines.cpp
@@ -383,6 +389,7 @@ else()
     set(VULKCORE_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets")
     add_library(vulkcore_export STATIC src/Export/OhosExporter.cpp)
     target_include_directories(vulkcore_export PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(vulkcore_export PRIVATE vulkcore_placement)
     target_compile_definitions(vulkcore_export PRIVATE
         VULKCORE_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"
         VULKCORE_EXPORT_SHADER_DIR=\"${VULKCORE_SHADER_BINARY_DIR}\")
@@ -483,6 +490,7 @@ target_link_libraries(${VULKCORE_RUNTIME_TARGET}
     PRIVATE
         ${VULKCORE_ASSIMP_TARGET}
         yaml-cpp::yaml-cpp
+        vulkcore_placement
         vulkcore_imgui
         vulkcore_physics
 )
@@ -520,8 +528,12 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     target_link_libraries(vulkcore_surface_smoke PRIVATE Vulkan::Vulkan ${VULKCORE_GLM_TARGET})
     add_test(NAME vulkcore_surface_smoke COMMAND vulkcore_surface_smoke)
 
+    add_executable(vulkcore_placement_smoke tests/ScenePlacementSmoke.cpp)
+    target_link_libraries(vulkcore_placement_smoke PRIVATE vulkcore_placement)
+    add_test(NAME vulkcore_placement_smoke COMMAND vulkcore_placement_smoke)
+
     add_executable(vulkcore_export_smoke tests/OhosExportSmoke.cpp)
-    target_link_libraries(vulkcore_export_smoke PRIVATE vulkcore_export)
+    target_link_libraries(vulkcore_export_smoke PRIVATE vulkcore_export vulkcore_placement)
     add_dependencies(vulkcore_export_smoke VulkCoreShaders)
     add_test(NAME vulkcore_export_smoke COMMAND vulkcore_export_smoke)
     add_executable(vulkcore_physics_smoke

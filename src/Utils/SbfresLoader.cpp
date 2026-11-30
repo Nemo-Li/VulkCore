@@ -1093,7 +1093,8 @@ MeshData parseModel(
     const Binary& file,
     TexturePacks& textures,
     std::vector<SkeletalAnimationClip> animations,
-    std::string_view staticModelGroup
+    std::string_view staticModelGroup,
+    bool keepNativeLods
 ) {
     const auto modelCount = file.u16(0xbc);
     if (modelCount == 0 || modelCount > 1024) file.fail("invalid FMDL count");
@@ -1162,7 +1163,7 @@ MeshData parseModel(
                 boneStart,
                 shape,
                 result,
-                !staticModelGroup.empty()
+                keepNativeLods || !staticModelGroup.empty()
             );
             if (shape.hasBounds) {
                 addBounds(node, shape.boundsMinimum);
@@ -1390,7 +1391,8 @@ MeshData loadSbfresMesh(
     const std::filesystem::path& animationPath,
     bool includeEmbeddedAnimations,
     SbfresTextureArchive* previewTextures,
-    std::string_view staticModelGroup
+    std::string_view staticModelGroup,
+    bool keepNativeLods
 ) {
     const auto sidecarPath = texturePath.empty() ? findBfresTextureSidecar(modelPath) : texturePath;
     try {
@@ -1412,7 +1414,7 @@ MeshData loadSbfresMesh(
         } else if (includeEmbeddedAnimations) {
             animations = readSkeletalAnimations(model->file);
         }
-        auto result = parseModel(model->file, textures, std::move(animations), staticModelGroup);
+        auto result = parseModel(model->file, textures, std::move(animations), staticModelGroup, keepNativeLods);
         if (result.hierarchy.name.empty()) result.hierarchy.name = modelPath.stem().string();
         if (previewTextures) {
             auto archive = sidecar ? std::move(sidecar) : std::move(model);

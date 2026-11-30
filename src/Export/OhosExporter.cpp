@@ -1,4 +1,5 @@
 #include "vulkcore/Export/OhosExporter.hpp"
+#include "vulkcore/Terrain/ScenePlacement.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -101,9 +102,24 @@ public:
     ResourceCollector(fs::path source, fs::path scene, fs::path payload, fs::path output)
         : source_(std::move(source)), scene_(std::move(scene)), payload_(std::move(payload)), output_(std::move(output)) {}
 
+    std::string placements(const std::string& value) {
+        const auto input = scene_.parent_path() / fs::path(std::u8string(value.begin(), value.end()));
+        auto batches = loadScenePlacements(input);
+        const auto directory = payload_ / "scenes";
+        fs::create_directories(directory);
+        const fs::path name = "scene.placements.yml";
+        for (auto& batch : batches) {
+            const auto model = batch.model.generic_u8string();
+            const auto reference = path(std::string(model.begin(), model.end()), true, false, true);
+            batch.model = (directory / fs::path(std::u8string(reference.begin(), reference.end()))).lexically_normal();
+        }
+        saveScenePlacements(directory / name, batches);
+        return name.generic_string();
+    }
+
     std::string path(const std::string& value, bool sceneRelative, bool modelDirectory, bool bfresSidecar = false) {
         if (value.empty()) return value;
-        fs::path resolved(value);
+        fs::path resolved(std::u8string(value.begin(), value.end()));
         if (resolved.is_relative()) {
             const fs::path candidates[] = {
                 (sceneRelative ? scene_.parent_path() : source_) / resolved,
@@ -152,7 +168,8 @@ public:
                 target = modelDirectory ? exported / resolved.filename() : exported;
             }
         }
-        return (sceneRelative ? fs::path("..") / target : target).generic_string();
+        const auto reference = (sceneRelative ? fs::path("..") / target : target).generic_u8string();
+        return std::string(reference.begin(), reference.end());
     }
 private:
     fs::path source_, scene_, payload_, output_;
@@ -168,9 +185,10 @@ std::string rewriteScene(const std::string& input, ResourceCollector& collector,
         std::string key;
         tokens >> key;
         if (omitRoads && (key == "terrain_road" || key == "terrain_road_ochre_ratio")) continue;
+        const bool placements = key == "scene_placements";
         const bool forest = key == "forest_species";
         const bool model = key == "model_resource_path" || key == "player_model_resource" || forest;
-        const bool reference = model || key == "terrain_resource" || key == "water_resource" ||
+        const bool reference = placements || model || key == "terrain_resource" || key == "water_resource" ||
             key == "terrain_road_layout" || key == "realtime_effect";
         const bool material = key == "material";
         const bool textures = key == "material_textures";
@@ -191,7 +209,8 @@ std::string rewriteScene(const std::string& input, ResourceCollector& collector,
             for (std::size_t index = first + count; index-- > first;) {
                 auto& field = fields[index];
                 std::ostringstream encoded;
-                encoded << std::quoted(collector.path(field.value, reference, model && !forest, forest));
+                encoded << std::quoted(placements ? collector.placements(field.value) :
+                    collector.path(field.value, reference, model && !forest, forest));
                 line.replace(field.start, field.length, encoded.str());
             }
         }

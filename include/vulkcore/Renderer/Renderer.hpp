@@ -8,6 +8,7 @@
 #include <functional>
 #include <iosfwd>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -25,6 +26,7 @@
 #include "vulkcore/Renderer/ParticleSystem.hpp"
 #include "vulkcore/Renderer/Texture.hpp"
 #include "vulkcore/Terrain/Grass.hpp"
+#include "vulkcore/Terrain/ScenePlacement.hpp"
 #include "vulkcore/Terrain/RoadPaint.hpp"
 #include "vulkcore/Utils/SbfresLoader.hpp"
 
@@ -190,6 +192,13 @@ private:
     void updateTerrainEditorTool(const glm::mat4& clipFromScene, bool viewportHovered);
     bool movePlayerSpawn(const glm::vec2& position);
     std::optional<glm::vec3> terrainHitAtMouse(const glm::mat4& clipFromScene) const;
+    std::optional<glm::vec3> terrainHitAtScreen(const glm::mat4& clipFromScene, glm::vec2 screen) const;
+    void drawPlacementControls();
+    void updatePlacementTool(const glm::mat4& clipFromScene, bool overScene);
+    void processPlacementImports();
+    void selectPlacement(std::size_t index);
+    void applyPlacement(glm::vec2 center, bool reroll);
+    std::vector<PlacementFootprint> placementObstacles(std::optional<std::size_t> exclude);
     glm::vec3 updateGameEditorSelection(float deltaSeconds, bool viewportHovered);
     void drawGameSelectionOutline(const glm::mat4& clipFromScene);
     bool drawMiniMap(const glm::vec2& viewportOrigin, const glm::vec2& viewportSize);
@@ -259,6 +268,10 @@ private:
     void appendPlayerToScene();
     void appendGrassToScene(const TerrainScene& terrain);
     void buildForest(const TerrainScene& terrain);
+    std::size_t appendStaticModel(MeshData mesh);
+    std::size_t placementModel(const std::filesystem::path& path);
+    void refreshPlacementInstances();
+    void loadPlacementLayout(const std::filesystem::path& path);
     void updateGrassCoverage();
     void updatePlayerController(float deltaSeconds, bool viewportHovered);
     void updatePlayerCamera();
@@ -548,6 +561,13 @@ private:
     std::vector<ForestSpecies> forestSpecies_;
     std::vector<ForestModel> forestModels_;
     std::vector<ForestInstance> forestInstances_;
+    struct PlacedBatch {
+        PlacementBatch layout;
+        std::optional<std::size_t> modelIndex;
+    };
+    std::vector<PlacedBatch> placementBatches_;
+    std::map<std::filesystem::path, std::size_t> placementModels_;
+    std::vector<ForestInstance> placementInstances_;
     std::unique_ptr<TerrainScene> terrainScene_;
     RoadPaint roadPaint_;
     static constexpr float kDefaultOchreDirtRatio = 0.80f;
@@ -675,7 +695,22 @@ private:
     std::unique_ptr<EffectEditorView> effectEditorView_;
 #endif
 #ifndef VULKCORE_OHOS
-    enum class SceneEditTool { LocatePlayer, RoadBrush, SelectTransform };
+    enum class SceneEditTool { LocatePlayer, RoadBrush, SelectTransform, PlaceModels };
+    enum class PlacementClick { Select, SetCenter, MoveInstance };
+    PlacementClick placementClick_ = PlacementClick::Select;
+    std::optional<std::size_t> selectedPlacement_;
+    int placementInstanceIndex_ = 1;
+    int placementCount_ = 1;
+    float placementRadius_ = 25.0f;
+    float placementScale_ = 1.0f;
+    glm::vec2 placementCenter_{0.0f};
+    struct PendingPlacementImport {
+        std::filesystem::path path;
+        glm::vec2 screen;
+        std::optional<glm::vec2> point;
+    };
+    std::vector<PendingPlacementImport> placementImports_;
+    std::string placementStatus_;
     SceneEditTool sceneEditTool_ = SceneEditTool::LocatePlayer;
     struct TerrainEditorCamera {
         glm::vec3 originalPosition;
@@ -684,6 +719,7 @@ private:
         float pitch;
         float distance;
         bool dragging = false;
+        bool panning = false;
     };
     std::optional<TerrainEditorCamera> terrainEditorCamera_;
     bool terrainEditorTopDown_ = false;

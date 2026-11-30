@@ -1,0 +1,12 @@
+version: 1
+batches:
+  - model: C:/Users/Administrator/Downloads/Model/Obj_TreeApple_A.sbfres
+    center_xz: [-496.689636, 155.837555]
+    radius: 45
+    scale: 1
+    count: 3
+    seed: 10
+    instances:
+      - [-493.994385, 151.118073, 135.838531, 0.130387992]
+      - [-469.228516, 145.253815, 152.775421, 2.78354502]
+      - [-495.76593, 142.312958, 161.62175, 1.24446559]

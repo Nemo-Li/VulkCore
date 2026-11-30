@@ -1,4 +1,5 @@
 #include "vulkcore/Export/OhosExporter.hpp"
+#include "vulkcore/Terrain/ScenePlacement.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -67,6 +68,11 @@ int main() {
         const auto probeBytes = std::string(1, '\0') + "@APP_NAME_JSON@@BUNDLE_NAME_JSON@";
         write(source / "platform/ohos/template" / binaryProbe, probeBytes);
         const auto scene = source / "scenes/tornado.scene";
+        fs::create_directories(scene.parent_path());
+        VulkCore::PlacementBatch placements;
+        placements.model = tree;
+        placements.instances.push_back({{4.5f, 2.0f, -3.0f}, 1.75f});
+        VulkCore::saveScenePlacements(scene.parent_path() / "forest-layout.yml", std::span(&placements, 1));
         const std::string original = "model_resource_path \"" + model.generic_string() + "\" 42\n"
             "terrain_resource \"../assets/terrain\"\n"
             "material 1 \"Named material\" 1 1 1 1 0 1 1 0 1 0 \"" +
@@ -80,10 +86,11 @@ int main() {
             "terrain_road_path 4.8 3 20 25 25 29 31 32\n"
             "forest_patch 25 12 9 185\n"
             "forest_species \"" + tree.generic_string() + "\" \"Broadleaf\" 0.6 0.9 1\n";
+        const std::string withPlacements = original + "scene_placements \"forest-layout.yml\"\n";
         const std::string roads = "terrain_road_ochre_ratio 0.8\n"
             "  terrain_road 1 3.75 2 0 0 1 1\n"
             "terrain_road 0 3.75 1 1 0\n";
-        write(scene, original + roads);
+        write(scene, withPlacements + roads);
         VulkCore::OhosExportOptions options;
         options.sourceDirectory = source;
         options.shaderDirectory = root / "spirv";
@@ -121,6 +128,11 @@ int main() {
             std::string::npos && read(payload / "assets/external/3/tree.sbfres") == "model archive" &&
             read(payload / "assets/external/3/tree.Tex.sbfres") == "texture archive" &&
             !fs::exists(payload / "assets/external/3/unused.sbfres"), "Forest files or model group were not preserved");
+        const auto exportedPlacements = VulkCore::loadScenePlacements(payload / "scenes/scene.placements.yml");
+        require(exported.find("scene_placements \"scene.placements.yml\"") != std::string::npos &&
+            exportedPlacements.size() == 1 && exportedPlacements[0].model == payload / "assets/external/3/tree.sbfres" &&
+            exportedPlacements[0].instances.size() == 1 && exportedPlacements[0].instances[0].position.x == 4.5f &&
+            exportedPlacements[0].instances[0].yaw == 1.75f, "Placement references or transforms were not preserved");
         require(exported.find("particle_system_object 99") != std::string::npos &&
             exported.find("particle_system_object 98") == std::string::npos &&
             !fs::exists(payload / "assets/external/2/atlas.png"), "Export retained a retired atlas effect");
@@ -136,18 +148,18 @@ int main() {
         }
         bool failed = false;
         try { VulkCore::exportOhosProject(options); } catch (...) { failed = true; }
-        require(failed && read(scene) == original + roads, "Existing export or source scene was overwritten");
+        require(failed && read(scene) == withPlacements + roads, "Existing export or source scene was overwritten");
         auto gameOptions = options;
         gameOptions.scene = scene.parent_path() / "game.scene";
         gameOptions.outputDirectory = root / "exported game";
-        write(gameOptions.scene, original + roads);
+        write(gameOptions.scene, withPlacements + roads);
         VulkCore::exportOhosProject(gameOptions);
         const auto gamePayload = gameOptions.outputDirectory / "entry/src/main/resources/rawfile/vulkcore";
         require(read(gamePayload / "scenes/game.scene") == exported.substr(0, exported.size() - roads.size()),
             "game.scene should omit road records and preserve other settings");
         require(read(gamePayload / "scenes/game.scene").find("terrain_road_path 4.8 3 20 25 25 29 31 32") !=
             std::string::npos, "Road mesh path was removed from HarmonyOS game.scene");
-        require(read(gameOptions.scene) == original + roads, "Original game.scene was modified");
+        require(read(gameOptions.scene) == withPlacements + roads, "Original game.scene was modified");
         options.outputDirectory = root / "broken";
         write(scene, "model_resource_path \"missing.fbx\" 42\n");
         failed = false;

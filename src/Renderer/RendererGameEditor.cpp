@@ -235,6 +235,7 @@ bool Renderer::drawGameEditor() {
                 if (ImGui::MenuItem(label, nullptr, sceneEditTool_ == value)) sceneEditTool_ = value;
             };
             tool("Locate Player", SceneEditTool::LocatePlayer);
+            tool("Place SBFRES Models", SceneEditTool::PlaceModels);
             if (!terrainScene_->hasRoadMesh()) tool("Road Brush", SceneEditTool::RoadBrush);
             tool("Select / Transform", SceneEditTool::SelectTransform);
             ImGui::EndMenu();
@@ -771,6 +772,10 @@ void Renderer::drawEnemyPatrol(const ModelNode& modelRoot) {
 
 void Renderer::drawGameInspector() {
     if (terrainEditorActive()) {
+        if (sceneEditTool_ == SceneEditTool::PlaceModels) {
+            drawPlacementControls();
+            return;
+        }
         if (sceneEditTool_ == SceneEditTool::RoadBrush) {
             drawRoadBrushControls();
             return;

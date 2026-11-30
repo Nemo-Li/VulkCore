@@ -197,6 +197,14 @@ cmake --build build --target sbfres_viewer --parallel
 
 从 **Edit Tool** 选择 **Select / Transform** 后，可在左侧场景树选中物体。视口会显示黄色选中框。`WASD` 沿地面平面移动选中物体，滚轮等比缩放。移动 Player 时也会更新物理胶囊和出生点。
 
+#### 在地形上摆放 SBFRES 模型
+
+打开带地形的场景，按 `F5` 并选择 **Edit Tool → Place SBFRES Models**。中键拖动或 `Shift` 加左键拖动可平移场景，右键拖动可旋转视角，滚轮缩放。也可以在 Inspector 中切换俯视图。
+
+把 `.sbfres` 或 `.bfres` 模型从文件管理器拖到地形上。模型底部会对准落点，贴图包可与模型放在同一目录。选中一批模型后，用 **Count**、**Radius (m)** 和 **Scale** 设置数量、圆形范围和缩放，再点 **Apply layout**。青色圆环是排布范围。**Randomize** 会重新生成位置和朝向，**Pick center on terrain** 可指定批次中心。点击地面上的模型底部或输入 **Instance** 编号，点 **Move instance** 后可精确重摆单个实例。
+
+布置时会用包围盒的水平外接圆预留间距。如果范围太小或地形有缺口，Inspector 会显示实际摆放数量。导入模型优先使用原生 LOD，缺失的远景级别会尝试生成简化网格。点击 **Save** 会把每个实例的坐标和朝向保存到场景旁的 `<场景名>.placements.yml`，重开 `.scene` 即可恢复。
+
 #### 桌面手柄控制
 
 用 USB 或蓝牙连接手柄，打开 `scenes/game.scene` 并让游戏窗口保持焦点。程序会自动读取 GLFW 识别的第一只标准手柄。

@@ -479,16 +479,18 @@ void Renderer::recordCommandBuffer(
         auto& queue = readsOpaque || isTransparentMaterial(material) ? transparent : opaque;
         queue.push_back({&part, index, grassLod});
     }
-    if (!forestInstances_.empty()) {
+    if (!forestInstances_.empty() || !placementInstances_.empty()) {
         const auto worldEye = cameraPosition_ / modelScale_ + modelCenter_;
         std::array<unsigned, 3> forestLodCounts{};
-        for (const auto& tree : forestInstances_) {
+        std::array<unsigned, 3> placementLodCounts{};
+        const auto queueInstance = [&](const ForestInstance& tree, auto& lodCounts, bool placed) {
             const auto& model = forestModels_[tree.modelIndex];
             const bool visible = !clipFromScene || !isOutsideVulkanFrustum(*clipFromScene * tree.transform,
                 model.bounds.minimum, model.bounds.maximum);
-            const float distance = glm::distance(worldEye, glm::vec3(tree.transform[3]));
+            const auto center = placed ? (model.bounds.minimum + model.bounds.maximum) * 0.5f : glm::vec3(0.0f);
+            const float distance = glm::distance(worldEye, glm::vec3(tree.transform * glm::vec4(center, 1.0f)));
             const std::size_t lod = distance < kForestLod1Distance ? 0 : distance < kForestLod2Distance ? 1 : 2;
-            if (visible) ++forestLodCounts[lod];
+            if (visible) ++lodCounts[lod];
             for (const auto& part : model.parts) {
                 const auto materialIndex = part.materialIndex;
                 if (materialIndex >= materialCount || materialIndex >= materialTextures_.size()) continue;
@@ -499,10 +501,18 @@ void Renderer::recordCommandBuffer(
                 }
                 if (sunShadowsActive_) casters.push_back(item);
             }
-        }
+        };
+        for (const auto& tree : forestInstances_) queueInstance(tree, forestLodCounts, false);
+        for (const auto& instance : placementInstances_) queueInstance(instance, placementLodCounts, true);
         if (captureScreenshot && !fixedFrameOutput_.empty()) {
-            std::cerr << "Visible SBFRES trees by LOD: " << forestLodCounts[0] << ", "
-                      << forestLodCounts[1] << ", " << forestLodCounts[2] << '\n';
+            if (!forestInstances_.empty()) {
+                std::cerr << "Visible SBFRES trees by LOD: " << forestLodCounts[0] << ", "
+                          << forestLodCounts[1] << ", " << forestLodCounts[2] << '\n';
+            }
+            if (!placementInstances_.empty()) {
+                std::cerr << "Visible placed models by LOD: " << placementLodCounts[0] << ", "
+                          << placementLodCounts[1] << ", " << placementLodCounts[2] << '\n';
+            }
         }
     }
 
@@ -972,6 +982,7 @@ bool Renderer::drawFrame() {
     }
 #ifndef VULKCORE_OHOS
     if (!sceneLoad_) {
+        processPlacementImports();
         if (const auto node = std::exchange(pendingSceneNodeRemoval_, std::nullopt)) {
             if (removeSceneNodeById(*node)) {
                 editorSelection_ = EditorSelection::None;

@@ -32,6 +32,25 @@ float groveDensity(glm::vec2 position, float cellSize, std::uint32_t seed) {
 
 } // namespace
 
+std::size_t Renderer::appendStaticModel(MeshData mesh) {
+    const auto vertexOffset = static_cast<std::uint32_t>(meshData_.vertices.size());
+    const auto indexOffset = static_cast<std::uint32_t>(meshData_.indices.size());
+    const auto materialOffset = static_cast<std::uint32_t>(meshData_.materials.size());
+    meshData_.vertices.insert(meshData_.vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
+    meshData_.bindPoseVertices.insert(meshData_.bindPoseVertices.end(), mesh.vertices.begin(), mesh.vertices.end());
+    meshData_.skinSourceVertices.insert(meshData_.skinSourceVertices.end(), mesh.vertices.begin(), mesh.vertices.end());
+    for (const auto index : mesh.indices) meshData_.indices.push_back(vertexOffset + index);
+    meshData_.materials.insert(meshData_.materials.end(), std::make_move_iterator(mesh.materials.begin()),
+        std::make_move_iterator(mesh.materials.end()));
+    for (auto& part : mesh.parts) {
+        part.firstIndex += indexOffset;
+        part.materialIndex += materialOffset;
+        for (auto& range : part.lowerLods) if (range.indexCount) range.firstIndex += indexOffset;
+    }
+    forestModels_.push_back({{mesh.hierarchy.boundsMinimum, mesh.hierarchy.boundsMaximum}, std::move(mesh.parts)});
+    return forestModels_.size() - 1;
+}
+
 void Renderer::buildForest(const TerrainScene& terrain) {
     const auto& patch = *forestPatch_;
     struct PreparedSpecies {
@@ -46,23 +65,8 @@ void Renderer::buildForest(const TerrainScene& terrain) {
             if (mesh.skinnedMeshCount != 0 || !mesh.hierarchy.hasBounds) {
                 throw std::runtime_error("forest species requires a static model with bounds");
             }
-            const auto vertexOffset = static_cast<std::uint32_t>(meshData_.vertices.size());
-            const auto indexOffset = static_cast<std::uint32_t>(meshData_.indices.size());
-            const auto materialOffset = static_cast<std::uint32_t>(meshData_.materials.size());
-            meshData_.vertices.insert(meshData_.vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
-            meshData_.bindPoseVertices.insert(meshData_.bindPoseVertices.end(), mesh.vertices.begin(), mesh.vertices.end());
-            meshData_.skinSourceVertices.insert(meshData_.skinSourceVertices.end(), mesh.vertices.begin(), mesh.vertices.end());
-            for (const auto index : mesh.indices) meshData_.indices.push_back(vertexOffset + index);
-            meshData_.materials.insert(meshData_.materials.end(), std::make_move_iterator(mesh.materials.begin()),
-                std::make_move_iterator(mesh.materials.end()));
-            for (auto& part : mesh.parts) {
-                part.firstIndex += indexOffset;
-                part.materialIndex += materialOffset;
-                for (auto& range : part.lowerLods) range.firstIndex += indexOffset;
-            }
-            species.push_back({&config, forestModels_.size()});
+            species.push_back({&config, appendStaticModel(std::move(mesh))});
             weights.push_back(config.weight);
-            forestModels_.push_back({{mesh.hierarchy.boundsMinimum, mesh.hierarchy.boundsMaximum}, std::move(mesh.parts)});
         } catch (const std::exception& error) {
             const auto warning = "Forest species " + config.group + ": " + error.what();
             sceneResourceWarnings_.push_back(warning);

@@ -63,6 +63,16 @@ void Renderer::queueEditorDrop(std::vector<std::filesystem::path> paths, double 
             return;
         }
     }
+    if (terrainEditorActive() && sceneEditTool_ == SceneEditTool::PlaceModels &&
+        pendingSceneChange_ == EditorSceneChange::None && x >= sceneEditorViewport_.x &&
+        x < sceneEditorViewport_.z && y >= sceneEditorViewport_.y && y < sceneEditorViewport_.w) {
+        for (auto& path : paths) {
+            if (isBfresPath(path) && !isBfresTextureSidecarPath(path)) {
+                placementImports_.push_back({std::move(path), {static_cast<float>(x), static_cast<float>(y)}, std::nullopt});
+            }
+        }
+        if (!placementImports_.empty()) return;
+    }
     if (!paths.empty()) queueSceneOpen(paths.front());
 }
 

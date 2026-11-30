@@ -233,6 +233,9 @@ void Renderer::initializeEmptyScene() {
     forestSpecies_.clear();
     forestModels_.clear();
     forestInstances_.clear();
+    placementBatches_.clear();
+    placementModels_.clear();
+    placementInstances_.clear();
     if (physicsWorld_) {
         physicsWorld_->clear();
     }
@@ -718,6 +721,10 @@ std::optional<glm::vec3> Renderer::terrainHitAtMouse(const glm::mat4& clipFromSc
     // The scene renders across the framebuffer. The editor viewport gates input,
     // but does not change the coordinate space used by the projection.
     const auto& mouse = ImGui::GetIO().MousePos;
+    return terrainHitAtScreen(clipFromScene, {mouse.x, mouse.y});
+}
+
+std::optional<glm::vec3> Renderer::terrainHitAtScreen(const glm::mat4& clipFromScene, glm::vec2 mouse) const {
     const auto* viewport = ImGui::GetMainViewport();
     const glm::dvec2 size(viewport->Size.x, viewport->Size.y);
     if (size.x <= 0.0 || size.y <= 0.0) return std::nullopt;
@@ -729,7 +736,8 @@ std::optional<glm::vec3> Renderer::terrainHitAtMouse(const glm::mat4& clipFromSc
     const glm::dvec4 ahead = sceneFromClip * glm::dvec4(ndc, 0.99, 1.0);
     const glm::dvec3 origin = glm::dvec3(near) / near.w;
     const glm::vec3 direction(glm::normalize(glm::dvec3(ahead) / ahead.w - origin));
-    return physicsWorld_->raycastTerrain(glm::vec3(origin), direction, 100.0f / modelScale_);
+    const float terrainSpan = terrainScene_ ? glm::length(terrainScene_->boundsMaximum() - terrainScene_->boundsMinimum()) : 0.0f;
+    return physicsWorld_->raycastTerrain(glm::vec3(origin), direction, std::max(100.0f / modelScale_, 2.0f * terrainSpan));
 }
 #endif
 
@@ -771,6 +779,10 @@ void Renderer::clearSceneData(bool rebuildResources) {
 #ifndef VULKCORE_OHOS
     terrainEditorCamera_.reset();
     sceneEditTool_ = SceneEditTool::LocatePlayer;
+    selectedPlacement_.reset();
+    placementClick_ = PlacementClick::Select;
+    placementImports_.clear();
+    placementStatus_.clear();
     terrainEditorTopDown_ = false;
     roadBrushDragging_ = false;
     roadStrokeHasPoint_ = false;
@@ -1280,6 +1292,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     std::optional<ForestPatch> forestPatch;
     std::vector<ForestSpecies> forestSpecies;
     std::filesystem::path terrainPath;
+    std::filesystem::path placementLayoutPath;
     std::filesystem::path roadLayoutPath;
     std::filesystem::path waterPath;
     std::filesystem::path playerModelPath;
@@ -1406,6 +1419,18 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 co_return false;
             }
             terrainPath = std::move(configuredPath);
+        } else if (key == "scene_placements") {
+            std::string record;
+            std::getline(sceneFile, record);
+            std::istringstream data(record);
+            std::string configuredPath, extra;
+            if (!placementLayoutPath.empty() || !(data >> std::quoted(configuredPath)) ||
+                configuredPath.empty() || data >> extra) {
+                sceneStatusFailed_ = true;
+                sceneStatus_ = "Scene file has an invalid placement layout reference.";
+                co_return false;
+            }
+            placementLayoutPath = std::filesystem::path(std::u8string(configuredPath.begin(), configuredPath.end()));
         } else if (key == "terrain_road_layout") {
             std::string record;
             std::getline(sceneFile, record);
@@ -1966,6 +1991,14 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     }
     if (incremental) co_yield 77;
     loadTransformSettings(firstUnmappedMaterial);
+    if (!placementLayoutPath.empty()) {
+        placementLayoutPath = resolveSceneAsset(placementLayoutPath);
+        try {
+            loadPlacementLayout(placementLayoutPath);
+        } catch (const std::exception& failure) {
+            warnResource("Scene placements", placementLayoutPath, failure.what());
+        }
+    }
     if (incremental) co_yield 79;
     for (auto& material : meshData_.materials) {
         bool shaderMissing = false;
@@ -3034,9 +3067,17 @@ bool Renderer::saveTransformSettings() const {
     }
 
     const std::filesystem::path configPath(currentScenePath_);
-    std::ofstream file(configPath, std::ios::trunc);
+    const auto suffix = ".tmp-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    auto pendingScene = configPath;
+    pendingScene += suffix;
+    std::filesystem::path placementReference;
+    if (!placementBatches_.empty()) {
+        placementReference = configPath.stem();
+        placementReference += ".placements.yml";
+    }
+    std::ofstream file(pendingScene, std::ios::trunc);
     if (!file.is_open()) {
-        std::cerr << "warning: failed to save VulkCore scene settings to '"
+        std::cerr << "warning: failed to stage VulkCore scene settings for '"
                   << configPath.string() << "'\n";
         return false;
     }
@@ -3049,6 +3090,10 @@ bool Renderer::saveTransformSettings() const {
         const auto relative = std::filesystem::relative(path, configPath.parent_path(), error);
         return (error || relative.empty() ? path : relative).generic_string();
     };
+    if (!placementReference.empty()) {
+        const auto reference = placementReference.generic_u8string();
+        file << "scene_placements " << std::quoted(std::string(reference.begin(), reference.end())) << '\n';
+    }
     file << "skybox " << skyboxEnabled_ << ' '
          << std::quoted(sceneReference(skyboxTexturePath_)) << '\n';
     if (terrainScene_) {
@@ -3333,7 +3378,47 @@ bool Renderer::saveTransformSettings() const {
         saveNodeMaterialSettings(file, node, materialIndexRemap);
     }
     file.close();
-    return static_cast<bool>(file);
+    std::error_code ignored;
+    if (!file) {
+        std::filesystem::remove(pendingScene, ignored);
+        return false;
+    }
+
+    const auto layoutPath = configPath.parent_path() / placementReference;
+    auto backup = layoutPath;
+    backup += suffix;
+    bool backedUp = false;
+    bool layoutPublished = false;
+    try {
+        if (!placementReference.empty()) {
+            if (std::filesystem::exists(layoutPath)) {
+                backedUp = std::filesystem::copy_file(layoutPath, backup);
+            }
+            std::vector<PlacementBatch> layouts;
+            layouts.reserve(placementBatches_.size());
+            for (const auto& batch : placementBatches_) layouts.push_back(batch.layout);
+            saveScenePlacements(layoutPath, layouts);
+            layoutPublished = true;
+        }
+        std::filesystem::rename(pendingScene, configPath);
+    } catch (const std::exception& error) {
+        if (layoutPublished) {
+            std::error_code restoreError;
+            if (backedUp) std::filesystem::rename(backup, layoutPath, restoreError);
+            else std::filesystem::remove(layoutPath, restoreError);
+            if (restoreError) {
+                std::cerr << "warning: failed to restore placement layout: " << restoreError.message() << '\n';
+                // Leave the backup available if the filesystem prevented rollback.
+                backedUp = false;
+            }
+        }
+        std::filesystem::remove(pendingScene, ignored);
+        if (backedUp) std::filesystem::remove(backup, ignored);
+        std::cerr << "warning: failed to save scene: " << error.what() << '\n';
+        return false;
+    }
+    if (backedUp) std::filesystem::remove(backup, ignored);
+    return true;
 }
 
 bool Renderer::removeSceneNodeById(std::uint32_t nodeId) {

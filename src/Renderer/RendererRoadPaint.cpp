@@ -135,6 +135,13 @@ void Renderer::updateTerrainEditorCamera(float deltaSeconds, bool viewportHovere
     const auto& io = ImGui::GetIO();
     const bool available = terrainInputAvailable(terrainViewportOwnsInput_) && pendingSceneChange_ == EditorSceneChange::None;
     const bool overScene = available && viewportHovered && insideTerrainViewport(sceneEditorViewport_, io.MousePos);
+    const bool placement = sceneEditTool_ == SceneEditTool::PlaceModels;
+    const bool panPressed = ImGui::IsMouseClicked(ImGuiMouseButton_Middle) ||
+        (io.KeyShift && ImGui::IsMouseClicked(ImGuiMouseButton_Left));
+    const bool panHeld = ImGui::IsMouseDown(ImGuiMouseButton_Middle) ||
+        (io.KeyShift && ImGui::IsMouseDown(ImGuiMouseButton_Left));
+    if (panPressed) camera.panning = placement && overScene;
+    if (!available || !placement || !panHeld) camera.panning = false;
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) camera.dragging = overScene;
     if (!available || !ImGui::IsMouseDown(ImGuiMouseButton_Right)) camera.dragging = false;
     if (camera.dragging && !ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
@@ -151,18 +158,24 @@ void Renderer::updateTerrainEditorCamera(float deltaSeconds, bool viewportHovere
 
     const glm::vec3 back(std::sin(camera.yaw), 0.0f, std::cos(camera.yaw));
     const glm::vec3 right(back.z, 0.0f, -back.x);
+    const auto pan = [&](const glm::vec3& movement) {
+        glm::vec3 pivot = toTerrainUnits(cameraTarget_) + movement;
+        pivot.x = std::clamp(pivot.x, boundsMin.x, boundsMax.x);
+        pivot.z = std::clamp(pivot.z, boundsMin.z, boundsMax.z);
+        if (const auto height = terrain.renderedHeightAtWorld({pivot.x, pivot.z})) pivot.y = *height;
+        cameraTarget_ = toRenderUnits(pivot);
+    };
+    if (camera.panning && !panPressed) {
+        const float metersPerPixel = 1.3f * camera.distance / std::max(1.0f, io.DisplaySize.y);
+        pan(metersPerPixel * (-io.MouseDelta.x * right - io.MouseDelta.y * back));
+    }
     if ((overScene || camera.dragging) && io.KeyMods == 0) {
         const auto axis = [](ImGuiKey positive, ImGuiKey negative) {
             return static_cast<float>(ImGui::IsKeyDown(positive)) - static_cast<float>(ImGui::IsKeyDown(negative));
         };
         const glm::vec3 movement = axis(ImGuiKey_D, ImGuiKey_A) * right - axis(ImGuiKey_W, ImGuiKey_S) * back;
         if (movement != glm::vec3(0.0f)) {
-            const float speed = camera.distance * 0.85f;
-            glm::vec3 pivot = toTerrainUnits(cameraTarget_) + glm::normalize(movement) * (speed * deltaSeconds);
-            pivot.x = std::clamp(pivot.x, boundsMin.x, boundsMax.x);
-            pivot.z = std::clamp(pivot.z, boundsMin.z, boundsMax.z);
-            if (const auto height = terrain.renderedHeightAtWorld({pivot.x, pivot.z})) pivot.y = *height;
-            cameraTarget_ = toRenderUnits(pivot);
+            pan(glm::normalize(movement) * (camera.distance * 0.85f * deltaSeconds));
         }
     }
 
@@ -186,8 +199,13 @@ void Renderer::updateTerrainEditorCamera(float deltaSeconds, bool viewportHovere
 void Renderer::updateTerrainEditorTool(const glm::mat4& clipFromScene, bool viewportHovered) {
     const auto& io = ImGui::GetIO();
     const bool available = terrainInputAvailable(terrainViewportOwnsInput_) && pendingSceneChange_ == EditorSceneChange::None &&
-        !terrainEditorCamera_->dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && io.KeyMods == 0;
+        !terrainEditorCamera_->dragging && !terrainEditorCamera_->panning &&
+        !ImGui::IsMouseDown(ImGuiMouseButton_Right) && io.KeyMods == 0;
     const bool overScene = available && viewportHovered && insideTerrainViewport(sceneEditorViewport_, io.MousePos);
+    if (sceneEditTool_ == SceneEditTool::PlaceModels) {
+        updatePlacementTool(clipFromScene, overScene);
+        return;
+    }
     if (sceneEditTool_ == SceneEditTool::LocatePlayer) {
         if (overScene && playerController_.active() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             if (const auto hit = terrainHitAtMouse(clipFromScene)) movePlayerSpawn({hit->x, hit->z});
