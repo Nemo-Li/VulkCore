@@ -190,7 +190,7 @@ void main() {
     vec3 sceneReflection = texture(sceneColorTexture, reflectionUv).rgb;
     vec3 skyReflection = mix(vec3(0.08, 0.22, 0.32), vec3(0.42, 0.72, 0.82), fresnel);
     // 场景快照已包含雾。雾只混入水面自身的颜色、反射底色，并按透射率衰减高光。
-    vec4 fog = sceneFogAt(fragWorldPosition);
+    AtmosphereSample fog = sceneFogAt(fragWorldPosition);
     float sunlightVisibility = sunVisibility(fragWorldPosition, sunReceiverNormal(fragWorldPosition));
     vec3 lighting = ambientLight + diffuseLight * diffuseFactor * sunlightVisibility +
         effectPointLighting(fragWorldPosition, normal);
@@ -199,7 +199,7 @@ void main() {
     vec3 reflectedColor = mix(applySceneFog(skyReflection, fog), sceneReflection, 0.72);
     vec3 color = mix(refractedColor, reflectedColor, 0.22 + fresnel * 0.68);
     color += specularLight * sparkle * mix(0.7, 1.1, metallic) * specularMapFactor *
-        (1.0 - fog.a) * sunlightVisibility;
+        fog.transmittance * sunlightVisibility;
 
     outColor = vec4(color, (0.76 + fresnel * 0.18) * opacity);
 }

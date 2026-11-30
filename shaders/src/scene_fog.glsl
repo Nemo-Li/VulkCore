@@ -56,60 +56,70 @@ float floatingMistOpacity(vec3 camera, vec3 direction, float distance) {
     return (1.0 - transmission) * smoothstep(65.0, 120.0, distance);
 }
 
-vec4 sceneMistAt(vec3 direction, float distance) {
-    vec3 camera = daylightWorldPosition(ubo.cameraPosition.xyz);
-    return vec4(vec3(0.76, 0.84, 0.86), floatingMistOpacity(camera, direction, distance));
+AtmosphereSample tintedFog(vec3 tint, float opacity) {
+    return AtmosphereSample(vec3(1.0 - opacity), tint * opacity);
 }
 
-vec4 distanceFogAt(vec3 direction, float distance, bool terrainFallback) {
+AtmosphereSample sceneMistAt(vec3 direction, float distance) {
+    vec3 camera = daylightWorldPosition(ubo.cameraPosition.xyz);
+    return tintedFog(vec3(0.76, 0.84, 0.86), floatingMistOpacity(camera, direction, distance));
+}
+
+AtmosphereSample daylightAt(vec3 direction, float startDistance, float endDistance) {
+    float cameraHeight = daylightWorldPosition(ubo.cameraPosition.xyz).y;
+    float startHeight = cameraHeight + direction.y * startDistance;
+    float upper = smoothstep(0.02, 0.48, direction.y);
+    bool hasPreset = ubo.distanceFogParams.w > 0.0;
+    vec3 horizonTint = hasPreset ? ubo.distanceFogHorizon.rgb : vec3(0.34, 0.51, 0.67);
+    vec3 upperTint = hasPreset ? ubo.distanceFogUpper.rgb : vec3(0.24, 0.41, 0.60);
+    float halfDistance = hasPreset ? ubo.distanceFogParams.y : 2700.0;
+    return integrateAtmosphere(startHeight, direction, endDistance - startDistance,
+        halfDistance, mix(horizonTint, upperTint, upper), normalize(ubo.sunLightDirection.xyz),
+        ubo.sunLightColor.rgb * ubo.sunLightDirection.w);
+}
+
+AtmosphereSample distanceFogAt(vec3 direction, float distance, bool terrainFallback) {
     if (terrainFallback && ubo.distanceFogParams.w == 0.0) {
-        // 旧场景缺少雾预设时沿用地形薄雾，保持早期场景的远处层次。
+        // 旧场景缺少雾预设时沿用地形薄雾。
         float haze = 1.0 - exp2(-max(distance - 125.0, 0.0) / 1350.0);
         haze *= mix(0.58, 0.34, smoothstep(0.02, 0.48, direction.y));
-        return vec4(0.19, 0.34, 0.48, haze);
+        return tintedFog(vec3(0.19, 0.34, 0.48), haze);
     }
-    float fogDistance = distance - ubo.distanceFogParams.x;
-    if (fogDistance <= 0.0 || ubo.distanceFogParams.z <= 0.0) return vec4(0.0);
+    float startDistance = ubo.distanceFogParams.x;
+    float fogDistance = distance - startDistance;
+    float strength = ubo.distanceFogParams.z;
+    if (fogDistance <= 0.0 || strength <= 0.0) return tintedFog(vec3(0.0), 0.0);
 
-    // 仰视穿过的低空雾较少。用视线方向同时过渡雾色和有效光程。
+    if (ubo.daylight.x > 0.0) {
+        AtmosphereSample air = daylightAt(direction, startDistance, distance);
+        return AtmosphereSample(mix(vec3(1.0), air.transmittance, strength), air.inscatter * strength);
+    }
+
     float upper = smoothstep(0.02, 0.48, direction.y);
     vec3 tint = mix(ubo.distanceFogHorizon.rgb, ubo.distanceFogUpper.rgb, upper);
     float opticalDepth = (fogDistance / ubo.distanceFogParams.y) * mix(1.0, 0.65, upper);
-    if (ubo.daylight.x > 0.0) {
-        float pathHeight = daylightWorldPosition(ubo.cameraPosition.xyz).y +
-            direction.y * (distance + ubo.distanceFogParams.x) * 0.5;
-        // 用起雾点到表面之间的中点高度近似空气密度，让山谷比山顶更朦胧。
-        opticalDepth *= mix(0.45, 1.2, exp2(-max(pathHeight, 0.0) / 520.0));
-        tint += atmosphereInscatter(direction, normalize(ubo.sunLightDirection.xyz),
-            ubo.sunLightColor.rgb * ubo.sunLightDirection.w);
-    }
-    // Beer–Lambert 指数消光的底数 2 写法。未加高度和方向修正时，每个参考半衰距离将透射率减半。
-    float amount = (1.0 - exp2(-opticalDepth)) * ubo.distanceFogParams.z;
-    return vec4(tint, amount);
+    return tintedFog(tint, (1.0 - exp2(-opticalDepth)) * strength);
 }
 
-// 返回线性 RGB 雾色和混合权重 A，可直接交给 applySceneFog。
-vec4 sceneFogAt(vec3 position, bool terrainFallback) {
-    // 用相机到表面的欧氏距离驱动雾量，起雾距离与投影的深度分布无关。
+AtmosphereSample sceneFogAt(vec3 position, bool terrainFallback) {
+    // 用相机到表面的欧氏距离作为积分上限，单位为米。
     vec3 ray = position - ubo.cameraPosition.xyz;
     float normalizedDistance = length(ray);
-    if (normalizedDistance <= 0.0) return vec4(0.0);
+    if (normalizedDistance <= 0.0) return tintedFog(vec3(0.0), 0.0);
     float distance = normalizedDistance / max(ubo.cameraPosition.w, 1e-8);
     vec3 direction = ray / normalizedDistance;
-    vec4 haze = distanceFogAt(direction, distance, terrainFallback);
-    vec4 mist = sceneMistAt(direction, distance);
-    if (mist.a <= 0.0) return haze;
+    AtmosphereSample haze = distanceFogAt(direction, distance, terrainFallback);
+    AtmosphereSample mist = sceneMistAt(direction, distance);
 
-    // 将浮雾叠在距离雾前面。按覆盖率合成后除以总覆盖率，得到供 mix 使用的非预乘颜色。
-    float transmittedHaze = haze.a * (1.0 - mist.a);
-    float amount = transmittedHaze + mist.a;
-    return vec4((haze.rgb * transmittedHaze + mist.rgb * mist.a) / amount, amount);
+    // 浮雾覆盖在大气透视前面。逐通道合成透射率和入散射。
+    return AtmosphereSample(haze.transmittance * mist.transmittance,
+        haze.inscatter * mist.transmittance + mist.inscatter);
 }
 
-vec4 sceneFogAt(vec3 position) {
+AtmosphereSample sceneFogAt(vec3 position) {
     return sceneFogAt(position, false);
 }
 
-vec3 applySceneFog(vec3 color, vec4 fog) {
-    return mix(color, fog.rgb, fog.a);
+vec3 applySceneFog(vec3 color, AtmosphereSample fog) {
+    return color * fog.transmittance + fog.inscatter;
 }

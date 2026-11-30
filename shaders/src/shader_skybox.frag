@@ -24,7 +24,11 @@ void main() {
     // 无云天空贴图沿经度颜色恒定。固定采样一列保留天顶到下方的纬度渐变，并消除经度接缝。
     float latitude = acos(clamp(ray.y, -1.0, 1.0)) / PI;
     vec3 palette = texture(skyboxTexture, vec2(0.5, latitude)).rgb;
-    vec3 color = palette + atmosphereInscatter(ray, sun, sunlight);
+    const float skyDistance = 48000.0;
+    // 天空贴图已经绘制了蓝天渐变，用固定权重叠加积分结果。
+    const float skyAtmosphereBlend = 0.35;
+    vec3 scattered = applySceneFog(palette, daylightAt(ray, 0.0, skyDistance));
+    vec3 color = mix(palette, scattered, skyAtmosphereBlend);
 
     // 单位方向之差的长度是球面弦长，随视线与太阳的夹角单调增加。
     // fwidth 估算一个像素内的弦长变化，以此软化日盘边缘并减轻锯齿。

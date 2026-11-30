@@ -172,7 +172,7 @@ void main() {
             meadowCanopyAlbedo(grass.rgb) * canopyLight * canopy;
     }
     vec3 cameraRay = fragWorldPosition - ubo.cameraPosition.xyz;
-    vec4 fog = mobileTerrain
+    AtmosphereSample fog = mobileTerrain
         ? distanceFogAt(cameraRay / max(length(cameraRay), 1e-8), worldDistance, true)
         : sceneFogAt(fragWorldPosition, true);
     outColor = vec4(applySceneFog(groundColor * material.baseColor.rgb, fog), material.opacity);
