@@ -79,6 +79,19 @@ AtmosphereSample daylightAt(vec3 direction, float startDistance, float endDistan
 }
 
 AtmosphereSample distanceFogAt(vec3 direction, float distance, bool terrainFallback) {
+    vec4 ranges = ubo.environmentFogRanges;
+    if (ranges.y > 0.0) {
+        float distanceOpacity = smoothstep(ranges.x, ranges.y, distance) * ubo.environmentFogColor.a;
+        float surfaceHeight = daylightWorldPosition(ubo.cameraPosition.xyz).y + direction.y * distance;
+        float lowland = 1.0 - smoothstep(ranges.z, ranges.w, surfaceHeight);
+        float heightFade = smoothstep(ranges.x, mix(ranges.x, ranges.y, 0.4), distance);
+        float heightOpacity = lowland * heightFade * ubo.environmentFogHeightColor.a;
+        float distanceTransmission = 1.0 - distanceOpacity;
+        // Distant air veils the lowland tint as well as the lit surface.
+        return AtmosphereSample(vec3(distanceTransmission * (1.0 - heightOpacity)),
+            ubo.environmentFogColor.rgb * distanceOpacity +
+            ubo.environmentFogHeightColor.rgb * (heightOpacity * distanceTransmission));
+    }
     if (terrainFallback && ubo.distanceFogParams.w == 0.0) {
         // 旧场景缺少雾预设时沿用地形薄雾。
         float haze = 1.0 - exp2(-max(distance - 125.0, 0.0) / 1350.0);

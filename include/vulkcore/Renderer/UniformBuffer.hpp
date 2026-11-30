@@ -35,8 +35,11 @@ struct UniformBufferObject {
     glm::vec4 floatingMist{0.0f}; // count, opacity, time, reserved
     std::array<glm::vec4, kMaxFloatingMistPuffs> mistCenters{}; // world center, density
     std::array<glm::vec4, kMaxFloatingMistPuffs> mistInverseRadii{}; // xyz, noise seed
-    // Keep the shared frame uniform offsets used by existing material shaders.
-    std::array<glm::vec4, 33> reservedCloudPuffs{};
+    // Reuse three reserved slots while preserving subsequent frame offsets.
+    glm::vec4 environmentFogRanges{0.0f}; // start, end (zero when disabled), base height, top height
+    glm::vec4 environmentFogColor{0.0f}; // linear RGB, distance opacity
+    glm::vec4 environmentFogHeightColor{0.0f}; // linear RGB, height opacity
+    std::array<glm::vec4, 30> reservedCloudPuffs{};
     std::array<glm::mat4, 3> sunShadowMatrices{}; // normalized scene to cascade clip space
     glm::vec4 sunShadowParams{0.0f}; // two view-depth splits, atlas tile size, enabled
     glm::vec4 sunShadowBias{0.0f}; // comparison bias in normalized light depth for each cascade

@@ -12,17 +12,21 @@ OUTPUT = Path(__file__).resolve().parents[1] / "assets/textures/sky_cloud_fields
 
 
 def value_noise(frequency, seed):
+    width, height = frequency
     rng = random.Random(seed)
-    lattice = [rng.random() for _ in range(frequency * frequency)]
-    samples = []
-    for pixel in range(SIZE):
-        cell, fraction = divmod(pixel * frequency, SIZE)
-        t = fraction / SIZE
-        samples.append((cell, (cell + 1) % frequency, t * t * (3 - 2 * t)))
+    lattice = [rng.random() for _ in range(width * height)]
+
+    def axis_samples(cells):
+        for pixel in range(SIZE):
+            cell, fraction = divmod(pixel * cells, SIZE)
+            t = fraction / SIZE
+            yield cell, (cell + 1) % cells, t * t * (3 - 2 * t)
+
+    columns = list(axis_samples(width))
     pixels = []
-    for y0, y1, v in samples:
-        row0, row1 = y0 * frequency, y1 * frequency
-        for x0, x1, u in samples:
+    for y0, y1, v in axis_samples(height):
+        row0, row1 = y0 * width, y1 * width
+        for x0, x1, u in columns:
             a, b = lattice[row0 + x0], lattice[row0 + x1]
             c, d = lattice[row1 + x0], lattice[row1 + x1]
             lower = a + (b - a) * u
@@ -35,40 +39,19 @@ def fractal_noise(frequency, seed, weights):
     field = [0.0] * (SIZE * SIZE)
     total_weight = sum(weights)
     for octave, weight in enumerate(weights):
-        noise = value_noise(frequency << octave, seed + 97 * octave)
+        noise = value_noise(tuple(cells << octave for cells in frequency), seed + 97 * octave)
         scale = weight / total_weight
         field = [a + scale * b for a, b in zip(field, noise)]
     return field
 
 
-def cumulus_field(seed):
-    rng = random.Random(seed)
-    frequency = 8
-    field = [0.34] * (SIZE * SIZE)
-    for z in range(frequency):
-        for x in range(frequency):
-            if rng.random() < 0.37:
-                continue
-            anchor_x = (x + rng.uniform(0.25, 0.75)) * SIZE / frequency
-            anchor_y = (z + rng.uniform(0.25, 0.75)) * SIZE / frequency
-            size = rng.uniform(0.68, 1.30)
-            for lobe in range(7):
-                spread = 1.0 if lobe else 0.0
-                center_x = anchor_x + rng.uniform(-22.0, 22.0) * size * spread
-                center_y = anchor_y + rng.uniform(-15.0, 15.0) * size * spread
-                radius = size * (rng.uniform(11.0, 22.0) if lobe else 24.0)
-                radius_y = radius * rng.uniform(0.76, 1.05)
-                for py in range(int(center_y - radius_y), int(center_y + radius_y) + 1):
-                    row = (py % SIZE) * SIZE
-                    dy2 = ((py - center_y) / radius_y) ** 2
-                    for px in range(int(center_x - radius), int(center_x + radius) + 1):
-                        distance2 = ((px - center_x) / radius) ** 2 + dy2
-                        if distance2 < 1.0:
-                            index = row + px % SIZE
-                            density = 0.34 + 0.40 * (1.0 - distance2) ** 0.77
-                            field[index] = max(field[index], density)
-    breakup = fractal_noise(24, seed + 17, (1, 0.58, 0.27, 0.11))
-    return [density + (noise - 0.5) * 0.34 for density, noise in zip(field, breakup)]
+def wisp_field(frequency, seed):
+    # Vary coverage over large areas, then break the clusters into smaller wisps.
+    body = fractal_noise(frequency, seed, (1.0, 0.86, 0.54, 0.28, 0.16))
+    coverage = fractal_noise((3, 4), seed + 23, (1.0, 0.35))
+    filaments = fractal_noise((13, 35), seed + 51, (1.0, 0.58, 0.32))
+    return [b + 0.56 * (c - 0.5) + 0.29 * (f - 0.5)
+            for b, c, f in zip(body, coverage, filaments)]
 
 
 def encode(value):
@@ -82,10 +65,10 @@ def png_chunk(kind, data):
 
 def main():
     # R and G hold independent shape fields. B and A are independent distortions.
-    broad = cumulus_field(54823)
-    streak = fractal_noise(7, 25933, (1, 0.56, 0.34, 0.18))
-    warp_x = fractal_noise(12, 64213, (1, 0.60, 0.32, 0.14))
-    warp_z = fractal_noise(13, 72463, (1, 0.56, 0.36, 0.20))
+    broad = wisp_field((9, 14), 54823)
+    streak = wisp_field((10, 18), 25933)
+    warp_x = fractal_noise((9, 8), 64213, (1, 0.60, 0.32, 0.14))
+    warp_z = fractal_noise((8, 10), 72463, (1, 0.56, 0.36, 0.20))
     raw = bytearray()
     for y in range(SIZE):
         raw.append(0)

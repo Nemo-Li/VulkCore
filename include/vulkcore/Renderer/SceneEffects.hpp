@@ -19,6 +19,18 @@ struct HdrSettings {
     glm::vec3 clearColor{0.0f};
 };
 
+struct EnvironmentFogSettings {
+    bool enabled = false;
+    float startDistance = 300.0f;
+    float endDistance = 3200.0f;
+    float opacity = 0.93f;
+    glm::vec3 color{0.125f, 0.317f, 0.565f};
+    float baseHeight = 45.0f;
+    float topHeight = 290.0f;
+    float heightOpacity = 0.24f;
+    glm::vec3 heightColor{0.32f, 0.39f, 0.36f};
+};
+
 struct DistanceFogSettings {
     bool enabled = false;
     float startDistance = 0.0f;
@@ -27,6 +39,7 @@ struct DistanceFogSettings {
     glm::vec3 horizonColor{0.0f};
     glm::vec3 upperColor{0.0f};
     float floatingMistOpacity = 0.0f;
+    EnvironmentFogSettings environment;
 };
 
 struct AuthoredView {

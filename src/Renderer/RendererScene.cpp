@@ -2246,6 +2246,10 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
     std::vector<MaterialEffect> materialEffects;
     HdrSettings hdr;
     DistanceFogSettings fog;
+    const auto validFogColor = [](const glm::vec3& color) {
+        return glm::all(glm::greaterThanEqual(color, glm::vec3(0.0f))) &&
+            glm::all(glm::lessThanEqual(color, glm::vec3(1.0f)));
+    };
     AuthoredView authored;
     std::optional<EffectCamera> effectCamera;
     glm::vec3 effectCameraTarget{0.0f};
@@ -2441,21 +2445,34 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
             hdr.enabled = true;
             hdr.smaa = smaa != 0;
         } else if (key == "distance_fog") {
-            const auto validColor = [](const glm::vec3& color) {
-                return glm::all(glm::greaterThanEqual(color, glm::vec3(0.0f))) &&
-                    glm::all(glm::lessThanEqual(color, glm::vec3(1.0f)));
-            };
             if (!(file >> fog.startDistance >> fog.halfDistance >> fog.maxOpacity >>
                          fog.horizonColor.r >> fog.horizonColor.g >> fog.horizonColor.b >>
                          fog.upperColor.r >> fog.upperColor.g >> fog.upperColor.b) ||
                 !std::isfinite(fog.startDistance) || fog.startDistance < 0.0f ||
                 !std::isfinite(fog.halfDistance) || fog.halfDistance <= 0.0f ||
                 !std::isfinite(fog.maxOpacity) || fog.maxOpacity < 0.0f || fog.maxOpacity > 1.0f ||
-                !validColor(fog.horizonColor) || !validColor(fog.upperColor)) {
+                !validFogColor(fog.horizonColor) || !validFogColor(fog.upperColor)) {
                 valid = false;
                 break;
             }
             fog.enabled = true;
+        } else if (key == "environment_fog") {
+            auto& env = fog.environment;
+            if (!(file >> env.startDistance >> env.endDistance >> env.opacity >>
+                         env.color.r >> env.color.g >> env.color.b >>
+                         env.baseHeight >> env.topHeight >> env.heightOpacity >>
+                         env.heightColor.r >> env.heightColor.g >> env.heightColor.b) ||
+                !std::isfinite(env.startDistance) || !std::isfinite(env.endDistance) ||
+                env.startDistance < 0.0f || env.endDistance <= env.startDistance ||
+                !std::isfinite(env.baseHeight) || !std::isfinite(env.topHeight) ||
+                env.topHeight <= env.baseHeight || !std::isfinite(env.opacity) ||
+                env.opacity < 0.0f || env.opacity > 1.0f || !std::isfinite(env.heightOpacity) ||
+                env.heightOpacity < 0.0f || env.heightOpacity > 1.0f ||
+                !validFogColor(env.color) || !validFogColor(env.heightColor)) {
+                valid = false;
+                break;
+            }
+            env.enabled = true;
         } else if (key == "floating_mist") {
             if (!(file >> fog.floatingMistOpacity) || !std::isfinite(fog.floatingMistOpacity) ||
                 fog.floatingMistOpacity < 0.0f || fog.floatingMistOpacity > 1.0f) {
@@ -3236,6 +3253,13 @@ bool Renderer::saveTransformSettings() const {
              << fog.maxOpacity << ' ' << fog.horizonColor.r << ' ' << fog.horizonColor.g << ' '
              << fog.horizonColor.b << ' ' << fog.upperColor.r << ' ' << fog.upperColor.g << ' '
              << fog.upperColor.b << "\n";
+    }
+    const auto& env = distanceFogSettings_.environment;
+    if (env.enabled) {
+        file << "environment_fog " << env.startDistance << ' ' << env.endDistance << ' ' << env.opacity << ' '
+             << env.color.r << ' ' << env.color.g << ' ' << env.color.b << ' '
+             << env.baseHeight << ' ' << env.topHeight << ' ' << env.heightOpacity << ' '
+             << env.heightColor.r << ' ' << env.heightColor.g << ' ' << env.heightColor.b << '\n';
     }
     if (distanceFogSettings_.floatingMistOpacity > 0.0f) {
         file << "floating_mist " << distanceFogSettings_.floatingMistOpacity << '\n';

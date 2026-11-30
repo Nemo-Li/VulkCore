@@ -1826,6 +1826,13 @@ std::optional<glm::mat4> Renderer::updateUniformBuffer() {
         ubo.distanceFogHorizon = glm::vec4(fog.horizonColor, 0.0f);
         ubo.distanceFogUpper = glm::vec4(fog.upperColor, 0.0f);
     }
+    const auto& environmentFog = distanceFogSettings_.environment;
+    if (environmentFog.enabled) {
+        ubo.environmentFogRanges = glm::vec4(environmentFog.startDistance, environmentFog.endDistance,
+            environmentFog.baseHeight, environmentFog.topHeight);
+        ubo.environmentFogColor = glm::vec4(environmentFog.color, environmentFog.opacity);
+        ubo.environmentFogHeightColor = glm::vec4(environmentFog.heightColor, environmentFog.heightOpacity);
+    }
     if (playerController_.active()) {
         const glm::vec3 normalizedPlayerPosition = modelScale_ * (
             playerController_.position() - modelCenter_

@@ -25,7 +25,10 @@ layout(set = 0, binding = VULKCORE_SCENE_FRAME_BINDING) uniform UniformBufferObj
     vec4 floatingMist; // x 数量，y 全局浓度，z 时间，w 保留。
     vec4 mistCenters[16]; // xyz 椭球中心，w 单团密度。
     vec4 mistInverseRadii[16]; // xyz 三轴半径的倒数，w 噪声种子。
-    vec4 reservedCloudPuffs[33]; // 保留旧版云团占用的位置，使后续字段偏移不变。
+    vec4 environmentFogRanges; // 起止距离、低处雾底部高度、顶部高度，结束距离为零时禁用。
+    vec4 environmentFogColor; // 线性 RGB，距离雾最大权重。
+    vec4 environmentFogHeightColor; // 线性 RGB，高度雾最大权重。
+    vec4 reservedCloudPuffs[30];
     mat4 sunShadowMatrices[3];
     vec4 sunShadowParams; // xy 视空间分界，z 单级分辨率，w 启用标记。
     vec4 sunShadowBias;

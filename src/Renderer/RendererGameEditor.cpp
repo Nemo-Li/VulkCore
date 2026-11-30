@@ -804,7 +804,7 @@ void Renderer::drawGameInspector() {
                 sunLightDirection_ = direction;
                 editorDirty_ = true;
             }
-            ImGui::SeparatorText("Distance Fog");
+            ImGui::SeparatorText("Sky Scattering / Legacy Distance Fog");
             auto& fog = distanceFogSettings_;
             editorDirty_ |= ImGui::Checkbox("Enabled", &fog.enabled);
             editorDirty_ |= ImGui::DragFloat("Start", &fog.startDistance, 1.0f, 0.0f, 20000.0f);
@@ -812,6 +812,29 @@ void Renderer::drawGameInspector() {
             editorDirty_ |= ImGui::SliderFloat("Max opacity", &fog.maxOpacity, 0.0f, 1.0f);
             editorDirty_ |= ImGui::ColorEdit3("Horizon", &fog.horizonColor.x, ImGuiColorEditFlags_NoInputs);
             editorDirty_ |= ImGui::ColorEdit3("Upper sky", &fog.upperColor.x, ImGuiColorEditFlags_NoInputs);
+            ImGui::SeparatorText("Environment Fog");
+            auto& env = fog.environment;
+            editorDirty_ |= ImGui::Checkbox("Use environment palette", &env.enabled);
+            if (env.enabled) {
+                if (ImGui::DragFloatRange2("Distance range", &env.startDistance, &env.endDistance,
+                        5.0f, 0.0f, 20000.0f)) {
+                    env.endDistance = std::max(env.endDistance, env.startDistance + 1.0f);
+                    editorDirty_ = true;
+                }
+                editorDirty_ |= ImGui::SliderFloat("Distance opacity", &env.opacity, 0.0f, 1.0f,
+                    "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                editorDirty_ |= ImGui::ColorEdit3("Distance color", &env.color.x,
+                    ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_InputRGB);
+                if (ImGui::DragFloatRange2("Height range", &env.baseHeight, &env.topHeight,
+                        1.0f, -2000.0f, 8000.0f)) {
+                    env.topHeight = std::max(env.topHeight, env.baseHeight + 1.0f);
+                    editorDirty_ = true;
+                }
+                editorDirty_ |= ImGui::SliderFloat("Height opacity", &env.heightOpacity, 0.0f, 1.0f,
+                    "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                editorDirty_ |= ImGui::ColorEdit3("Height color", &env.heightColor.x,
+                    ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_InputRGB);
+            }
             if (terrainScene_) {
                 editorDirty_ |= ImGui::SliderFloat("Floating mist", &fog.floatingMistOpacity,
                     0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
