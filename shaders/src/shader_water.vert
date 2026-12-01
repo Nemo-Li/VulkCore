@@ -36,7 +36,7 @@ layout(location = 3) out vec3 fragWorldPosition;
 
 void main() {
     // waterFlow.xy 为流向，z 为流速，w 为强度。流向过短时回退到默认方向以稳定归一化。
-    float time = ubo.time.x;
+    float time = ubo.time.w;
     float directionLength = length(pushConstants.waterFlow.xy);
     vec2 flowDirection = directionLength > 0.001
         ? pushConstants.waterFlow.xy / directionLength

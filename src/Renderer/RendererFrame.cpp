@@ -551,6 +551,9 @@ void Renderer::recordCommandBuffer(
             (materialTextures_[materialIndex] != nullptr ? 1u : 0u) |
             (normalTextures_[materialIndex] != nullptr ? 2u : 0u) |
             (specularTextures_[materialIndex] != nullptr ? 4u : 0u);
+        if (part.nodeId >= kWaterChunkNodeBase && part.nodeId < kGrassSceneNodeId) {
+            materialPushConstants.textureFlags |= kTerrainWaterFlag;
+        }
         materialPushConstants.metallic = material.metallic;
         materialPushConstants.roughness = material.roughness;
         materialPushConstants.opacity = material.transitionOpacity && transitionSettings_.enabled

@@ -1088,6 +1088,42 @@ Renderer::TerrainMaterialImages Renderer::decodeTerrainMaterials(const TerrainSc
     return images;
 }
 
+std::optional<Renderer::TerrainWaterImages> Renderer::decodeTerrainWater(const std::filesystem::path& terrainRoot) {
+    const auto path = terrainRoot / "source" / "Terrain.Tex.sbfres";
+    if (!std::filesystem::exists(path)) return std::nullopt;
+    const SbfresTextureArchive archive(path);
+    const auto entries = archive.entries();
+    constexpr std::uint32_t layers = 8;
+    const auto indexOf = [&](std::string_view name, std::uint32_t width, std::uint32_t height) {
+        const auto entry = std::find_if(entries.begin(), entries.end(),
+            [name](const SbfresTextureInfo& info) { return info.name == name; });
+        if (entry == entries.end() || entry->layers != layers ||
+            entry->width != width || entry->height != height) {
+            throw std::runtime_error("unexpected terrain water texture layout: " + std::string(name));
+        }
+        return static_cast<std::size_t>(entry - entries.begin());
+    };
+
+    constexpr std::uint32_t waveSize = 512;
+    const auto palette = indexOf("WaterAlb", 7, 1);
+    const auto normal = indexOf("WaterNrm", waveSize, waveSize);
+    const auto emission = indexOf("WaterEmm", waveSize, waveSize);
+    TerrainWaterImages images{{{}, 7, 1, layers}, {{}, waveSize, waveSize, layers}};
+    for (std::uint32_t layer = 0; layer < layers; ++layer) {
+        const auto colors = archive.decodeLayer(palette, layer);
+        images.palette.rgba.insert(images.palette.rgba.end(), colors.data.begin(), colors.data.end());
+        auto waves = archive.decodeLayer(normal, layer);
+        const auto highlights = archive.decodeLayer(emission, layer);
+        // BC5 provides normal XY. Reuse the two free channels for the BC4 mask.
+        for (std::size_t i = 0; i < waves.data.size(); i += 4) {
+            waves.data[i + 2] = highlights.data[i];
+            waves.data[i + 3] = 255;
+        }
+        images.waves.rgba.insert(images.waves.rgba.end(), waves.data.begin(), waves.data.end());
+    }
+    return images;
+}
+
 std::optional<Renderer::TerrainGrassImages> Renderer::decodeTerrainGrass(const std::filesystem::path& terrainRoot) {
     const auto source = terrainRoot / "source";
     const auto model = source / "Terrain.sbfres";
@@ -1364,9 +1400,13 @@ void Renderer::createDescriptorSets() {
                     image.sampler(), image.imageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
                 };
             };
+            // Water uses the same two array slots as terrain, with its own material data.
+            const bool waterMaterial = fragment == "shader_water.frag";
             const std::array terrainImageInfos = {
-                layerInfo(grassMaterial ? terrainGrass_.crossAlbedo : terrainAlbedoLayers_),
-                layerInfo(terrainMaterial ? terrainMaterialMaps_ : fallbackTerrainLayers_)
+                layerInfo(waterMaterial ? terrainWaterPalette_ :
+                    (grassMaterial ? terrainGrass_.crossAlbedo : terrainAlbedoLayers_)),
+                layerInfo(waterMaterial ? terrainWaterWaves_ :
+                    (terrainMaterial ? terrainMaterialMaps_ : fallbackTerrainLayers_))
             };
 
             VkDescriptorImageInfo depthImageInfo{};

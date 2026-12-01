@@ -45,7 +45,7 @@ vec3 skySunTransmission(float height, float sunZenithCosine) {
     return exp(-skyOpticalDepth(column));
 }
 
-AtmosphereSample integrateSkyAtmosphere(float cameraHeight, vec3 ray, vec3 sun, vec3 sunlight) {
+AtmosphereSample integrateSkyAtmosphere(float cameraHeight, vec3 ray, vec3 sun, vec3 sunlight, int sampleCount) {
     float height = clamp(cameraHeight, 1.0, atmosphereHeight);
     float radius = planetRadius + height;
     float viewRadialSpeed = radius * ray.y;
@@ -56,7 +56,6 @@ AtmosphereSample integrateSkyAtmosphere(float cameraHeight, vec3 ray, vec3 sun, 
     bool hitsGround = ray.y < 0.0 && groundDiscriminant >= 0.0;
     if (hitsGround) distance = groundShell / (-viewRadialSpeed + sqrt(groundDiscriminant));
 
-    const int sampleCount = 16;
     vec2 viewColumn = vec2(0.0);
     vec3 rayleighLight = vec3(0.0);
     vec3 mieLight = vec3(0.0);
@@ -93,6 +92,10 @@ AtmosphereSample integrateSkyAtmosphere(float cameraHeight, vec3 ray, vec3 sun, 
     // Convert the scene's relative sunlight intensity to the sky's radiance scale.
     const float skyExposure = 6.0;
     return AtmosphereSample(transmittance, radiance * sunlight * (skyExposure * inverseFourPi));
+}
+
+AtmosphereSample integrateSkyAtmosphere(float cameraHeight, vec3 ray, vec3 sun, vec3 sunlight) {
+    return integrateSkyAtmosphere(cameraHeight, ray, sun, sunlight, 16);
 }
 
 #endif

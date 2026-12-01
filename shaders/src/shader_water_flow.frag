@@ -10,9 +10,10 @@ layout(location = 3) in vec3 fragWorldPosition;
 
 #include "scene_fog.glsl"
 #include "sun_shadow.glsl"
+#include "water_optics.glsl"
 
+layout(early_fragment_tests) in;
 layout(set = 0, binding = 1) uniform sampler2D textureSampler;
-layout(set = 0, binding = 2) uniform sampler2D sceneColorTexture;
 layout(set = 0, binding = 3) uniform sampler2D normalTexture;
 layout(set = 0, binding = 4) uniform sampler2D specularTexture;
 
@@ -92,7 +93,7 @@ float flowWave(
 }
 
 void main() {
-    float time = ubo.time.x;
+    float time = ubo.time.w;
     float directionLength = length(material.waterFlow.xy);
     vec2 flowDirection = directionLength > 0.001
         ? material.waterFlow.xy / directionLength
@@ -159,13 +160,13 @@ void main() {
     }
 
     vec3 lightDirection = normalize(ubo.sunLightDirection.xyz);
-    vec3 viewDirection = normalize(vec3(0.42, 0.48, 0.77));
+    vec3 viewDirection = normalize(ubo.cameraPosition.xyz - fragWorldPosition);
+    if (dot(normal, viewDirection) < 0.0) normal = -normal;
     vec3 ambientLight = max(ubo.ambientLight.rgb, vec3(0.0)) * max(ubo.ambientLight.a, 0.0);
     vec3 diffuseLight = max(ubo.sunLightColor.rgb, vec3(0.0)) * max(ubo.sunLightDirection.w, 0.0);
     vec3 specularLight = mix(vec3(0.78, 0.94, 1.0), diffuseLight, 0.35);
     float diffuseFactor = max(dot(normal, lightDirection), 0.0);
-    // 用固定视线估计 Fresnel 权重，视线越贴近水面，反射成分越强。
-    float fresnel = pow(1.0 - max(dot(normal, viewDirection), 0.0), 3.0);
+    float fresnel = waterFresnel(normal, viewDirection);
     vec3 halfwayDirection = normalize(lightDirection + viewDirection);
     float roughness = clamp(material.roughness, 0.04, 1.0);
     float metallic = clamp(material.metallic, 0.0, 1.0);
@@ -186,21 +187,12 @@ void main() {
     float sunlightVisibility = sunVisibility(fragWorldPosition, sunReceiverNormal(fragWorldPosition));
     waterColor *= ambientLight + diffuseLight * diffuseFactor * sunlightVisibility;
 
-    // 法线 XY 偏移不透明快照的采样点。反射以屏幕 Y 镜像近似，折射直接偏移当前坐标。
     vec2 screenUv = gl_FragCoord.xy * ubo.viewport.zw;
-    vec2 refractionUv = clamp(screenUv + normal.xy * 0.045, vec2(0.001), vec2(0.999));
-    vec2 reflectionUv = clamp(
-        vec2(screenUv.x + normal.x * 0.03, 1.0 - screenUv.y + normal.y * 0.03),
-        vec2(0.001),
-        vec2(0.999)
-    );
-    vec3 sceneRefraction = texture(sceneColorTexture, refractionUv).rgb;
-    vec3 sceneReflection = texture(sceneColorTexture, reflectionUv).rgb;
-    // 已含雾的快照直接参与混合。对本地水色施雾，并用透射率降低高光贡献。
+    WaterRefraction refraction = sampleWaterRefraction(screenUv, fragWorldPosition, normal, viewDirection);
     AtmosphereSample fog = sceneFogAt(fragWorldPosition);
-    vec3 refractedColor = mix(applySceneFog(waterColor, fog), sceneRefraction, 0.48);
-    vec3 reflectedColor = mix(applySceneFog(vec3(0.08, 0.3, 0.42), fog), sceneReflection, 0.78);
-    waterColor = mix(refractedColor, reflectedColor, 0.2 + fresnel * 0.7);
+    vec3 refractedColor = mix(applySceneFog(waterColor, fog), refraction.color, 0.48);
+    vec3 reflectedColor = waterReflection(fragWorldPosition, reflect(-viewDirection, normal), roughness);
+    waterColor = mix(refractedColor, reflectedColor, fresnel);
     waterColor += specularLight * specular * mix(0.75, 1.15, metallic) * specularMapFactor *
         fog.transmittance * sunlightVisibility;
 

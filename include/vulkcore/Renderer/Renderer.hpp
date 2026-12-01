@@ -248,6 +248,11 @@ private:
     };
     static TerrainMaterialImages decodeTerrainMaterials(const TerrainScene& terrain,
         const std::filesystem::path& terrainRoot, const std::atomic<bool>* cancelled);
+    struct TerrainWaterImages {
+        DecodedTexturePixels palette;
+        DecodedTexturePixels waves;
+    };
+    static std::optional<TerrainWaterImages> decodeTerrainWater(const std::filesystem::path& terrainRoot);
     struct TerrainGrassImages {
         std::array<EmbeddedTextureData, 3> images;
         GrassCoverMask coverMask;
@@ -653,6 +658,8 @@ private:
     std::vector<std::unique_ptr<Texture>> alphaMaskTextures_;
     std::unique_ptr<Texture> terrainAlbedoLayers_;
     std::unique_ptr<Texture> terrainMaterialMaps_;
+    std::unique_ptr<Texture> terrainWaterPalette_;
+    std::unique_ptr<Texture> terrainWaterWaves_;
     std::unique_ptr<Texture> terrainMacroAlbedo_;
     std::unique_ptr<Texture> terrainRockCoverage_;
     std::unique_ptr<Texture> fallbackTerrainLayers_;

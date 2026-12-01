@@ -246,6 +246,8 @@ void Renderer::initializeEmptyScene() {
     terrainGrass_ = {};
     terrainAlbedoLayers_.reset();
     terrainMaterialMaps_.reset();
+    terrainWaterPalette_.reset();
+    terrainWaterWaves_.reset();
     terrainMacroAlbedo_.reset();
     terrainRockCoverage_.reset();
     terrainResourcePath_.clear();
@@ -440,7 +442,7 @@ void Renderer::appendWaterToScene(const TerrainMeshData& waterMesh) {
     waterMaterial.baseColor = glm::vec4(0.84f, 0.96f, 1.0f, 1.0f);
     waterMaterial.metallic = 0.05f;
     waterMaterial.roughness = 0.18f;
-    waterMaterial.opacity = 0.9f;
+    waterMaterial.opacity = 1.0f;
     waterMaterial.blendMode = MaterialData::BlendMode::AlphaBlend;
     waterMaterial.depthWrite = false;
     waterMaterial.doubleSided = true;
@@ -1698,6 +1700,8 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         TerrainMeshData waterMesh;
         TerrainMeshData roadMesh;
         std::optional<TerrainMaterialImages> terrainMaterials;
+        std::optional<TerrainWaterImages> waterTextures;
+        std::string waterTextureError;
         std::optional<TerrainGrassImages> grass;
         std::string terrainError;
         std::string roadLayoutError;
@@ -1722,6 +1726,14 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 prepared.terrainMesh = prepared.terrain->buildMesh({}, cancelled);
                 if (stopping()) return prepared;
                 prepared.waterMesh = prepared.terrain->buildWaterMesh({}, cancelled);
+                if (stopping()) return prepared;
+                if (kWaterRenderingEnabled && !prepared.waterMesh.indices.empty()) {
+                    try {
+                        prepared.waterTextures = decodeTerrainWater(terrainPath);
+                    } catch (const std::exception& error) {
+                        prepared.waterTextureError = error.what();
+                    }
+                }
                 if (stopping()) return prepared;
                 if (!roadLayoutPath.empty()) {
                     try {
@@ -1973,6 +1985,23 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         sceneStatusFailed_ = true;
         sceneStatus_ = error.what();
         co_return false;
+    }
+    if (!assets.waterTextureError.empty()) {
+        warnResource("Terrain water textures", terrainPath / "source", assets.waterTextureError);
+    }
+    if (assets.waterTextures) {
+        try {
+            constexpr auto clamp = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            auto palette = std::make_unique<Texture>(*context_, assets.waterTextures->palette,
+                true, TextureColorSpace::Linear, clamp, clamp, false);
+            auto waves = std::make_unique<Texture>(*context_, assets.waterTextures->waves,
+                true, TextureColorSpace::Linear);
+            terrainWaterPalette_ = std::move(palette);
+            terrainWaterWaves_ = std::move(waves);
+        } catch (const std::exception& error) {
+            warnResource("Terrain water textures", terrainPath / "source", error.what());
+        }
+        assets.waterTextures.reset();
     }
     if (assets.grass) {
         try {
