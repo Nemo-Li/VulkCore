@@ -60,11 +60,11 @@ float bladeDither(vec2 root) {
 
 void main() {
     // waterSurface 分别保存高度倍率、最小和最大倾斜弧度、GrassLod。
-    // LOD1 用第二个分量传入能形成连续覆盖的最小草丛宽度。
+    // LOD1 的 y、z 分别是最小草丛宽度和按镜头俯角计算的可见比例。
     float lod = material.waterSurface.w;
     bool nearBlade = lod < 0.5;
-    bool crossCard = lod > 0.5 && lod < 1.5;
-    bool vegetation = nearBlade || crossCard;
+    bool billboard = lod > 0.5 && lod < 1.5;
+    bool vegetation = nearBlade || billboard;
     vec3 root = inRootHeight.xyz;
     mat4 model = ubo.model * material.nodeTransform;
     float sceneScale = max(abs(ubo.cameraPosition.w), 0.000001);
@@ -72,19 +72,32 @@ void main() {
     vec3 cameraDelta = ubo.cameraPosition.xyz - rootScene;
     float distanceWorld = (vegetation ? length(cameraDelta) : length(cameraDelta.xz)) / sceneScale;
     vec4 fade = material.waterFlow;
-    float fadeIn = crossCard ? smoothstep(fade.x, fade.y, distanceWorld) : 1.0;
+    float fadeIn = billboard ? smoothstep(fade.x, fade.y, distanceWorld) : 1.0;
     float fadeOut = 1.0 - smoothstep(fade.z, fade.w, distanceWorld);
-    float visibility = crossCard ? fadeIn : fadeOut;
+    float visibility = billboard ? fadeIn * material.waterSurface.z : fadeOut;
     float dither = bladeDither(root.xz);
     // Reject invisible instances before doing wind and growth work for each vertex.
     gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
     if (fadeOut <= 0.0 || visibility <= dither) return;
 
     vec3 rootNormal = inNormalWidth.xyz;
-    float yaw = inMotion.x;
-    vec3 right = vec3(cos(yaw), 0.0, sin(yaw));
-    vec3 forward = vec3(-right.z, 0.0, right.x);
-    // 近处草叶由四对边缘顶点和一个尖端构成，花卡只用两行。与 CPU 的 kGrassIndices 对应。
+    vec3 right;
+    vec3 forward;
+    mat3 localFromScene = inverse(mat3(model));
+    if (billboard) {
+        // Rotate the card around its growth axis using the direction from its root to the camera.
+        vec3 localView = normalize(localFromScene * cameraDelta);
+        vec3 widthDirection = cross(rootNormal, localView);
+        float widthLengthSquared = dot(widthDirection, widthDirection);
+        if (widthLengthSquared < 1e-6) return;
+        right = widthDirection * inversesqrt(widthLengthSquared);
+        forward = cross(right, rootNormal);
+    } else {
+        float yaw = inMotion.x;
+        right = vec3(cos(yaw), 0.0, sin(yaw));
+        forward = vec3(-right.z, 0.0, right.x);
+    }
+    // 近处草叶由四对边缘顶点和一个尖端构成，卡片只用两行。与 CPU 的 kGrassIndices 对应。
     bool tip = nearBlade && gl_VertexIndex == 8;
     float side = tip ? 0.0 : float(gl_VertexIndex & 1) * 2.0 - 1.0;
     int row = gl_VertexIndex / 2;
@@ -116,7 +129,7 @@ void main() {
         width = baseWidth * (1.0 - 0.62 * heightWeight);
     }
     float canopyBlend = 0.0;
-    if (crossCard) {
+    if (billboard) {
         width *= mix(1.0, 0.36, shortGrass);
         // Use the uncollapsed canopy footprint so fading does not feed back into the test.
         vec4 rootView = ubo.view * vec4(rootScene, 1.0);
@@ -175,11 +188,11 @@ void main() {
     localPosition.xz += trampleDirection * interaction * bendWeight * (nearBlade ? 0.30 : 0.18) * trampleStrength;
     localPosition.y -= interaction * bendWeight * 0.14 * trampleStrength;
 
-    if (!crossCard) localPosition.y -= (1.0 - fadeOut) * bladeHeight * 0.52;
+    if (!billboard) localPosition.y -= (1.0 - fadeOut) * bladeHeight * 0.52;
     fragWorldPosition = (model * vec4(localPosition, 1.0)).xyz;
     gl_Position = ubo.projection * ubo.view * vec4(fragWorldPosition, 1.0);
 
-    mat3 normalMatrix = transpose(inverse(mat3(model)));
+    mat3 normalMatrix = transpose(localFromScene);
     fragBladeUv = vec2(side * 0.5 + 0.5, heightWeight);
     fragNormal = normalize(normalMatrix * mix(forward, rootNormal, vegetation ? 0.88 : 0.68));
     fragLod = lod;

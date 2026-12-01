@@ -62,7 +62,7 @@ vec3 yellowFlower(vec2 uv) {
 void main() {
     vec3 shadowNormal = sunReceiverNormal(fragWorldPosition);
     bool nearBlade = fragLod < 0.5;
-    bool crossCard = fragLod > 0.5 && fragLod < 1.5;
+    bool billboard = fragLod > 0.5 && fragLod < 1.5;
     bool smallYellowFlower = fragLod > 3.5; // GrassLod::YellowFlowerCard
     float bladeHeight = clamp(fragBladeUv.y, 0.0, 1.0);
     vec2 uv = vec2(fragBladeUv.x, 1.0 - bladeHeight);
@@ -78,10 +78,9 @@ void main() {
     vec3 ambient = max(ubo.ambientLight.rgb, vec3(0.0)) * max(ubo.ambientLight.a, 0.0);
     vec3 sunlight = max(ubo.sunLightColor.rgb, vec3(0.0)) * max(ubo.sunLightDirection.w, 0.0);
 
-    if (nearBlade || crossCard) {
+    if (nearBlade || billboard) {
         vec3 albedo;
-        if (crossCard) {
-            // Each tuft's two cards share the same variety and alpha cutoff.
+        if (billboard) {
             vec4 sampleColor = texture(grassCrossAlbedo, vec3(uv, step(0.5, variation)));
             if (sampleColor.a < 0.36) discard;
             albedo = sampleColor.rgb;
@@ -89,12 +88,13 @@ void main() {
             albedo = texture(grassBladeAlbedo, uv).rgb;
         }
         if (fragMapColor.a > 0.0) {
-            // The map sets the RGB for both LODs. Texture luminance preserves
-            // leaf detail and the root-to-tip gradient gives the blades depth.
-            float textureLuma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
-            float leafDetail = mix(0.78, 1.22, smoothstep(0.0, 0.55, textureLuma));
-            float rootShade = mix(0.78, 1.05, bladeHeight);
-            albedo = fragMapColor.rgb * (leafDetail * rootShade);
+            // Mean linear luminance of the supplied textures, excluding cutout pixels.
+            const float bladeMeanLuminance = 0.07531;
+            const float billboardMeanLuminance = 0.06509;
+            const float textureContrast = 0.60;
+            float referenceLuminance = billboard ? billboardMeanLuminance : bladeMeanLuminance;
+            float relativeLuminance = dot(albedo, vec3(0.2126, 0.7152, 0.0722)) / referenceLuminance;
+            albedo = fragMapColor.rgb * mix(1.0, relativeLuminance, textureContrast);
         }
 
         vec3 groundFacingNormal = dot(shadowNormal, normal) < 0.0 ? -shadowNormal : shadowNormal;
@@ -103,11 +103,11 @@ void main() {
         ambient += effectPointLighting(fragWorldPosition, normal);
         float diffuse = mix(0.25, 0.84, meadowDiffuse(facing));
         vec3 halfDirection = normalize(lightDirection + viewDirection);
-        float specularMask = texture(grassSpecular, vec2(crossCard ? 0.5 : uv.x, uv.y)).r;
+        float specularMask = texture(grassSpecular, vec2(billboard ? 0.5 : uv.x, uv.y)).r;
         float specular = specularMask * pow(max(dot(normal, halfDirection), 0.0), 28.0) * 0.052;
         vec3 lighting = ambient + sunlight * (diffuse + (backLight + rim) * 0.35);
         vec3 color = albedo * kMeadowTextureExposure * material.baseColor.rgb * lighting + sunlight * specular;
-        if (crossCard && fragMapColor.a > 0.0) {
+        if (billboard && fragMapColor.a > 0.0) {
             vec3 canopyLight = ambient + sunlight * meadowCanopyDiffuse(groundFacingNormal, lightDirection);
             vec3 canopyColor = meadowCanopyAlbedo(fragMapColor.rgb) * material.baseColor.rgb * canopyLight;
             color = mix(color, canopyColor, fragCanopyBlend);

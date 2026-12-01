@@ -463,7 +463,7 @@ void checkGrassCoverage() {
             if (root.x >= 128.0f && root.x < 144.0f && root.z >= 96.0f && root.z < 112.0f) ++cardsInCell;
         }
     }
-    require(cardsInCell == 2 * 40 * 40, "one fully covered cell must contain the dense LOD1 grid");
+    require(cardsInCell == 40 * 40, "every root in a fully covered LOD1 cell must have one billboard");
     const auto roadMesh = scene->buildRoadMesh({TerrainRoadPath{4.0f, {{90, 96}, {110, 96}}}});
     require(!roadMesh.indices.empty(), "grass fixture road must generate");
     GrassCoverage grassBesideRoad;
@@ -496,9 +496,8 @@ void checkGrassCoverage() {
         near->mapColor == std::array<std::uint8_t, 4>{24, 150, 60, 255},
         "mesh blades must carry both map height and RGB");
     const auto* mappedCard = nearest({132.0f, 96.0f}, GrassLod::CrossCard);
-    require(mappedCard && mappedCard->mapColor == near->mapColor &&
-        (mappedCard + 1)->mapColor == mappedCard->mapColor,
-        "both cross cards must carry the same RGB as nearby mesh blades");
+    require(mappedCard && mappedCard->mapColor == near->mapColor,
+        "a billboard must carry the same map RGB as nearby mesh blades");
     const auto startingRoot = near->rootHeight;
     const auto* flower = nearest({96.0f, 96.0f}, GrassLod::YellowFlowerCard);
     require(flower && flower->normalWidth.w > 0.0f && flower->normalWidth.w <= 0.092f,
@@ -594,7 +593,7 @@ void checkGrassCoverage() {
             ++coverageCounts[range.lod == GrassLod::NearMesh ? 0 : 1];
         }
     }
-    require(coverageCounts[0] > 0 && coverageCounts[1] > 0, "the paths must contain mesh blades and cross cards");
+    require(coverageCounts[0] > 0 && coverageCounts[1] > 0, "the paths must contain mesh blades and grass billboards");
     grass.setCoverMask(dark);
     require(grass.update(*scene, {96.0f, 620.0f}) &&
         std::ranges::none_of(grass.ranges(), [](const auto& range) { return range.lod == GrassLod::NearMesh; }) &&
@@ -603,9 +602,7 @@ void checkGrassCoverage() {
     grass.setCoverMask(cover);
     grass.update(*scene, {96.0f, 620.0f});
     const auto* cross = nearest({126.0f, 604.0f}, GrassLod::CrossCard);
-    require(cross && (cross + 1)->rootHeight == cross->rootHeight &&
-        std::abs((cross + 1)->motion.x - cross->motion.x - glm::half_pi<float>()) < 0.00001f,
-        "LOD1 must draw two perpendicular cards at one root");
+    require(cross != nullptr, "the rotated cover must allow some grass billboards");
     const auto stableCardRoot = cross->rootHeight;
     const glm::vec2 bladeProbe(96.0f, 620.0f);
     const auto* blade = nearest(bladeProbe, GrassLod::NearMesh);

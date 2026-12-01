@@ -230,7 +230,9 @@ GrassCoverage::Cell GrassCoverage::buildCell(
                 const float shade = hash01(seed + 9u);
                 const float tilt = hash01(seed + 6u);
                 append(root, normal, height, width, yaw, tilt, seed, shade, *map);
-                append(root, normal, height, width, yaw + kPi * 0.5f, tilt, seed, shade, *map);
+                if (flower) {
+                    append(root, normal, height, width, yaw + kPi * 0.5f, tilt, seed, shade, *map);
+                }
             }
         }
     }

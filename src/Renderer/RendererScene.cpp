@@ -634,7 +634,7 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain) {
     grassNode.boundsMaximum = terrain.boundsMaximum();
 
     constexpr std::array<const char*, kGrassLods.size()> lodNames{
-        "LOD0 Near Curved Blades", "LOD1 Grass Cross Cards", "Wildflower Cross Cards", "Small Yellow Flowers"
+        "LOD0 Near Curved Blades", "LOD1 Grass Billboards", "Wildflower Cross Cards", "Small Yellow Flowers"
     };
     for (std::size_t layer = 0; layer < lodNames.size(); ++layer) {
         const auto lod = kGrassLods[layer];

@@ -432,10 +432,15 @@ void Renderer::recordCommandBuffer(
     std::vector<DrawItem> casters;
     bool needsOpaqueSnapshot = realtimeNeedsOpaqueSnapshot();
     const bool grassGroundCoverEnabled = terrainGrass_.groundCover && isSceneNodeRenderEnabled(kGrassSceneNodeId);
+    // Fade billboards from 45° to 60° below the horizon and skip their draw past the cutoff.
+    const float grassBillboardVisibility = 1.0f - glm::smoothstep(
+        glm::sin(glm::radians(45.0f)), glm::sin(glm::radians(60.0f)), -cameraForward_.y
+    );
     terrainDrawCandidates_ = 0;
     terrainDrawCulled_ = 0;
     for (const MeshPart& part : meshData_.parts) {
         const auto grassLod = grassLodForLayer(part.nodeId - kGrassLodNodeBase);
+        if (grassLod == GrassLod::CrossCard && grassBillboardVisibility <= 0.0f) continue;
         if ((!grassLod && part.indexCount == 0) || !isSceneNodeRenderEnabled(part.nodeId)) continue;
         if (grassLod && (grassCoverage_.ranges().empty() || !grassIndexBuffer_ ||
             (isGrassVegetation(*grassLod) && !terrainGrass_.bladeAlbedo))) continue;
@@ -599,8 +604,10 @@ void Renderer::recordCommandBuffer(
             materialPushConstants.metallic = ochreDirtRatio_;
             materialPushConstants.waterSurface.x = isGrassVegetation(*item.grassLod) ? grassHeightScale_ : 1.0f;
             materialPushConstants.waterSurface.w = static_cast<float>(*item.grassLod);
-            if (*item.grassLod == GrassLod::CrossCard) materialPushConstants.waterSurface.y = kGrassCardMinWidth;
-            if (*item.grassLod == GrassLod::NearMesh) {
+            if (*item.grassLod == GrassLod::CrossCard) {
+                materialPushConstants.waterSurface.y = kGrassCardMinWidth;
+                materialPushConstants.waterSurface.z = grassBillboardVisibility;
+            } else if (*item.grassLod == GrassLod::NearMesh) {
                 // LOD0 has no fade-in, so reuse the first component for the growth noise frequency.
                 materialPushConstants.waterFlow.x = 1.0f / grassGrowth_.noiseSize;
                 materialPushConstants.waterSurface.y = glm::radians(grassGrowth_.minimumTilt);

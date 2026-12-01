@@ -10,6 +10,6 @@ float meadowCanopyDiffuse(vec3 normal, vec3 lightDirection) {
 }
 
 vec3 meadowCanopyAlbedo(vec3 mapColor) {
-    // Mean leaf brightness and root-to-tip shade for the distant canopy.
+    // Fixed brightness scale for the distant canopy.
     return mapColor * (kMeadowTextureExposure * 0.92);
 }
