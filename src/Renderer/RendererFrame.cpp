@@ -673,8 +673,7 @@ void Renderer::recordCommandBuffer(
         }
     };
 
-    const bool drawDaylight = skyboxEnabled_ &&
-        skyboxTexture_ != nullptr && currentFrame_ < skyboxDescriptorSets_.size();
+    const bool drawDaylight = skyboxEnabled_ && currentFrame_ < skyboxDescriptorSets_.size();
     // Preserve the draw order when an opaque material deliberately skips depth writes.
     const bool skyBeforeOpaque = drawDaylight && std::any_of(opaque.begin(), opaque.end(),
         [&](const DrawItem& item) { return !meshData_.materials[item.materialIndex].depthWrite; });

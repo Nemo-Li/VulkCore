@@ -21,7 +21,7 @@ layout(set = 0, binding = VULKCORE_SCENE_FRAME_BINDING) uniform UniformBufferObj
     vec4 distanceFogParams;
     vec4 distanceFogHorizon;
     vec4 distanceFogUpper;
-    vec4 daylight; // x 启用晴天散射，y 云的时间（秒），z 启用云纹理，w 保留。
+    vec4 daylight; // x 启用天空散射，y 云的时间（秒），z 启用云纹理，w 启用天空贴图。
     vec4 floatingMist; // x 数量，y 全局浓度，z 时间，w 保留。
     vec4 mistCenters[16]; // xyz 椭球中心，w 单团密度。
     vec4 mistInverseRadii[16]; // xyz 三轴半径的倒数，w 噪声种子。

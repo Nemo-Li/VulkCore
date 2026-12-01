@@ -1,4 +1,4 @@
-// 晴天空气的单次散射近似。天空和场景表面沿同一个密度模型积分。
+// 共用相函数。地表雾和贴图天空使用下方的近地密度解析近似。
 struct AtmosphereSample {
     vec3 transmittance;
     vec3 inscatter;

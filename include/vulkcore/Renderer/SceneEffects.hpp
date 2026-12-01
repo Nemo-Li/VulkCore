@@ -24,7 +24,7 @@ struct EnvironmentFogSettings {
     float startDistance = 300.0f;
     float endDistance = 3200.0f;
     float opacity = 0.93f;
-    glm::vec3 color{0.125f, 0.317f, 0.565f};
+    glm::vec3 color{0.15f, 0.37f, 0.64f};
     float baseHeight = 45.0f;
     float topHeight = 290.0f;
     float heightOpacity = 0.24f;

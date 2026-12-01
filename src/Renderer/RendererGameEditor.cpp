@@ -816,6 +816,12 @@ void Renderer::drawGameInspector() {
             auto& env = fog.environment;
             editorDirty_ |= ImGui::Checkbox("Use environment palette", &env.enabled);
             if (env.enabled) {
+                if (ImGui::ColorEdit3("Far terrain RGB", &env.color.x, ImGuiColorEditFlags_Float |
+                        ImGuiColorEditFlags_DisplayRGB | ImGuiColorEditFlags_InputRGB)) {
+                    env.color = glm::clamp(env.color, glm::vec3(0.0f), glm::vec3(1.0f));
+                    editorDirty_ = true;
+                }
+                ImGui::SetItemTooltip("Linear RGB. Distant surfaces approach this color as distance fog increases.");
                 if (ImGui::DragFloatRange2("Distance range", &env.startDistance, &env.endDistance,
                         5.0f, 0.0f, 20000.0f)) {
                     env.endDistance = std::max(env.endDistance, env.startDistance + 1.0f);
@@ -823,8 +829,6 @@ void Renderer::drawGameInspector() {
                 }
                 editorDirty_ |= ImGui::SliderFloat("Distance opacity", &env.opacity, 0.0f, 1.0f,
                     "%.2f", ImGuiSliderFlags_AlwaysClamp);
-                editorDirty_ |= ImGui::ColorEdit3("Distance color", &env.color.x,
-                    ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_InputRGB);
                 if (ImGui::DragFloatRange2("Height range", &env.baseHeight, &env.topHeight,
                         1.0f, -2000.0f, 8000.0f)) {
                     env.topHeight = std::max(env.topHeight, env.baseHeight + 1.0f);
@@ -853,7 +857,7 @@ void Renderer::drawGameInspector() {
         if (editorSelection_ == EditorSelection::Skybox) {
             ImGui::SeparatorText("Skybox");
             editorDirty_ |= ImGui::Checkbox("Visible", &skyboxEnabled_);
-            drawEditorTexture("Sky palette", skyboxTexturePath_, defaultSkyboxPath(),
+            drawEditorTexture("Sky palette (optional)", skyboxTexturePath_, {},
                 [this](const auto& path) { applySkyboxTexture(path); });
             ImGui::SeparatorText("Graphics Pipeline");
             drawEditorShader(ShaderStage::Vertex, "shader_skybox.vert", "skybox");

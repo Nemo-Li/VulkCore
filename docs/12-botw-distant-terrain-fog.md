@@ -12,17 +12,17 @@
 
 ```text
 distance_fog 150 2400 0.88 0.66 0.74 0.80 0.24 0.42 0.70
-environment_fog 300 3200 0.93 0.125 0.317 0.565 45 290 0.24 0.32 0.39 0.36
+environment_fog 300 3200 0.93 0.15 0.37 0.64 45 290 0.24 0.32 0.39 0.36
 ```
 
 | `environment_fog` 字段顺序 | 游戏场景值 | 作用 |
 | --- | --- | --- |
 | 起始距离、结束距离、最大权重 | `300 3200 0.93` | 300 米以后逐渐减小岩面反差，3200 米处达到最大雾量，仍保留 7% 的原表面光照 |
-| 距离雾 RGB | `0.125 0.317 0.565` | 把红岩、草坡和暗面逐渐收拢到冷蓝色 |
+| 距离雾 RGB | `0.15 0.37 0.64` | 远山逐渐趋向较亮的冷蓝色 |
 | 底部高度、顶部高度、最大权重 | `45 290 0.24` | 在 45 米以下达到最高的高度雾权重，至 290 米逐渐消失 |
 | 高度雾 RGB | `0.32 0.39 0.36` | 让中距离低地呈灰绿色，与山脊的冷蓝色形成层次 |
 
-`distance_fog` 的地平线色调用于天空散射。场景将它调成较浅、偏暖的色调，让天空和远处山脊之间形成明暗分离。桌面场景编辑器的 **Environment → Environment Fog** 可调节颜色、距离、高度和权重。保存场景会写回 `environment_fog`。 [游戏场景](../scenes/game.scene)
+桌面场景编辑器的 **Environment → Environment Fog → Far terrain RGB** 可拖动或输入 0 到 1 的线性 R、G、B 数值，也可点击色块选色。数值每帧更新到渲染器，保存场景时写回 `environment_fog`。同一面板的 **Distance range** 和 **Distance opacity** 分别调整雾效的距离范围和最大权重。 [游戏场景](../scenes/game.scene)
 
 ## 着色与合成
 
@@ -39,7 +39,7 @@ C = C_lit * T + L;
 
 ## 场景记录与兼容决策
 
-使用独立的 `environment_fog` 记录覆盖地表距离雾。现有 `distance_fog` 同时作为场景天空散射参数和旧地表雾路径。加载时校验颜色、权重和两个范围的次序，场景缺少新记录时沿用原来的散射或地形默认薄雾。帧 UBO 复用原来预留的三个 `vec4`，保留其后阴影、草地与特效光数据的字节偏移。 [场景加载与保存](../src/Renderer/RendererScene.cpp) · [帧 UBO](../include/vulkcore/Renderer/UniformBuffer.hpp)
+使用独立的 `environment_fog` 记录覆盖地表距离雾。现有 `distance_fog` 可供旧地表雾路径和可选的贴图天空使用。加载时校验颜色、权重和两个范围的次序，场景缺少新记录时沿用原来的散射或地形默认薄雾。帧 UBO 复用原来预留的三个 `vec4`，保留其后阴影、草地与特效光数据的字节偏移。 [场景加载与保存](../src/Renderer/RendererScene.cpp) · [帧 UBO](../include/vulkcore/Renderer/UniformBuffer.hpp)
 
 ## 固定机位复现
 

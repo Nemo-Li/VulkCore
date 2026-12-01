@@ -236,7 +236,6 @@ private:
                           std::optional<std::uint32_t> material = std::nullopt);
     void drawEditorShaderDialog();
     void applyEditorShader();
-    std::filesystem::path defaultSkyboxPath() const;
     void applySkyboxTexture(const std::filesystem::path& path);
     struct TerrainMaterialImages {
         DecodedTexturePixels albedo;

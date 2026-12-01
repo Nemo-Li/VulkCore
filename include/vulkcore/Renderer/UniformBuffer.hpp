@@ -30,7 +30,7 @@ struct UniformBufferObject {
     glm::vec4 distanceFogParams{0.0f}; // start, half distance, max opacity, enabled
     glm::vec4 distanceFogHorizon{0.0f}; // linear RGB
     glm::vec4 distanceFogUpper{0.0f}; // linear RGB
-    glm::vec4 daylight{0.0f}; // daylight enabled, cloud time in seconds, cloud texture enabled, reserved
+    glm::vec4 daylight{0.0f}; // daylight enabled, cloud time in seconds, cloud texture enabled, sky palette enabled
     static constexpr std::size_t kMaxFloatingMistPuffs = 16;
     glm::vec4 floatingMist{0.0f}; // count, opacity, time, reserved
     std::array<glm::vec4, kMaxFloatingMistPuffs> mistCenters{}; // world center, density

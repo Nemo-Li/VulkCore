@@ -1,9 +1,10 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// 在天空背景中合成纬向渐变、方向散射、太阳盘与云雾。
+// 在天空背景中合成大气散射、太阳盘与云雾。
 
 #include "scene_fog.glsl"
+#include "sky_atmosphere.glsl"
 #include "sky_clouds.glsl"
 #include "solar_disk.glsl"
 
@@ -21,23 +22,26 @@ void main() {
     vec3 sunlight = ubo.sunLightColor.rgb * ubo.sunLightDirection.w;
     float sunCosine = clamp(dot(ray, sun), -1.0, 1.0);
 
-    // 无云天空贴图沿经度颜色恒定。固定采样一列保留天顶到下方的纬度渐变，并消除经度接缝。
-    float latitude = acos(clamp(ray.y, -1.0, 1.0)) / PI;
-    vec3 palette = texture(skyboxTexture, vec2(0.5, latitude)).rgb;
-    const float skyDistance = 48000.0;
-    // 天空贴图已经绘制了蓝天渐变，用固定权重叠加积分结果。
-    const float skyAtmosphereBlend = 0.35;
-    vec3 scattered = applySceneFog(palette, daylightAt(ray, 0.0, skyDistance));
-    vec3 color = mix(palette, scattered, skyAtmosphereBlend);
-
-    // 单位方向之差的长度是球面弦长，随视线与太阳的夹角单调增加。
-    // fwidth 估算一个像素内的弦长变化，以此软化日盘边缘并减轻锯齿。
+    // fwidth 估算像素的角宽，使日盘的轮廓平滑。
     float sunDistance = length(ray - sun);
     float edge = max(0.001, fwidth(sunDistance));
     float disk = 1.0 - smoothstep(solarDiskRadius - edge, solarDiskRadius + edge, sunDistance);
     float sunVisibility = solarElevationFade(sun.y);
-    color += sunlight * vec3(1.0, 0.97, 0.86) * sunVisibility *
-        (2.8 * disk + 0.18 * miePhase(sunCosine, 0.91));
+    vec3 diskLight = sunlight * vec3(1.0, 0.97, 0.86) * sunVisibility;
+
+    vec3 color;
+    if (ubo.daylight.w > 0.5) {
+        // 显式指定的旧场景贴图保留原有纬向渐变和合成方式。
+        float latitude = acos(clamp(ray.y, -1.0, 1.0)) / PI;
+        vec3 palette = texture(skyboxTexture, vec2(0.5, latitude)).rgb;
+        vec3 scattered = applySceneFog(palette, daylightAt(ray, 0.0, 48000.0));
+        color = mix(palette, scattered, 0.35) +
+            diskLight * (2.8 * disk + 0.18 * miePhase(sunCosine, 0.91));
+    } else {
+        float cameraHeight = daylightWorldPosition(ubo.cameraPosition.xyz).y;
+        AtmosphereSample sky = integrateSkyAtmosphere(cameraHeight, ray, sun, sunlight);
+        color = sky.inscatter + diskLight * (2.8 * disk) * sky.transmittance;
+    }
 
     color = compositeSkyClouds(color, ray, sun, sunlight);
     const float skyMistDistance = 1600.0;

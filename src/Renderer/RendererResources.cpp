@@ -873,31 +873,28 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
     co_return true;
 }
 
-std::filesystem::path Renderer::defaultSkyboxPath() const {
-    return (assetsDirectory_.empty() ? locateAssetsDirectory() : assetsDirectory_) /
-        "textures" / "skybox_botw_day.png";
-}
-
 void Renderer::createSkyboxTexture() {
     skyboxTexture_.reset();
-    const auto skyboxPath = skyboxTexturePath_.empty() ? defaultSkyboxPath() : skyboxTexturePath_;
+    if (skyboxTexturePath_.empty()) return;
     try {
         skyboxTexture_ = std::make_unique<Texture>(
             *context_,
-            skyboxPath,
+            skyboxTexturePath_,
             VK_SAMPLER_ADDRESS_MODE_REPEAT,
             VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
         );
     } catch (const std::exception& error) {
         std::cerr << "warning: failed to load skybox texture '"
-                  << skyboxPath.string() << "': " << error.what() << '\n';
+                  << skyboxTexturePath_.string() << "': " << error.what() << '\n';
     }
 }
 
 void Renderer::applySkyboxTexture(const std::filesystem::path& path) {
-    auto texture = std::make_unique<Texture>(*context_,
-        path.empty() ? defaultSkyboxPath() : path,
-        VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+    std::unique_ptr<Texture> texture;
+    if (!path.empty()) {
+        texture = std::make_unique<Texture>(*context_, path,
+            VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+    }
     context_->waitIdle();
     skyboxTexture_ = std::move(texture);
     skyboxTexturePath_ = path;
@@ -1274,7 +1271,8 @@ void Renderer::createDescriptorSets() {
     const uint32_t materialCount = static_cast<uint32_t>(meshData_.materials.size());
     const uint32_t descriptorSetCount = kMaxFramesInFlight * materialCount;
     if (!skyCloudFields_) {
-        const auto cloudPath = defaultSkyboxPath().parent_path() / "sky_cloud_fields.png";
+        const auto cloudPath = (assetsDirectory_.empty() ? locateAssetsDirectory() : assetsDirectory_) /
+            "textures" / "sky_cloud_fields.png";
         try {
             skyCloudFields_ = std::make_unique<Texture>(*context_, cloudPath,
                 VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_REPEAT, TextureColorSpace::Linear);
@@ -1817,8 +1815,8 @@ std::optional<glm::mat4> Renderer::updateUniformBuffer() {
     );
     ubo.cameraPosition = glm::vec4(cameraPosition_, modelScale_);
     ubo.grassBladeWidthRange = glm::vec4(grassGrowth_.minimumBladeWidth, grassGrowth_.maximumBladeWidth, 0.0f, 0.0f);
-    if (skyboxTexture_ != nullptr && skyboxEnabled_) {
-        ubo.daylight = glm::vec4(1.0f, weatherTime, skyCloudFields_ ? 1.0f : 0.0f, 0.0f);
+    if (skyboxEnabled_) {
+        ubo.daylight = glm::vec4(1.0f, weatherTime, skyCloudFields_ ? 1.0f : 0.0f, skyboxTexture_ ? 1.0f : 0.0f);
     }
     if (distanceFogSettings_.enabled) {
         const auto& fog = distanceFogSettings_;

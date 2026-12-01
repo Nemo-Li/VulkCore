@@ -1997,9 +1997,8 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     skyboxTexturePath_ = sceneImagePath(skyboxImage);
     if (skyboxEnabled_) {
         createSkyboxTexture();
-        if (!skyboxTexture_) {
-            warnResource("Skybox", skyboxTexturePath_.empty() ? defaultSkyboxPath() : skyboxTexturePath_,
-                "texture could not be loaded");
+        if (!skyboxTexturePath_.empty() && !skyboxTexture_) {
+            warnResource("Skybox", skyboxTexturePath_, "texture could not be loaded, using procedural sky");
         }
     } else {
         skyboxTexture_.reset();
