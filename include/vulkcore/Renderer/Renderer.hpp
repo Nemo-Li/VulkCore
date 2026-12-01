@@ -245,6 +245,7 @@ private:
         DecodedTexturePixels rockCoverage;
         std::vector<int> layerForTile;
         std::vector<std::uint8_t> missingIds;
+        std::array<glm::vec3, 256> detailMaterials{};
     };
     static TerrainMaterialImages decodeTerrainMaterials(const TerrainScene& terrain,
         const std::filesystem::path& terrainRoot, const std::atomic<bool>* cancelled);
@@ -257,8 +258,12 @@ private:
         std::array<EmbeddedTextureData, 3> images;
         GrassCoverMask coverMask;
         DecodedTexturePixels groundCover;
+        DecodedTexturePixels details;
+        std::vector<TerrainDetailVariant> detailVariants;
+        std::string detailWarning;
     };
-    static std::optional<TerrainGrassImages> decodeTerrainGrass(const std::filesystem::path& terrainRoot);
+    static std::optional<TerrainGrassImages> decodeTerrainGrass(
+        const std::filesystem::path& terrainRoot, bool terrainDetails);
     SceneLoadTask uploadTerrainGrass(TerrainGrassImages images);
     void loadResourceSettings();
     void loadTransformSettings(
@@ -270,7 +275,7 @@ private:
     void appendRoadToScene(const TerrainMeshData& roadMesh);
     void appendWaterToScene(const TerrainMeshData& waterMesh);
     void appendPlayerToScene();
-    void appendGrassToScene(const TerrainScene& terrain);
+    void appendGrassToScene(const TerrainScene& terrain, bool terrainDetails);
     void buildForest(const TerrainScene& terrain);
     std::size_t appendStaticModel(MeshData mesh);
     std::size_t placementModel(const std::filesystem::path& path);
@@ -671,10 +676,12 @@ private:
         std::unique_ptr<Texture> crossAlbedo;
         std::unique_ptr<Texture> specular;
         std::unique_ptr<Texture> groundCover;
+        std::unique_ptr<Texture> details;
     } terrainGrass_;
     std::filesystem::path skyboxTexturePath_;
     bool skyboxEnabled_ = false;
     float grassHeightScale_ = 1.0f;
+    bool terrainDetailsEnabled_ = false;
     GrassGrowthSettings grassGrowth_;
     std::unique_ptr<Texture> fallbackTexture_;
     std::unique_ptr<Texture> fallbackNormalTexture_;

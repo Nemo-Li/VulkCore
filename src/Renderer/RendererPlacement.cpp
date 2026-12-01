@@ -91,12 +91,27 @@ std::size_t Renderer::placementModel(const std::filesystem::path& path) {
 
 void Renderer::refreshPlacementInstances() {
     placementInstances_.clear();
+    std::vector<TerrainDetailTree> detailTrees;
+    const auto addDetailTree = [&](glm::vec3 root, const TerrainChunkBounds& bounds, float scale) {
+        const glm::vec3 extent = bounds.maximum - bounds.minimum;
+        const float radius = 0.5f * std::max(extent.x, extent.z) * scale;
+        detailTrees.push_back({root, std::clamp(radius, 0.6f, 8.0f)});
+    };
+    if (terrainDetailsEnabled_) {
+        for (const auto& tree : forestInstances_) {
+            addDetailTree(glm::vec3(tree.transform[3]), forestModels_[tree.modelIndex].bounds,
+                glm::length(glm::vec3(tree.transform[0])));
+        }
+    }
     for (const auto& batch : placementBatches_) {
         if (!batch.modelIndex) continue;
         const auto& bounds = forestModels_[*batch.modelIndex].bounds;
         const glm::vec3 pivot((bounds.minimum.x + bounds.maximum.x) * 0.5f, bounds.minimum.y,
             (bounds.minimum.z + bounds.maximum.z) * 0.5f);
+        const auto modelName = batch.layout.model.stem().string();
+        const bool isTree = terrainDetailsEnabled_ && modelName.starts_with("Obj_Tree");
         for (const auto& instance : batch.layout.instances) {
+            if (isTree) addDetailTree(instance.position, bounds, batch.layout.scale);
             auto transform = glm::translate(glm::mat4(1.0f), instance.position);
             transform = glm::rotate(transform, instance.yaw, glm::vec3(0, 1, 0));
             transform = glm::scale(transform, glm::vec3(batch.layout.scale));
@@ -104,6 +119,7 @@ void Renderer::refreshPlacementInstances() {
             placementInstances_.push_back({*batch.modelIndex, transform});
         }
     }
+    if (terrainDetailsEnabled_) grassCoverage_.setDetailTrees(std::move(detailTrees));
 }
 
 void Renderer::loadPlacementLayout(const std::filesystem::path& path) {

@@ -251,6 +251,8 @@ public:
     bool hasRoadMesh() const { return !roadCells_.empty(); }
     bool roadContains(glm::vec2 worldPosition) const;
     const std::vector<TerrainRoadPath>& roadPaths() const { return roadPaths_; }
+    std::optional<glm::vec3> materialWeightsAtWorld(
+        glm::vec2 worldPosition, const std::array<glm::vec3, 256>& weights) const;
     std::optional<GrassSample> grassAtWorld(const glm::vec2& worldPosition) const;
     std::optional<float> waterHeightAtWorld(const glm::vec2& worldPosition) const;
 
@@ -265,6 +267,7 @@ public:
 
 private:
     TerrainScene() = default;
+    const TerrainTile* renderedTileAtWorld(glm::vec2 position) const;
 
     TerrainSceneHeader header_;
     std::vector<TerrainMaterialInfo> materialInfos_;

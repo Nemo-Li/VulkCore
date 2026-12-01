@@ -1780,9 +1780,7 @@ std::optional<float> TerrainScene::heightAtWorld(const glm::vec2& worldPosition)
         );
 }
 
-std::optional<float> TerrainScene::renderedHeightAtWorld(
-    const glm::vec2& worldPosition
-) const {
+const TerrainTile* TerrainScene::renderedTileAtWorld(glm::vec2 worldPosition) const {
     const TerrainTile* selectedTile = nullptr;
     for (const TerrainChunk& chunk : chunks_) {
         const auto& min = chunk.boundsMinimum();
@@ -1798,6 +1796,31 @@ std::optional<float> TerrainScene::renderedHeightAtWorld(
             }
         }
     }
+    return selectedTile;
+}
+
+std::optional<glm::vec3> TerrainScene::materialWeightsAtWorld(
+    glm::vec2 worldPosition, const std::array<glm::vec3, 256>& weights) const {
+    const auto* tile = renderedTileAtWorld(worldPosition);
+    if (!tile || tile->metadata().materialTile < 0) return std::nullopt;
+    const auto& samples = materialTiles_[tile->metadata().materialTile];
+    const auto [minimum, maximum] = surfaceArea(tile->metadata(), header_.worldScale);
+    constexpr int size = kTerrainMaterialResolution;
+    const glm::vec2 grid = glm::clamp((worldPosition - minimum) / (maximum - minimum) *
+        static_cast<float>(size) - 0.5f, 0.0f, static_cast<float>(size - 1));
+    const glm::ivec2 low(grid);
+    const glm::ivec2 high = glm::min(low + 1, glm::ivec2(size - 1));
+    const glm::vec2 fraction = glm::fract(grid);
+    const auto sample = [&](int x, int z) {
+        const auto& material = samples[z * size + x];
+        return glm::mix(weights[material.secondId], weights[material.firstId], material.firstWeight / 255.0f);
+    };
+    return glm::mix(glm::mix(sample(low.x, low.y), sample(high.x, low.y), fraction.x),
+        glm::mix(sample(low.x, high.y), sample(high.x, high.y), fraction.x), fraction.y);
+}
+
+std::optional<float> TerrainScene::renderedHeightAtWorld(const glm::vec2& worldPosition) const {
+    const auto* selectedTile = renderedTileAtWorld(worldPosition);
     return selectedTile == nullptr
         ? std::nullopt
         : selectedTile->renderedHeightAtWorld(

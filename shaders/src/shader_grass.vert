@@ -65,6 +65,7 @@ void main() {
     bool nearBlade = lod < 0.5;
     bool billboard = lod > 0.5 && lod < 1.5;
     bool vegetation = nearBlade || billboard;
+    bool terrainDetail = lod > 4.5;
     vec3 root = inRootHeight.xyz;
     mat4 model = ubo.model * material.nodeTransform;
     float sceneScale = max(abs(ubo.cameraPosition.w), 0.000001);
@@ -119,6 +120,21 @@ void main() {
         float roadVisibility = 1.0 - clamp(dot(roads, vec3(1.0 - ochreGrass, 1.0, 1.0)), 0.0, 1.0);
         if (visibility * roadVisibility <= dither) return;
     }
+    // TerrainDetailShape values: upright, petal, ground, stone, stem.
+    if (terrainDetail && inMotion.y >= 2.0 && inMotion.y < 4.0) {
+        vec3 tangent = normalize(right - rootNormal * dot(right, rootNormal));
+        vec3 bitangent = cross(rootNormal, tangent);
+        vec3 localPosition = root + rootNormal * 0.025 + tangent * (side * 0.5 * inNormalWidth.w) +
+            bitangent * ((heightWeight - 0.5) * sourceHeight);
+        fragWorldPosition = (model * vec4(localPosition, 1.0)).xyz;
+        gl_Position = ubo.projection * ubo.view * vec4(fragWorldPosition, 1.0);
+        fragBladeUv = vec2(side * 0.5 + 0.5, heightWeight);
+        fragNormal = normalize(transpose(localFromScene) * rootNormal);
+        fragLod = lod;
+        fragVariation = inMotion.w;
+        fragCanopyBlend = inMotion.y;
+        return;
+    }
     float shortHeight = mix(0.085, 0.22, inMotion.y);
     float bladeHeight = mix(sourceHeight, min(sourceHeight, shortHeight), shortGrass);
     float width = inNormalWidth.w;
@@ -158,6 +174,17 @@ void main() {
             + tiltDirection * (sin(tilt) * leanWeight);
     }
     vec3 localPosition = root + growthOffset * bladeHeight + widthAxis * (width * 0.5 * side);
+    bool petal = terrainDetail && inMotion.y == 1.0;
+    bool stem = terrainDetail && inMotion.y == 4.0;
+    if (petal) {
+        vec3 tangent = normalize(right - rootNormal * dot(right, rootNormal));
+        vec3 slope = normalize(rootNormal * 0.57 + cross(rootNormal, tangent) * 0.82);
+        localPosition = root + rootNormal * (bladeHeight * 0.82) +
+            (tangent * (side * 0.5) + slope * (heightWeight - 0.5)) * width;
+        bendWeight = 1.0;
+    } else if (stem) {
+        localPosition -= rootNormal * (bladeHeight * 0.18 * heightWeight);
+    }
 
     // 低频阵风让附近草叶一起摆动，高频项使用独立相位以减弱整片草叶的同步感。
     float broadWave = sin(root.x * 0.115 + root.z * 0.073 + ubo.time.w * 1.28);
@@ -188,7 +215,7 @@ void main() {
     localPosition.xz += trampleDirection * interaction * bendWeight * (nearBlade ? 0.30 : 0.18) * trampleStrength;
     localPosition.y -= interaction * bendWeight * 0.14 * trampleStrength;
 
-    if (!billboard) localPosition.y -= (1.0 - fadeOut) * bladeHeight * 0.52;
+    if (!billboard && !terrainDetail) localPosition.y -= (1.0 - fadeOut) * bladeHeight * 0.52;
     fragWorldPosition = (model * vec4(localPosition, 1.0)).xyz;
     gl_Position = ubo.projection * ubo.view * vec4(fragWorldPosition, 1.0);
 
@@ -198,5 +225,5 @@ void main() {
     fragLod = lod;
     fragVariation = inMotion.w;
     fragMapColor = inMapColor;
-    fragCanopyBlend = canopyBlend;
+    fragCanopyBlend = terrainDetail ? inMotion.y : canopyBlend;
 }

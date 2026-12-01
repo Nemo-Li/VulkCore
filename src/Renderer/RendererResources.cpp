@@ -932,7 +932,8 @@ std::map<unsigned, unsigned> readTerrainAlbedoBindings(const std::filesystem::pa
 
 void decodeTerrainAlbedoArchive(const std::filesystem::path& archivePath,
     const std::filesystem::path& tablePath, std::array<int, 256>& albedoLayers,
-    DecodedTexturePixels& albedo, TextureColorSpace& colorSpace, std::array<bool, 256>& rockLayers) {
+    DecodedTexturePixels& albedo, TextureColorSpace& colorSpace, std::array<bool, 256>& rockLayers,
+    std::array<glm::vec3, 256>& detailMaterials) {
     const SbfresTextureArchive archive(archivePath);
     const auto entries = archive.entries();
     const auto entry = std::find_if(entries.begin(), entries.end(), [](const SbfresTextureInfo& info) {
@@ -945,15 +946,25 @@ void decodeTerrainAlbedoArchive(const std::filesystem::path& archivePath,
 
     const auto materialLayers = archive.readMaterialLayerIndices(index);
     std::vector<bool> rockSourceLayers(entry->layers);
+    std::vector<glm::vec3> habitats(entry->layers, glm::vec3(0.0f));
     try {
         const auto materialFiles = archive.readMaterialFileNames(index);
         if (materialFiles.size() == materialLayers.size()) {
             for (std::size_t id = 0; id < materialFiles.size(); ++id) {
-                if (materialFiles[id].starts_with("Rock_")) rockSourceLayers[materialLayers[id]] = true;
+                const std::string_view name = materialFiles[id];
+                const auto layer = materialLayers[id];
+                const bool rock = name.starts_with("Rock_");
+                const auto has = [name](std::string_view token) { return name.find(token) != name.npos; };
+                const bool bareRock = rock && !has("AndGrass") && !has("Moss");
+                const bool beach = name.starts_with("Sand_SandBeach");
+                const bool gravel = name.starts_with("Rock_Gravel") || has("Pebbly") ||
+                    has("SoilAndStone") || has("MadAndStone") || has("DebriStone");
+                rockSourceLayers[layer] = rock;
+                habitats[layer] = {bareRock || name.starts_with("Snow_"), beach, gravel};
             }
         }
     } catch (const std::exception& error) {
-        std::cerr << "warning: skipped rock classification for " << archivePath << ": " << error.what() << '\n';
+        std::cerr << "warning: skipped surface classification for " << archivePath << ": " << error.what() << '\n';
     }
     std::map<unsigned, unsigned> sourceLayers;
     for (unsigned id = 0; id < materialLayers.size(); ++id) {
@@ -994,6 +1005,7 @@ void decodeTerrainAlbedoArchive(const std::filesystem::path& archivePath,
     }
     for (const auto& [id, layer] : sourceLayers) {
         albedoLayers[id] = static_cast<int>(uploadedLayers.at(layer));
+        detailMaterials[id] = habitats[layer];
     }
     std::cerr << "Terrain albedo: " << albedo.layers << '/' << entry->layers << " MaterialAlb layers from "
               << archivePath.string() << '\n';
@@ -1069,7 +1081,8 @@ Renderer::TerrainMaterialImages Renderer::decodeTerrainMaterials(const TerrainSc
         const auto archive = source / "Terrain.Tex.sbfres";
         const auto table = source / "material-albedo-layers.txt";
         if (std::filesystem::exists(archive) || std::filesystem::exists(table)) {
-            decodeTerrainAlbedoArchive(archive, table, albedoLayers, images.albedo, images.albedoColorSpace, rockLayers);
+            decodeTerrainAlbedoArchive(archive, table, albedoLayers, images.albedo, images.albedoColorSpace,
+                rockLayers, images.detailMaterials);
         } else {
             decodeTerrainAlbedoPng(terrainRoot / "materials", albedoLayers, images.albedo);
         }
@@ -1124,7 +1137,9 @@ std::optional<Renderer::TerrainWaterImages> Renderer::decodeTerrainWater(const s
     return images;
 }
 
-std::optional<Renderer::TerrainGrassImages> Renderer::decodeTerrainGrass(const std::filesystem::path& terrainRoot) {
+std::optional<Renderer::TerrainGrassImages> Renderer::decodeTerrainGrass(
+    const std::filesystem::path& terrainRoot, bool terrainDetails
+) {
     const auto source = terrainRoot / "source";
     const auto model = source / "Terrain.sbfres";
     const auto textures = source / "Terrain.Tex.sbfres";
@@ -1161,6 +1176,63 @@ std::optional<Renderer::TerrainGrassImages> Renderer::decodeTerrainGrass(const s
     std::vector<std::uint8_t> red(coverage.data.size() / 4);
     for (std::size_t i = 0; i < red.size(); ++i) red[i] = coverage.data[i * 4];
     images.coverMask = GrassCoverMask(coverage.width, coverage.height, std::move(red));
+    if (terrainDetails) {
+        struct DetailGroup {
+            const char* name;
+            TerrainDetailVariant variant;
+        };
+        using Shape = TerrainDetailShape;
+        using Habitat = TerrainDetailHabitat;
+        constexpr std::array groups{
+            DetailGroup{"FlowerCrossAlb", {Shape::Upright, 0.46f, 0.27f, Habitat::Meadow}},
+            DetailGroup{"FlowerLongAlb", {Shape::Upright, 0.17f, 0.69f, Habitat::Meadow}},
+            DetailGroup{"FlowerNormalAlb", {Shape::Upright, 0.30f, 0.41f, Habitat::Meadow}},
+            DetailGroup{"FlowerPetalAlb", {Shape::Petal, 0.17f, 0.30f, Habitat::Meadow}},
+            DetailGroup{"FlowerFallenLeavesAlb", {Shape::Ground, 0.20f, 0.20f, Habitat::LeafLitter}},
+            DetailGroup{"FlowerStoneAlb", {Shape::Stone, 0.23f, 0.23f, Habitat::Gravel}},
+            DetailGroup{"FlowerShellAlb", {Shape::Ground, 0.14f, 0.14f, Habitat::Shell}},
+            DetailGroup{"FlowerChipsAlb", {Shape::Ground, 0.21f, 0.24f, Habitat::Wood}}
+        };
+        constexpr std::uint32_t layerSize = 128;
+        images.details = {{}, layerSize, layerSize, 0};
+        for (const auto& group : groups) {
+            try {
+                const auto index = entryIndex(group.name);
+                const auto layers = archive.readMaterialLayerIndices(index);
+                const auto names = archive.readMaterialFileNames(index);
+                const auto count = layers.empty() ? archive.entries()[index].layers : layers.size();
+                for (std::uint32_t id = 0; id < count; ++id) {
+                    if (images.detailVariants.size() >= 256) {
+                        throw std::runtime_error("terrain detail array exceeds 256 layers");
+                    }
+                    const auto image = archive.decodeLayer(index, layers.empty() ? id : layers[id]);
+                    const auto first = images.details.rgba.size();
+                    images.details.rgba.resize(first + layerSize * layerSize * 4);
+                    for (std::uint32_t y = 0; y < layerSize; ++y) {
+                        const auto sy = y * image.height / layerSize;
+                        for (std::uint32_t x = 0; x < layerSize; ++x) {
+                            const auto sx = x * image.width / layerSize;
+                            const auto source = (static_cast<std::size_t>(sy) * image.width + sx) * 4;
+                            const auto target = first + (y * layerSize + x) * 4;
+                            std::copy_n(image.data.data() + source, 4, images.details.rgba.data() + target);
+                        }
+                    }
+                    auto variant = group.variant;
+                    if (id < names.size()) {
+                        const std::string_view name = names[id];
+                        if (name.starts_with("FlowerNormal_Beach") || name == "FlowerPetal_WetLeaf") {
+                            variant.habitat = Habitat::ShorePlant;
+                        }
+                    }
+                    images.detailVariants.push_back(variant);
+                }
+            } catch (const std::exception& error) {
+                if (!images.detailWarning.empty()) images.detailWarning += ", ";
+                images.detailWarning += error.what();
+            }
+        }
+        images.details.layers = static_cast<std::uint32_t>(images.detailVariants.size());
+    }
     return images;
 }
 
@@ -1183,6 +1255,16 @@ SceneLoadTask Renderer::uploadTerrainGrass(TerrainGrassImages images) {
                 TextureColorSpace::Linear, clamp, clamp);
         } catch (const std::exception& error) {
             std::cerr << "warning: terrain grass ground cover upload failed: " << error.what() << '\n';
+        }
+    }
+    if (!images.details.rgba.empty()) {
+        try {
+            resources.details = std::make_unique<Texture>(*context_, images.details, true,
+                TextureColorSpace::Srgb, clamp, clamp);
+            grassCoverage_.setTerrainDetails(std::move(images.detailVariants));
+            std::cerr << "Terrain details: " << images.details.layers << " texture layers\n";
+        } catch (const std::exception& error) {
+            std::cerr << "warning: terrain detail textures upload failed: " << error.what() << '\n';
         }
     }
     grassCoverage_.setCoverMask(std::move(images.coverMask));
@@ -1406,7 +1488,8 @@ void Renderer::createDescriptorSets() {
                 layerInfo(waterMaterial ? terrainWaterPalette_ :
                     (grassMaterial ? terrainGrass_.crossAlbedo : terrainAlbedoLayers_)),
                 layerInfo(waterMaterial ? terrainWaterWaves_ :
-                    (terrainMaterial ? terrainMaterialMaps_ : fallbackTerrainLayers_))
+                    (terrainMaterial ? terrainMaterialMaps_ :
+                     (grassMaterial ? terrainGrass_.details : fallbackTerrainLayers_)))
             };
 
             VkDescriptorImageInfo depthImageInfo{};

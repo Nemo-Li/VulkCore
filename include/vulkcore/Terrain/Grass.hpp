@@ -22,10 +22,29 @@ enum class GrassLod : std::uint32_t {
     // Keep the saved wildflower node IDs and seeds.
     FlowerCard = 3,
     YellowFlowerCard = 4,
+    TerrainDetail = 5,
 };
 
 inline constexpr std::array kGrassLods{
-    GrassLod::NearMesh, GrassLod::CrossCard, GrassLod::FlowerCard, GrassLod::YellowFlowerCard
+    GrassLod::NearMesh, GrassLod::CrossCard, GrassLod::FlowerCard, GrassLod::YellowFlowerCard,
+    GrassLod::TerrainDetail
+};
+
+// Numeric values are carried in the vertex stream for shader_grass.vert.
+enum class TerrainDetailShape { Upright, Petal, Ground, Stone, Stem };
+
+enum class TerrainDetailHabitat { Meadow, ShorePlant, LeafLitter, Gravel, Shell, Wood, Count };
+
+struct TerrainDetailVariant {
+    TerrainDetailShape shape;
+    float width;
+    float height; // Depth for ground details.
+    TerrainDetailHabitat habitat;
+};
+
+struct TerrainDetailTree {
+    glm::vec3 root;
+    float radius;
 };
 
 #ifdef VULKCORE_OHOS
@@ -108,6 +127,9 @@ public:
     // visibility use the actual camera every frame, including when stationary.
     bool update(const TerrainScene& terrain, glm::vec2 center);
     void setCoverMask(GrassCoverMask coverMask);
+    void setTerrainDetails(std::vector<TerrainDetailVariant> variants);
+    void setDetailSurfaceMaterials(const std::array<glm::vec3, 256>& materials);
+    void setDetailTrees(std::vector<TerrainDetailTree> trees);
 
     const std::vector<GrassInstance>& instances() const { return instances_; }
     const std::vector<GrassDrawRange>& ranges() const { return ranges_; }
@@ -118,12 +140,22 @@ private:
         std::vector<GrassInstance> instances;
         glm::vec3 minimum{0.0f};
         glm::vec3 maximum{0.0f};
+
+        void append(const GrassInstance& instance, float maxWidth);
     };
     using CellCoordinate = std::pair<int, int>;
 
     Cell buildCell(const TerrainScene& terrain, GrassLod lod, CellCoordinate coordinate) const;
+    void scatterTerrainDetails(const TerrainScene& terrain, CellCoordinate coordinate, Cell& cell) const;
+
+    void invalidate();
 
     GrassCoverMask coverMask_;
+    // Engaged with no variants when the scene opts in but its detail textures are unavailable.
+    std::optional<std::vector<TerrainDetailVariant>> terrainDetails_;
+    std::array<std::vector<std::size_t>, static_cast<std::size_t>(TerrainDetailHabitat::Count)> detailLayers_;
+    std::array<glm::vec3, 256> detailMaterials_{}; // Exposed rock or snow, beach sand, and stony ground.
+    std::map<CellCoordinate, std::vector<TerrainDetailTree>> detailTrees_;
     std::optional<CellCoordinate> anchor_;
     std::uint64_t generation_ = 0;
     std::array<std::map<CellCoordinate, Cell>, kGrassLods.size()> cells_;

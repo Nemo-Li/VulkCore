@@ -258,6 +258,14 @@ void checkMaterialMaps() {
     require(scene->tileCount() == 4 && scene->materialTileCount() == 2,
         "height tiles must load independently of missing and malformed material grids");
 
+    std::array<glm::vec3, 256> habitats{};
+    habitats[73] = {1, 0, 0};
+    habitats[3] = {0, 0, 1};
+    const auto blend = scene->materialWeightsAtWorld({96.0f, 96.0f}, habitats);
+    require(blend && glm::distance(*blend, glm::vec3(64.0f / 255.0f, 0.0f, 191.0f / 255.0f)) < 0.00001f &&
+        !scene->materialWeightsAtWorld({96.0f, 800.0f}, habitats),
+        "scattering must distinguish blended material IDs from missing material maps");
+
     std::array<int, 256> albedos;
     albedos.fill(-1);
     albedos[3] = 0;
@@ -426,6 +434,17 @@ void checkGrassCoverage() {
     };
     writeMap(greenPath, {128, 24, 150, 60}, {0, 255, 0, 0});
     writeMap(directory / "5400000001.grass.extm", {64, 180, 72, 16}, {1, 0, 0, 0});
+    {
+        std::ofstream file(fixture.root / "terrain/5400000000.mate", std::ios::binary);
+        for (std::uint32_t z = 0; z < kTerrainMaterialResolution; ++z) {
+            for (std::uint32_t x = 0; x < kTerrainMaterialResolution; ++x) {
+                // Gravel north of Z=100, exposed rock west of X=285, with a strip of soil in between.
+                const unsigned char id = z >= 41 ? 3 : (x < 117 ? 1 : 2);
+                const std::array<unsigned char, 4> pixel{id, 2, 255, 0};
+                file.write(reinterpret_cast<const char*>(pixel.data()), pixel.size());
+            }
+        }
+    }
 
     const auto scene = TerrainScene::load(fixture.root / "MainField.tscb", fixture.root);
     require(scene->grassTileCount() == 2, "flat and grouped grass maps must both load");
@@ -472,6 +491,61 @@ void checkGrassCoverage() {
         std::none_of(grassBesideRoad.instances().begin(), grassBesideRoad.instances().end(), [&](const auto& blade) {
             return scene->roadContains({blade.rootHeight.x, blade.rootHeight.z});
         }), "road must exclude grass and flowers from its footprint during instance generation");
+    using Habitat = TerrainDetailHabitat;
+    GrassCoverage terrainDetails;
+    terrainDetails.setTerrainDetails({
+        {TerrainDetailShape::Upright, 0.4f, 0.6f, Habitat::Meadow},
+        {TerrainDetailShape::Stone, 0.2f, 0.2f, Habitat::Gravel},
+        {TerrainDetailShape::Ground, 0.2f, 0.2f, Habitat::LeafLitter},
+        {TerrainDetailShape::Ground, 0.2f, 0.2f, Habitat::Shell},
+        {TerrainDetailShape::Upright, 0.3f, 0.4f, Habitat::ShorePlant}
+    });
+    std::array<glm::vec3, 256> detailMaterials{};
+    detailMaterials[1] = {1, 0, 0};
+    detailMaterials[3] = {0, 0, 1};
+    terrainDetails.setDetailSurfaceMaterials(detailMaterials);
+    const glm::vec2 tree(331.0f, 91.0f);
+    constexpr float crownRadius = 6.0f;
+    terrainDetails.setDetailTrees({{{tree.x, *scene->renderedHeightAtWorld(tree), tree.y}, crownRadius}});
+    terrainDetails.update(*scene, {313.0f, 96.0f});
+    std::array<bool, 3> seenDetailLayers{};
+    for (const auto& range : terrainDetails.ranges()) {
+        require(range.lod != GrassLod::FlowerCard && range.lod != GrassLod::YellowFlowerCard,
+            "terrain details must replace both legacy flower layers");
+        if (range.lod != GrassLod::TerrainDetail) continue;
+        for (std::uint32_t i = 0; i < range.instanceCount; ++i) {
+            const auto& instance = terrainDetails.instances()[range.firstInstance + i];
+            const auto layer = static_cast<std::size_t>(instance.motion.w);
+            require(layer < seenDetailLayers.size(), "shells and shore plants must stay out of inland terrain");
+            const glm::vec2 point(instance.rootHeight.x, instance.rootHeight.z);
+            require(!scene->roadContains(point), "terrain detail roots must stay off the road");
+            const auto material = scene->materialWeightsAtWorld(point, detailMaterials).value_or(glm::vec3(0.0f));
+            const float grassHeight = scene->grassAtWorld(point).value_or(GrassSample{}).height;
+            if (layer == 0) {
+                require(grassHeight >= 0.14f && material.x <= 0.55f,
+                    "flowers must grow in non-rocky grass rather than on bare ground or cliffs");
+            } else if (layer == 1) {
+                require(grassHeight <= 0.21f && material.z >= 0.34f,
+                    "stones must fall on exposed gravel");
+            } else {
+                require(glm::distance(point, tree) <= crownRadius && glm::distance(point, tree) >= 0.45f,
+                    "leaf litter must follow the tree canopy and stay clear of the trunk");
+            }
+            seenDetailLayers[layer] = true;
+        }
+    }
+    require(std::all_of(seenDetailLayers.begin(), seenDetailLayers.end(), [](bool seen) { return seen; }),
+        "eligible grass, gravel and canopy must each receive their own terrain details");
+
+    terrainDetails.setCoverMask(GrassCoverMask(1, 1, {0}));
+    terrainDetails.update(*scene, {313.0f, 96.0f});
+    for (const auto& range : terrainDetails.ranges()) {
+        if (range.lod != GrassLod::TerrainDetail) continue;
+        for (std::uint32_t i = 0; i < range.instanceCount; ++i) {
+            require(terrainDetails.instances()[range.firstInstance + i].motion.w != 0.0f,
+                "a positive grass map alone must not plant flowers in a hole in the cover mask");
+        }
+    }
     scene->buildRoadMesh({});
     const auto nearest = [&](glm::vec2 position, GrassLod lod) -> const GrassInstance* {
         const GrassInstance* bestInstance = nullptr;

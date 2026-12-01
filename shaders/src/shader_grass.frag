@@ -21,6 +21,7 @@ layout(location = 6) flat in float fragCanopyBlend;
 layout(set = 0, binding = 1) uniform sampler2D textureSampler;
 layout(set = 0, binding = 4) uniform sampler2D grassSpecular;
 layout(set = 0, binding = 6) uniform sampler2DArray grassCrossAlbedo;
+layout(set = 0, binding = 7) uniform sampler2DArray terrainDetailAlbedo;
 layout(set = 0, binding = 9) uniform sampler2D grassBladeAlbedo;
 
 layout(push_constant) uniform MaterialPushConstants {
@@ -77,6 +78,31 @@ void main() {
     float rim = pow(1.0 - abs(dot(normal, viewDirection)), 2.5) * 0.065;
     vec3 ambient = max(ubo.ambientLight.rgb, vec3(0.0)) * max(ubo.ambientLight.a, 0.0);
     vec3 sunlight = max(ubo.sunLightColor.rgb, vec3(0.0)) * max(ubo.sunLightDirection.w, 0.0);
+
+    if (fragLod > 4.5) { // GrassLod::TerrainDetail
+        bool stem = fragCanopyBlend == 4.0;
+        vec4 detail = stem ? vec4(0.022, 0.070, 0.012, 1.0)
+            : texture(terrainDetailAlbedo, vec3(uv, fragVariation));
+        if (detail.a < 0.5) discard;
+        bool stone = fragCanopyBlend == 3.0;
+        float formShade = 1.0;
+        if (stone) {
+            // The source stone layers are solid square swatches. Give each pebble
+            // a rounded outline and a darker edge where it meets the ground.
+            vec2 pebble = uv * 2.0 - 1.0;
+            float radius = length(pebble * vec2(1.1, 1.14));
+            radius += 0.045 * sin(pebble.x * 12.0 + pebble.y * 8.0);
+            if (radius > 1.0) discard;
+            formShade = mix(1.13, 0.62, smoothstep(0.25, 1.0, radius));
+        }
+        sunlight *= sunVisibility(fragWorldPosition, shadowNormal) * skyCloudSunTransmission(fragWorldPosition);
+        bool onGround = fragCanopyBlend == 2.0 || stone;
+        float detailDiffuse = onGround ? max(facing, 0.0) : mix(0.42, 0.75, abs(facing));
+        vec3 lighting = ambient * 0.72 + sunlight * detailDiffuse + effectPointLighting(fragWorldPosition, normal);
+        vec3 color = detail.rgb * formShade * material.baseColor.rgb * lighting;
+        SUN_SHADOW_COLOR(vec4(applySceneFog(color, sceneFogAt(fragWorldPosition)), material.opacity));
+        return;
+    }
 
     if (nearBlade || billboard) {
         vec3 albedo;

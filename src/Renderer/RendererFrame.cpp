@@ -443,7 +443,8 @@ void Renderer::recordCommandBuffer(
         if (grassLod == GrassLod::CrossCard && grassBillboardVisibility <= 0.0f) continue;
         if ((!grassLod && part.indexCount == 0) || !isSceneNodeRenderEnabled(part.nodeId)) continue;
         if (grassLod && (grassCoverage_.ranges().empty() || !grassIndexBuffer_ ||
-            (isGrassVegetation(*grassLod) && !terrainGrass_.bladeAlbedo))) continue;
+            (isGrassVegetation(*grassLod) && !terrainGrass_.bladeAlbedo) ||
+            (*grassLod == GrassLod::TerrainDetail && !terrainGrass_.details))) continue;
         const std::uint32_t index = materialIndexForPart(part);
         if (index >= materialCount || index >= materialTextures_.size()) continue;
         const MaterialData& material = meshData_.materials[index];
@@ -455,9 +456,9 @@ void Renderer::recordCommandBuffer(
             (transitionPlayer_.progress < material.transitionVisibleFrom ||
              transitionPlayer_.progress > material.transitionVisibleUntil)) continue;
         // The light sees off-camera geometry that can still occlude visible surfaces.
-        // Skip dense grass blades to avoid drawing them again for each shadow cascade.
+        // Skip dense vegetation and decorative ground cards in the shadow cascades.
         if (sunShadowsActive_ && part.nodeId != kSunSceneNodeId && part.nodeId != kTerrainRoadSceneNodeId &&
-            (!grassLod || !isGrassVegetation(*grassLod))) {
+            (!grassLod || (*grassLod != GrassLod::TerrainDetail && !isGrassVegetation(*grassLod)))) {
             casters.push_back({&part, index, grassLod});
         }
         if (const auto& bounds = part.terrainBounds) {

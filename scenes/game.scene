@@ -2,6 +2,7 @@
 scene_placements "game.placements.yml"
 skybox 1 ""
 grass_settings 1 ""
+terrain_details 1
 grass_growth 5 32 0.409999996
 grass_blade_width 0.0399999991 0.0799999982
 terrain_road_layout "../assets/road_layouts/game.yml"

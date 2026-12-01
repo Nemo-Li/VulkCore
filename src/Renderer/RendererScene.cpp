@@ -609,7 +609,7 @@ void Renderer::appendPlayerToScene() {
     meshData_.additionalNodes.push_back(std::move(playerNode));
 }
 
-void Renderer::appendGrassToScene(const TerrainScene& terrain) {
+void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetails) {
     const auto makeMaterial = [&](const char* name, const char* texture) {
         MaterialData material;
         material.name = name;
@@ -624,7 +624,9 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain) {
         return index;
     };
     const auto grassMaterial = makeMaterial("World Grass", nullptr);
-    const auto flowerMaterial = makeMaterial("Meadow Wildflowers", "botw_wildflowers.png");
+    const auto flowerMaterial = terrainDetails
+        ? makeMaterial("Terrain Flowers and Ground Details", nullptr)
+        : makeMaterial("Meadow Wildflowers", "botw_wildflowers.png");
     ModelNode grassNode;
     grassNode.name = "World Grass";
     grassNode.nodeId = kGrassSceneNodeId;
@@ -634,19 +636,20 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain) {
     grassNode.boundsMaximum = terrain.boundsMaximum();
 
     constexpr std::array<const char*, kGrassLods.size()> lodNames{
-        "LOD0 Near Curved Blades", "LOD1 Grass Billboards", "Wildflower Cross Cards", "Small Yellow Flowers"
+        "LOD0 Near Curved Blades", "LOD1 Grass Billboards", "Wildflower Cross Cards",
+        "Small Yellow Flowers", "Terrain Flowers and Ground Details"
     };
     for (std::size_t layer = 0; layer < lodNames.size(); ++layer) {
         const auto lod = kGrassLods[layer];
         if (!kGrassCrossCardsEnabled && lod == GrassLod::CrossCard) continue;
+        if (!isGrassVegetation(lod) && (lod == GrassLod::TerrainDetail) != terrainDetails) continue;
         ModelNode node;
         node.name = lodNames[layer];
         node.nodeId = kGrassLodNodeBase + static_cast<std::uint32_t>(lod);
         node.globalTransform = glm::mat4(1.0f);
         node.meshCount = 1;
         node.meshPartIndices.push_back(static_cast<std::uint32_t>(meshData_.parts.size()));
-        // Both flower layers use the existing material slot. Only the original
-        // layer samples its texture, and saved material indices stay stable.
+        // Both decoration modes occupy the same material slot for saved scenes.
         const auto material = isGrassVegetation(lod) ? grassMaterial : flowerMaterial;
         // Each layer has a regular scene part for material/visibility controls.
         // Its instance ranges live outside the shared scene mesh.
@@ -792,6 +795,7 @@ void Renderer::clearSceneData(bool rebuildResources) {
     skyboxEnabled_ = false;
     skyboxTexturePath_.clear();
     grassHeightScale_ = 1.0f;
+    terrainDetailsEnabled_ = false;
     grassGrowth_ = {};
     cameraPosition_ = {0.0f, 0.0f, 4.0f};
     ambientLightColor_ = {0.18f, 0.21f, 0.24f};
@@ -1303,6 +1307,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     std::optional<bool> sceneHasSkybox;
     std::string skyboxImage;
     float grassHeightScale = 1.0f;
+    bool terrainDetails = false;
     GrassGrowthSettings grassGrowth;
     bool sceneHasPlayer = true;
     bool sceneClickToMove = false;
@@ -1589,6 +1594,14 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 sceneStatus_ = "Scene file has invalid grass settings.";
                 co_return false;
             }
+        } else if (key == "terrain_details") {
+            int enabled = 0;
+            if (!(sceneFile >> enabled) || (enabled != 0 && enabled != 1)) {
+                sceneStatusFailed_ = true;
+                sceneStatus_ = "Scene file has invalid terrain detail settings.";
+                co_return false;
+            }
+            terrainDetails = enabled != 0;
         } else if (key == "grass_growth") {
             if (!(sceneFile >> grassGrowth.minimumTilt >> grassGrowth.maximumTilt >> grassGrowth.noiseSize) ||
                 !std::isfinite(grassGrowth.minimumTilt) || !std::isfinite(grassGrowth.maximumTilt) ||
@@ -1712,7 +1725,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     std::atomic<int> preparationProgress{4};
     const auto* cancelled = incremental ? &sceneLoadCancelled_ : nullptr;
     const auto inlineRoadPathCount = savedRoadPaths.size();
-    auto prepare = [terrainPath, roadLayoutPath, waterPath, models = std::move(modelsToPrepare),
+    auto prepare = [terrainPath, roadLayoutPath, waterPath, terrainDetails, models = std::move(modelsToPrepare),
                     paths = std::move(savedRoadPaths), &preparationProgress, cancelled]() mutable {
         const auto stopping = [cancelled] {
             return cancelled && cancelled->load(std::memory_order_relaxed);
@@ -1784,7 +1797,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         preparationProgress.store(52, std::memory_order_relaxed);
         if (prepared.terrain && prepared.terrain->grassTileCount() != 0 && !stopping()) {
             try {
-                prepared.grass = decodeTerrainGrass(terrainPath);
+                prepared.grass = decodeTerrainGrass(terrainPath, terrainDetails);
                 if (prepared.grass) {
                     auto cover = prepared.terrain->bakeGrassSurface(cancelled);
                     prepared.grass->groundCover = {std::move(cover.pixels), cover.width, cover.height, 1};
@@ -1942,7 +1955,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                         warnResource("Player model", playerModelPath, resourceImportStatus_);
                         markMissingMaterialSlots();
                     }
-                    appendGrassToScene(*terrainScene_);
+                    appendGrassToScene(*terrainScene_, terrainDetails);
                 }
                 std::cerr << "Loaded BOTW terrain: " << terrainScene_->tileCount()
                           << " tiles in " << terrainScene_->chunks().size()
@@ -1958,7 +1971,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         if (sceneHasSun) createSunMesh();
         if (terrainScene_ && !sceneHasPlayer) {
             // Keep the authored material indices for terrain-only scenes.
-            appendGrassToScene(*terrainScene_);
+            appendGrassToScene(*terrainScene_, terrainDetails);
         }
         appendRoadToScene(assets.roadMesh);
         assets.roadMesh = {};
@@ -2003,7 +2016,16 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         }
         assets.waterTextures.reset();
     }
+    if (terrainDetails) {
+        grassCoverage_.setTerrainDetails({});
+        if (assets.terrainMaterials) {
+            grassCoverage_.setDetailSurfaceMaterials(assets.terrainMaterials->detailMaterials);
+        }
+    }
     if (assets.grass) {
+        if (!assets.grass->detailWarning.empty()) {
+            warnResource("Terrain detail textures", terrainPath / "source", assets.grass->detailWarning);
+        }
         try {
             auto upload = uploadTerrainGrass(std::move(*assets.grass));
             while (upload.advance()) {
@@ -2018,6 +2040,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     currentScenePath_ = resolvedScenePath;
     skyboxEnabled_ = sceneHasSkybox.value_or(resolvedScenePath.filename() == "game.scene");
     grassHeightScale_ = grassHeightScale;
+    terrainDetailsEnabled_ = terrainDetails;
     grassGrowth_ = grassGrowth;
     const auto sceneImagePath = [&](const std::string& image) {
         return image.empty() ? std::filesystem::path{} :
@@ -2040,7 +2063,10 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
             loadPlacementLayout(placementLayoutPath);
         } catch (const std::exception& failure) {
             warnResource("Scene placements", placementLayoutPath, failure.what());
+            refreshPlacementInstances();
         }
+    } else if (terrainDetailsEnabled_) {
+        refreshPlacementInstances();
     }
     if (incremental) co_yield 79;
     for (auto& material : meshData_.materials) {
@@ -3162,6 +3188,7 @@ bool Renderer::saveTransformSettings() const {
              << grassGrowth_.maximumTilt << ' ' << grassGrowth_.noiseSize << '\n'
              << "grass_blade_width " << grassGrowth_.minimumBladeWidth << ' '
              << grassGrowth_.maximumBladeWidth << '\n';
+        if (terrainDetailsEnabled_) file << "terrain_details 1\n";
         if (!terrainScene_->hasRoadMesh()) {
             file << "terrain_road_ochre_ratio " << ochreDirtRatio_ << '\n';
             roadPaint_.writeStrokes(file);
