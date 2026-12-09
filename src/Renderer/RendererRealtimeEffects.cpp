@@ -1,5 +1,6 @@
 #include "RendererImplementation.hpp"
 #include "HdrComposition.hpp"
+#include "vulkcore/Terrain/Terrain.hpp"
 
 #include <bit>
 #include <cstring>
@@ -490,6 +491,14 @@ public:
     bool playing = true, loop = false, autoPlay = true, bloom = false;
     float bloomStrength = 0, bloomThreshold = 1, bloomRadius = 0;
     std::optional<glm::vec3> position;
+    struct Travel {
+        glm::vec3 origin;
+        glm::vec3 velocity;
+        float yaw;
+        float delay;
+        std::optional<float> startGround;
+    };
+    std::optional<Travel> travel;
     std::vector<Layer> layers;
 private:
     void createDescriptors() {
@@ -664,6 +673,7 @@ bool Renderer::playRealtimeEffect(std::uint32_t id, std::optional<glm::vec3> wor
     if (found == realtimeEffects_.end()) return false;
     auto& effect = *found->second;
     effect.position = worldPosition;
+    effect.travel.reset();
     effect.time = 0.0f;
     effect.playing = true;
     return true;
@@ -727,6 +737,9 @@ void Renderer::saveRealtimeEffects(std::ostream& file,
             if (skill && skill->nodeId == node.nodeId) {
                 file << " skill " << kPlayerSkillKeys[index] << ' ' << skill->forwardOffset
                      << ' ' << skill->heightOffset << ' ' << skill->followPlayer;
+                if (skill->travelSpeed > 0.0f) {
+                    file << " travel " << skill->travelSpeed << ' ' << skill->travelDelay;
+                }
                 break;
             }
         }
@@ -755,7 +768,12 @@ void Renderer::updatePlayerSkillEffects() {
         const glm::vec3 position = playerController_.position() + forward * skill->forwardOffset +
             glm::vec3(0.0f, skill->heightOffset, 0.0f);
         if (index == triggered) {
-            playRealtimeEffect(skill->nodeId, position);
+            if (playRealtimeEffect(skill->nodeId, position) && skill->travelSpeed > 0.0f) {
+                const auto ground = terrainScene_
+                    ? terrainScene_->renderedHeightAtWorld({position.x, position.z}) : std::nullopt;
+                realtimeEffects_.at(skill->nodeId)->travel = RealtimeEffect::Travel{
+                    position, forward * skill->travelSpeed, yaw, skill->travelDelay, ground};
+            }
         } else if (const auto it = realtimeEffects_.find(skill->nodeId); it != realtimeEffects_.end()) {
             auto& effect = *it->second;
             // Replay in the editor uses the authored position rather than attaching to the player.
@@ -768,9 +786,22 @@ void Renderer::updateRealtimeEffects(float dt) {
     for (auto& [id, effect] : realtimeEffects_) {
         if (!effect->playing) continue;
         effect->time += dt;
-        if (effect->time < effect->duration) continue;
-        if (effect->loop) effect->time = std::fmod(effect->time, effect->duration);
-        else effect->playing = false;
+        if (effect->time >= effect->duration) {
+            if (!effect->loop) {
+                effect->playing = false;
+                continue;
+            }
+            effect->time = std::fmod(effect->time, effect->duration);
+        }
+        if (const auto& travel = effect->travel; travel && effect->time > travel->delay) {
+            auto position = travel->origin + travel->velocity * (effect->time - travel->delay);
+            if (terrainScene_ && travel->startGround) {
+                if (const auto ground = terrainScene_->renderedHeightAtWorld({position.x, position.z})) {
+                    position.y += *ground - *travel->startGround;
+                }
+            }
+            effect->position = position;
+        }
     }
 }
 
@@ -781,9 +812,12 @@ void Renderer::prepareRealtimeEffects(UniformBufferObject& scene) {
         const auto it = realtimeEffects_.find(node.nodeId);
         if (it == realtimeEffects_.end()) continue;
         const auto& effect = it->second;
+        const auto rotation = glm::mat4_cast(glm::quat(glm::radians(node.transformRotationDegrees)));
+        const auto heading = effect->travel ? glm::rotate(glm::mat4(1.0f), effect->travel->yaw, glm::vec3(0, 1, 0))
+                                           : glm::mat4(1.0f);
         const auto object = scene.model * glm::translate(glm::mat4(1.0f),
-            effect->position.value_or(node.transformTranslation)) * glm::mat4_cast(glm::quat(glm::radians(node.transformRotationDegrees))) *
-            basis * glm::scale(glm::mat4(1), glm::vec3(node.transformScaleFactor));
+            effect->position.value_or(node.transformTranslation)) * heading * rotation * basis *
+            glm::scale(glm::mat4(1), glm::vec3(node.transformScaleFactor));
         const bool visible = effect->playing && isSceneNodeRenderEnabled(node.nodeId);
         for (auto& layer : effect->layers) {
             const float time = effect->time - layer.start;

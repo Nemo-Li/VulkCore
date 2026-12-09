@@ -636,6 +636,8 @@ private:
         float forwardOffset = 0.0f;
         float heightOffset = 0.0f;
         bool followPlayer = false;
+        float travelSpeed = 0.0f;
+        float travelDelay = 0.0f;
     };
     std::array<std::optional<PlayerSkillEffect>, kPlayerSkillCount> playerSkillEffects_;
     static constexpr std::uint32_t kPlayerSceneNodeId = 0xE2000000u;

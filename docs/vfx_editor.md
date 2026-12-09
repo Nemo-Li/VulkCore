@@ -22,7 +22,15 @@ npm run dev
 
 运行时可调用 `Renderer::playRealtimeEffect(nodeId, worldPosition)` 和 `Renderer::stopRealtimeEffect(nodeId)`。省略 `worldPosition` 时使用场景保存的位置。每次播放从时间轴起点开始，位置覆写仅作用于这次播放。引擎将编辑器的 Y 向上坐标转换到场景的向上方向。
 
-`game.scene` 直接引用 `assets/effects/player/` 下的四个 Effects 预设。为 `realtime_effect` 记录追加 `skill Q 2.15 0.08 0` 可绑定技能键，依次指定按键、向前偏移（米）、向上偏移（米）和是否跟随角色（`0` 或 `1`）。技能特效在按下时从头播放一次。
+`game.scene` 直接引用 `assets/effects/player/` 下的四个特效包。为 `realtime_effect` 记录追加 `skill Q 0.7 0.08 0` 可绑定技能键，依次指定按键、向前偏移（米）、向上偏移（米）和是否跟随角色（`0` 或 `1`）。技能特效在按下时从头播放一次。对不跟随角色的特效，可再追加 `travel 12 0.25`，表示等待 0.25 秒后沿施法朝向以 12 米每秒移动。编辑器中的 `Replay` 在对象位置播放。
+
+西部牛仔亚索 Q3 使用 CommunityDragon 16.23 的 `Yasuo_Skin01_Q_wind_mis` 相关贴图，其中通用贴图和色带在 `base/particles/`，皮肤专属风带、枪口闪光和碎片在 `skin01/particles/`。原始 PNG 位于 `assets/textures/vfx/yasuo/high_noon/`。使用 [皮肤资源目录](https://raw.communitydragon.org/16.23/game/assets/characters/yasuo/skins/skin01/particles/) 和 [通用资源目录](https://raw.communitydragon.org/16.23/game/assets/characters/yasuo/skins/base/particles/) 可核对来源。
+
+在 `tools/vfx-studio/` 运行以下命令生成可编辑项目。打开生成文件并使用 `导出 Vulkan 特效`，保存为 `assets/effects/player/yasuo_high_noon_q3.vfx3d` 即可更新游戏特效。
+
+```bash
+npx tsx scripts/yasuo-high-noon-q3.ts /tmp/yasuo-high-noon-q3.ignis.json
+```
 
 文件内含源贴图转换出的 PNG、程序和 GLB 网格、粒子初始数据、生命周期曲线、属性关键帧及 SPIR-V。GPU 每帧求值粒子，拖尾随场景相机更新。场景深度用于遮挡与软交界，点光源影响默认材质、地形、草和水。扭曲、色差、闪光和自定义后处理在场景 HDR 颜色上运行。自定义后处理可在 Bloom 前或后执行。
 

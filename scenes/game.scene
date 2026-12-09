@@ -31,11 +31,11 @@ sun_light_color 0.910000026 0.879999995 0.829999983
 sun_light_intensity 2.01300001
 shader_demo 0 1 0.25 0.5 0
 node_removed 4026531840
-realtime_effect 3489660928 "../assets/effects/player/lightning.vfx3d" 0 0 skill Q 2.1500001 0.0799999982 0
+realtime_effect 3489660928 "../assets/effects/player/yasuo_high_noon_q3.vfx3d" 0 0 skill Q 0.7 0.08 0 travel 12 0.25
 realtime_effect 3489660929 "../assets/effects/player/shield.vfx3d" 0 0 skill W 0 0.0500000007 1
 realtime_effect 3489660930 "../assets/effects/player/fire.vfx3d" 0 0 skill E 0.75 0.0799999982 0
 realtime_effect 3489660931 "../assets/effects/player/arcane.vfx3d" 0 0 skill R 2.79999995 0.0799999982 0
-node_transform 3489660928 0 0 0 0 0 0 0.819999993
+node_transform 3489660928 0 0 0 0 0 0 1
 node_transform 3489660929 0 0 0 0 0 0 0.899999976
 node_transform 3489660930 0 0 0 0 0 0 0.720000029
 node_transform 3489660931 0 0 0 0 0 0 0.899999976

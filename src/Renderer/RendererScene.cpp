@@ -2672,6 +2672,13 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
                     sceneResourceWarnings_.push_back("Invalid player skill binding: " + effect.path);
                     continue;
                 }
+                if (effectStream >> modifier; modifier == "travel" &&
+                    (!(effectStream >> skill.travelSpeed >> skill.travelDelay) ||
+                     !std::isfinite(skill.travelSpeed) || skill.travelSpeed <= 0.0f ||
+                     !std::isfinite(skill.travelDelay) || skill.travelDelay < 0.0f || skill.followPlayer)) {
+                    sceneResourceWarnings_.push_back("Invalid player skill travel: " + effect.path);
+                    continue;
+                }
                 effect.skillIndex = kPlayerSkillKeys.find(skillKey);
                 skill.nodeId = effect.id;
                 effect.autoPlay = effect.loop = false;

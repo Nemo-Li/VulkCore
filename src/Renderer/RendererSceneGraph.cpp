@@ -237,6 +237,7 @@ int playerSkillClipScore(const SkeletalAnimationClip& clip, PlayerSkill skill) {
     const std::string name = normalizedAnimationName(clip.name);
     switch (skill) {
     case PlayerSkill::Q:
+        if (name == "spell1wind") return 1100;
         if (name == "attack2") return 1000;
         if (name == "attack3") return 800;
         break;
