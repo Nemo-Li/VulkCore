@@ -14,8 +14,9 @@ struct HdrSettings {
     float bloomSmoothing = 0.5f;
     float bloomIntensity = 1.0f;
     float bloomRadius = 0.85f;
-    float exposure = 1.0f; // Applied by tone-mapped surface shaders.
+    float exposure = 1.0f; // Applied by tone-mapped surface shaders and HDR composite when toneMap is enabled.
     bool smaa = false;
+    bool toneMap = false;
     glm::vec3 clearColor{0.0f};
 };
 

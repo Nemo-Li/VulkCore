@@ -319,6 +319,10 @@ private:
     void advanceSceneLoad();
     void createBoundingBoxPipeline();
     void createParticlePipelines();
+    void createGrassComputePipeline();
+    void destroyGrassComputeResources();
+    void updateGrassCullDescriptorSet(std::uint32_t frameIndex);
+    void logGrassCullDiagnostics(std::uint32_t frameIndex) const;
     void createPostProcessPipeline();
     VkPipeline createSkyboxPipeline(VkRenderPass pass);
     VkPipeline createParticlePipeline(bool additiveBlending, VkRenderPass pass);
@@ -360,7 +364,8 @@ private:
     void updatePlayerSkillEffects();
     bool removeSceneNodeById(std::uint32_t nodeId);
     void selectModelNode(ModelNode& node);
-    void updateSceneNodeTransforms(float elapsedSeconds, float deltaSeconds, const glm::vec3& editMovement);
+    void updateSceneNodeTransforms(float elapsedSeconds, float deltaSeconds, const glm::vec3& editMovement,
+        bool updateSkinning = true);
     bool translateSceneNode(ModelNode& node, const glm::mat4& parentTransform, const glm::vec3& movement);
     bool updateEnemyPatrol(const ModelNode& node, glm::mat4& transform, bool visible, float deltaSeconds);
     void updateModelGravity(ModelNode& node, const glm::mat4& parentTransform, glm::mat4& transform,
@@ -599,12 +604,57 @@ private:
     std::array<RoadFrameBuffer, kMaxFramesInFlight> roadFrameBuffers_;
     GrassCoverage grassCoverage_;
     std::uint64_t grassRevision_ = 0;
+    static constexpr std::size_t kGrassLodSlotCount = 6;
+    struct GrassLodSpan {
+        std::uint32_t firstInstance = 0;
+        std::uint32_t instanceCount = 0;
+    };
+    struct GrassCullUniforms {
+        glm::mat4 model{1.0f};
+        glm::mat4 view{1.0f};
+        std::array<glm::vec4, 6> frustumPlanes{};
+        glm::vec4 cameraPosition{0.0f};
+        glm::vec4 screenParams{0.0f};
+        std::array<glm::vec4, kGrassLodSlotCount> lodFades{};
+        std::array<glm::uvec4, kGrassLodSlotCount> lodRanges{};
+        glm::uvec4 meta{0u};
+    };
+    static_assert(sizeof(GrassInstance) == 56, "GrassInstance must stay 56 bytes to match std430 GpuGrassInstance");
+    static_assert(sizeof(GrassCullUniforms) == 464, "GrassCullUniforms must match std140 CullParams");
     struct GrassFrameBuffer {
-        std::unique_ptr<Buffer> instances;
+        std::unique_ptr<Buffer> source;
+        std::unique_ptr<Buffer> compacted;
+        std::unique_ptr<Buffer> staging;
+        std::unique_ptr<Buffer> indirect;
+        std::unique_ptr<Buffer> cullUniform;
+        VkDescriptorSet cullDescriptorSet = VK_NULL_HANDLE;
+        std::uint64_t stagedRevision = 0;
         std::uint64_t uploadedRevision = 0;
+        VkDeviceSize pendingUploadBytes = 0;
+        std::uint32_t totalInstances = 0;
+        std::array<GrassLodSpan, kGrassLodSlotCount> lodSpans{};
+        bool lodSpansContiguous = false;
+        bool lastFrameComputeActive = false;
+        std::array<bool, kGrassLodSlotCount> lastFrameActiveLods{};
+        std::uint32_t lastFrameIndirectDrawCalls = 0;
     };
     std::array<GrassFrameBuffer, kMaxFramesInFlight> grassFrameBuffers_;
     std::unique_ptr<Buffer> grassIndexBuffer_;
+    std::unique_ptr<Buffer> grassIndirectReadbackBuffer_;
+    VkDescriptorSetLayout grassCullDescriptorSetLayout_ = VK_NULL_HANDLE;
+    VkDescriptorPool grassCullDescriptorPool_ = VK_NULL_HANDLE;
+    VkPipelineLayout grassCullPipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline grassCullPipeline_ = VK_NULL_HANDLE;
+    bool grassComputeEnabled_ = false;
+    struct FrameCameraMatrices {
+        glm::mat4 model{1.0f};
+        glm::mat4 view{1.0f};
+        glm::mat4 projection{1.0f};
+        glm::vec4 viewport{0.0f};
+        glm::vec4 cameraPosition{0.0f};
+        bool valid = false;
+    };
+    FrameCameraMatrices lastFrameCamera_;
     static constexpr std::uint32_t kGrassSceneNodeId = 0xE5000000u;
     static constexpr std::uint32_t kGrassLodNodeBase = 0xE5100000u;
     bool terrainFrustumCullingEnabled_ = true;
@@ -656,6 +706,8 @@ private:
         float forwardOffset = 0.0f;
         float heightOffset = 0.0f;
         bool followPlayer = false;
+        float travelSpeed = 0.0f;
+        float travelDelay = 0.0f;
     };
     std::array<std::optional<PlayerSkillEffect>, kPlayerSkillCount> playerSkillEffects_;
     static constexpr std::uint32_t kPlayerSceneNodeId = 0xE2000000u;

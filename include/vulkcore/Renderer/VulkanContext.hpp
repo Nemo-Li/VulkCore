@@ -36,6 +36,7 @@ public:
     VkSurfaceKHR surface() const;
     VkQueue graphicsQueue() const;
     VkQueue presentQueue() const;
+    bool graphicsQueueSupportsCompute() const;
     VkCommandPool commandPool() const;
     Window* window() const;
 
@@ -80,6 +81,7 @@ private:
     VkDevice device_ = VK_NULL_HANDLE;
     VkQueue graphicsQueue_ = VK_NULL_HANDLE;
     VkQueue presentQueue_ = VK_NULL_HANDLE;
+    bool graphicsQueueSupportsCompute_ = false;
     VkCommandPool commandPool_ = VK_NULL_HANDLE;
 };
 

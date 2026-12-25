@@ -151,25 +151,50 @@ void main() {
     vec3 lightDirection = normalize(ubo.sunLightDirection.xyz);
     float diffuse = max(dot(normal, lightDirection), 0.0);
     float visibility = mobileTerrain ? 1.0 : sunVisibility(fragWorldPosition, geometricNormal);
+    float contactShadow = mobileTerrain ? 0.0 : sunShadowContactFactor(fragWorldPosition, geometricNormal);
+    if (!mobileTerrain && ubo.playerPosition.w > 0.5) {
+        float sceneScale = max(abs(ubo.cameraPosition.w), 1e-8);
+        vec3 deltaWorld = (fragWorldPosition - ubo.playerPosition.xyz) / sceneScale;
+        float footRadial = 1.0 - smoothstep(0.18, 0.88, length(deltaWorld.xz));
+        float footVertical = 1.0 - smoothstep(0.35, 1.35, abs(deltaWorld.y));
+        contactShadow = max(contactShadow, footRadial * footVertical * 0.82);
+    }
     visibility *= skyCloudSunTransmission(fragWorldPosition);
     vec3 ambient = ubo.ambientLight.rgb * ubo.ambientLight.a;
     vec3 sunlight = ubo.sunLightColor.rgb * ubo.sunLightDirection.w * visibility;
     vec3 pointLight = effectPointLighting(fragWorldPosition, normal);
-    vec3 groundColor = albedo * (ambient * ambientVisibility + sunlight * diffuse + pointLight);
+    vec3 groundContactTint = mix(vec3(1.0), vec3(0.70, 0.78, 0.86), contactShadow);
+    vec3 groundColor = albedo * (ambient * ambientVisibility * groundContactTint + sunlight * diffuse + pointLight);
     if (grass.a > 1.0 / 255.0) {
         // Match the cards as they shrink, then transition to the native ground texture.
         float distanceBlend = smoothstep(material.waterFlow.x * 0.65, material.waterFlow.z, worldDistance);
         float farBlend = smoothstep(material.waterFlow.w, material.waterFlow.w * 2.8, worldDistance);
         float rockMask = smoothstep(0.15, 0.75, rock);
         float canopy = mix(mix(0.20, 0.90, distanceBlend), 0.08, farBlend) * (1.0 - rockMask);
+        float roadClear = 1.0;
 #ifdef VULKCORE_LEGACY_ROAD_BRUSH
         vec3 roads = terrainRoadWeights(fragTerrainPosition.xz);
         float roadMask = clamp(dot(roads, vec3(material.metallic, 1.0, 1.0)), 0.0, 1.0);
-        canopy *= 1.0 - roadMask;
+        roadClear = 1.0 - roadMask;
+        canopy *= roadClear;
 #endif
-        vec3 canopyLight = ambient + sunlight * meadowCanopyDiffuse(geometricNormal, lightDirection) + pointLight;
-        groundColor = groundColor * (1.0 - canopy * grass.a) +
-            meadowCanopyAlbedo(grass.rgb) * canopyLight * canopy;
+        float canopyDiffuse = meadowDiffuse(dot(geometricNormal, lightDirection));
+        vec3 canopyLight = meadowLighting(ambient, sunlight * canopyDiffuse, pointLight, visibility, contactShadow);
+        vec3 macroPatch = meadowMacroTint(fragTerrainPosition.xz);
+        vec3 brushwork = meadowGroundBrushwork(fragTerrainPosition.xz, farBlend);
+        // The sampled RGB is already linear. Calibrate the tint before reapplying coverage.
+        vec3 canopyAlbedo = meadowAlbedo(grass.rgb / grass.a) * macroPatch * brushwork;
+        vec3 canopyColor = canopyAlbedo * canopyLight;
+        float terrainWindGust = meadowWindGust(fragTerrainPosition.xz, ubo.time.w);
+        canopyColor *= meadowWindWaveTint(terrainWindGust, 0.72 * (1.0 - farBlend * 0.45), visibility);
+        float lawnMask = (1.0 - rockMask) * roadClear * grass.a;
+        groundColor *= mix(vec3(1.0), brushwork * mix(vec3(1.0), macroPatch, 0.45),
+            lawnMask * (1.0 - canopy) * 0.65);
+        groundColor = mix(groundColor, canopyColor, canopy * grass.a);
+        // Subtle crevice AO along the rock-to-grass seam so grass tufts sit grounded beside rock ledges.
+        float rockGrassSeam = 4.0 * rockMask * (1.0 - rockMask) *
+            smoothstep(0.05, 0.45, grass.a) * roadClear * (1.0 - farBlend * 0.60);
+        groundColor *= mix(vec3(1.0), vec3(0.84, 0.86, 0.88), rockGrassSeam);
     }
     vec3 cameraRay = fragWorldPosition - ubo.cameraPosition.xyz;
     AtmosphereSample fog = mobileTerrain

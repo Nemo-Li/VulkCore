@@ -158,7 +158,7 @@ struct TerrainMacroAlbedo {
 };
 
 struct TerrainGrassSurface {
-    std::vector<std::uint8_t> pixels; // RGB premultiplied by grass coverage, in A.
+    std::vector<std::uint8_t> pixels; // sRGB-encoded, linear-premultiplied RGB and linear coverage in A.
     std::uint32_t width = 0;
     std::uint32_t height = 0;
 };
@@ -183,7 +183,7 @@ struct WaterTileData {
 
 struct GrassSample {
     float height = 0.0f; // Normalized blade height, with zero indicating bare ground.
-    glm::vec3 color{0.0f}; // RGB in the map's encoding, normalized to [0, 1].
+    glm::vec3 color{0.0f}; // Linear RGB decoded from the grass map's sRGB bytes.
 };
 
 class TerrainChunk {

@@ -452,18 +452,38 @@ void HdrComposition::beginPresentation(VkCommandBuffer commands, std::size_t fra
                                       VkFramebuffer framebuffer, const HdrSettings& settings,
                                       unsigned source, const PostDraw& afterBloom) const {
     const Frame& frame = frames_[frameIndex];
+    float bloomIntensity = frame.down.empty() ? 0.0f : settings.bloomIntensity;
     if (!frame.down.empty()) {
-        run(commands, frame.luminance, filterPass_, extract_, frame.extract[source],
-            {settings.bloomThreshold, settings.bloomSmoothing, 0.0f, 0.0f});
-        for (std::size_t level = 0; level < frame.down.size(); ++level) {
-            run(commands, frame.down[level], filterPass_, down_, frame.downSets[level]);
-        }
-        for (std::size_t level = frame.up.size(); level-- > 0;) {
-            run(commands, frame.up[level], filterPass_, up_, frame.upSets[level],
-                {settings.bloomRadius, 0.0f, 0.0f, 0.0f});
+        if (bloomIntensity > 0.0f || afterBloom) {
+            run(commands, frame.luminance, filterPass_, extract_, frame.extract[source],
+                {settings.bloomThreshold, settings.bloomSmoothing, 0.0f, 0.0f});
+            for (std::size_t level = 0; level < frame.down.size(); ++level) {
+                run(commands, frame.down[level], filterPass_, down_, frame.downSets[level]);
+            }
+            for (std::size_t level = frame.up.size(); level-- > 0;) {
+                run(commands, frame.up[level], filterPass_, up_, frame.upSets[level],
+                    {settings.bloomRadius, 0.0f, 0.0f, 0.0f});
+            }
+            frame.bloomLayoutReady = true;
+        } else if (!frame.bloomLayoutReady) {
+            // Transition the bound bloom image to SHADER_READ_ONLY_OPTIMAL before skipping the pyramid.
+            const Target& bloomTarget = frame.up.empty() ? frame.down.back() : frame.up.front();
+            VkImageMemoryBarrier barrier{};
+            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            barrier.srcAccessMask = 0;
+            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.image = bloomTarget.color.image;
+            barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 0, 0, nullptr, 0, nullptr, 1, &barrier);
+            frame.bloomLayoutReady = true;
         }
     }
-    float bloomIntensity = frame.down.empty() ? 0.0f : settings.bloomIntensity;
     if (afterBloom) {
         if (bloomIntensity > 0.0f) {
             const unsigned destination = beginEffectPost(commands, frameIndex, source);
@@ -486,7 +506,8 @@ void HdrComposition::beginPresentation(VkCommandBuffer commands, std::size_t fra
     vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
     draw(commands, extent_, composite_, frame.composite[source],
          {bloomIntensity,
-          settings.smaa ? 1.0f : 0.0f, encodeSrgb_ ? 1.0f : 0.0f, 0.0f});
+          settings.smaa ? 1.0f : 0.0f, encodeSrgb_ ? 1.0f : 0.0f,
+          settings.toneMap ? settings.exposure : 0.0f});
 }
 
 void HdrComposition::destroyTarget(Target& target) {

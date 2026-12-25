@@ -50,11 +50,19 @@ float skyCloudSunTransmission(vec3 scenePosition) {
     vec3 world = daylightWorldPosition(scenePosition);
     if (world.y >= lowerCloud.height) return 1.0;
     vec2 hit = world.xz + ubo.sunLightDirection.xz * ((lowerCloud.height - world.y) / sunHeight);
-    vec2 uv = cloudCoordinates(lowerCloud, hit);
-    vec2 warp = textureLod(skyCloudFields, uv * 2.0 + cloudEvolution(), 2.0).ba;
-    vec2 fields = textureLod(skyCloudFields, cloudFieldUV(lowerCloud, uv, warp), 2.3).rg;
-    float shadowStrength = 0.25 * lowerCloud.opacity * smoothstep(0.05, 0.22, sunHeight);
-    return 1.0 - cloudDensity(lowerCloud, fields) * shadowStrength;
+    // Project meadow-scale drifting cloud patches (~60-140 m) without altering the
+    // kilometer-scale skybox sheet parameters shared by sampleSkyCloud.
+    const vec2 shadowPeriod = vec2(380.0, 320.0);
+    const vec2 shadowWind = vec2(9.0, 4.0);
+    const vec2 shadowOffset = vec2(0.19, 0.34);
+    vec2 uv = (hit - shadowWind * ubo.daylight.y) / shadowPeriod;
+    uv.x += uv.y * 0.24;
+    uv += shadowOffset;
+    vec2 warp = textureLod(skyCloudFields, uv * 1.6 + cloudEvolution() * 4.0, 2.2).ba;
+    float field = textureLod(skyCloudFields, uv + (warp - 0.5) * vec2(0.11, 0.08), 2.8).r;
+    float shadowPatch = smoothstep(0.49, 0.62, field);
+    float shadowStrength = 0.44 * smoothstep(0.05, 0.22, sunHeight);
+    return 1.0 - shadowPatch * shadowStrength;
 }
 
 // Returns RGB and coverage of a single textured sheet. Derivatives come from

@@ -243,6 +243,16 @@ void Renderer::initializeEmptyScene() {
     enemyPatrols_.clear();
     terrainScene_.reset();
     grassCoverage_ = {};
+    ++grassRevision_;
+    for (auto& frame : grassFrameBuffers_) {
+        frame.totalInstances = 0;
+        frame.pendingUploadBytes = 0;
+        frame.lodSpans = {};
+        frame.lodSpansContiguous = false;
+        frame.lastFrameComputeActive = false;
+        frame.lastFrameActiveLods = {};
+        frame.lastFrameIndirectDrawCalls = 0;
+    }
     terrainGrass_ = {};
     terrainAlbedoLayers_.reset();
     terrainMaterialMaps_.reset();
@@ -1349,7 +1359,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 co_return false;
             }
             patrol.enabled = enabled != 0;
-            patrol.offset = glm::clamp(patrol.offset, glm::vec2(-100.0f), glm::vec2(100.0f));
+            patrol.offset = glm::clamp(patrol.offset, glm::vec2(-500.0f), glm::vec2(500.0f));
             patrol.speed = std::clamp(patrol.speed, 0.1f, 20.0f);
             patrol.wait = std::clamp(patrol.wait, 0.0f, 30.0f);
             patrol.facingOffsetDegrees = std::clamp(patrol.facingOffsetDegrees, -180.0f, 180.0f);
@@ -2488,10 +2498,13 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
             }
             pendingMaterials.push_back(std::move(pending));
         } else if (key == "hdr_composition") {
+            std::string line;
+            std::getline(file, line);
+            std::istringstream hdrStream(line);
             int smaa = 0;
-            if (!(file >> hdr.bloomLevels >> hdr.bloomThreshold >> hdr.bloomSmoothing >>
-                         hdr.bloomIntensity >> hdr.bloomRadius >> hdr.exposure >> smaa >>
-                         hdr.clearColor.r >> hdr.clearColor.g >> hdr.clearColor.b) ||
+            if (!(hdrStream >> hdr.bloomLevels >> hdr.bloomThreshold >> hdr.bloomSmoothing >>
+                               hdr.bloomIntensity >> hdr.bloomRadius >> hdr.exposure >> smaa >>
+                               hdr.clearColor.r >> hdr.clearColor.g >> hdr.clearColor.b) ||
                 hdr.bloomLevels < 0 || hdr.bloomLevels > 8 || hdr.bloomThreshold < 0 ||
                 hdr.bloomSmoothing < 0 || hdr.bloomIntensity < 0 || hdr.bloomRadius < 0 ||
                 hdr.bloomRadius > 1 || hdr.exposure <= 0 || (smaa != 0 && smaa != 1)) {
@@ -2500,6 +2513,15 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
             }
             hdr.enabled = true;
             hdr.smaa = smaa != 0;
+            hdr.toneMap = false;
+            int toneMap = 0;
+            if (hdrStream >> toneMap) {
+                if (toneMap != 0 && toneMap != 1) {
+                    valid = false;
+                    break;
+                }
+                hdr.toneMap = toneMap != 0;
+            }
         } else if (key == "distance_fog") {
             if (!(file >> fog.startDistance >> fog.halfDistance >> fog.maxOpacity >>
                          fog.horizonColor.r >> fog.horizonColor.g >> fog.horizonColor.b >>
@@ -2672,6 +2694,13 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
                     kPlayerSkillKeys.find(skillKey) == std::string_view::npos ||
                     !std::isfinite(skill.forwardOffset) || !std::isfinite(skill.heightOffset)) {
                     sceneResourceWarnings_.push_back("Invalid player skill binding: " + effect.path);
+                    continue;
+                }
+                if (effectStream >> modifier; modifier == "travel" &&
+                    (!(effectStream >> skill.travelSpeed >> skill.travelDelay) ||
+                     !std::isfinite(skill.travelSpeed) || skill.travelSpeed <= 0.0f ||
+                     !std::isfinite(skill.travelDelay) || skill.travelDelay < 0.0f || skill.followPlayer)) {
+                    sceneResourceWarnings_.push_back("Invalid player skill travel: " + effect.path);
                     continue;
                 }
                 effect.skillIndex = kPlayerSkillKeys.find(skillKey);
@@ -3302,7 +3331,9 @@ bool Renderer::saveTransformSettings() const {
         file << "hdr_composition " << h.bloomLevels << ' ' << h.bloomThreshold << ' '
              << h.bloomSmoothing << ' ' << h.bloomIntensity << ' ' << h.bloomRadius << ' '
              << h.exposure << ' ' << h.smaa << ' ' << h.clearColor.r << ' '
-             << h.clearColor.g << ' ' << h.clearColor.b << "\n";
+             << h.clearColor.g << ' ' << h.clearColor.b;
+        if (h.toneMap) file << ' ' << 1;
+        file << "\n";
     }
     if (distanceFogSettings_.enabled) {
         const auto& fog = distanceFogSettings_;

@@ -16,6 +16,10 @@ vec3 sunReceiverNormal(vec3 position) {
 float sunVisibility(vec3 position, vec3 geometricNormal) {
     return 1.0;
 }
+
+float sunShadowContactFactor(vec3 position, vec3 geometricNormal) {
+    return 0.0;
+}
 #else
 layout(set = 0, binding = 10) uniform sampler2D sunShadowAtlas;
 
@@ -70,6 +74,57 @@ float sunVisibility(vec3 position, vec3 geometricNormal) {
         }
     }
     return visibility;
+}
+
+// 复用近景 Cascade 0 阴影图估算局部接触遮蔽（树根、岩底、角色脚底等近距遮挡体）。
+float sunShadowContactFactor(vec3 position, vec3 geometricNormal) {
+    if (ubo.sunShadowParams.w == 0.0) return 0.0;
+    float viewDepth = -(ubo.view * vec4(position, 1.0)).z;
+    float split0 = ubo.sunShadowParams.x;
+    float rangeFade = 1.0 - smoothstep(split0 * 0.72, split0 * 0.96, viewDepth);
+    if (rangeFade <= 0.0) return 0.0;
+
+    mat4 lightProjection = ubo.sunShadowMatrices[0];
+    vec3 light = (lightProjection * vec4(position, 1.0)).xyz;
+    vec2 uv = light.xy * 0.5 + 0.5;
+    if (light.z <= 0.0 || light.z >= 1.0 || any(lessThan(uv, vec2(0.0))) ||
+        any(greaterThanEqual(uv, vec2(1.0)))) return 0.0;
+
+    int size = int(ubo.sunShadowParams.z);
+    vec2 pixelPosition = uv * float(size);
+    ivec2 pixel = ivec2(pixelPosition);
+    float bias = ubo.sunShadowBias[0] * 2.0;
+
+    vec3 depthAxis = vec3(lightProjection[0][2], lightProjection[1][2], lightProjection[2][2]);
+    float depthScale = max(length(depthAxis) * max(ubo.cameraPosition.w, 1e-8), 1e-8);
+    vec2 slope = vec2(0.0);
+    float facing = dot(geometricNormal, normalize(depthAxis));
+    if (abs(facing) > 0.13) {
+        vec3 xAxis = vec3(lightProjection[0][0], lightProjection[1][0], lightProjection[2][0]);
+        vec3 yAxis = vec3(lightProjection[0][1], lightProjection[1][1], lightProjection[2][1]);
+        vec2 plane = vec2(dot(geometricNormal, xAxis) / dot(xAxis, xAxis),
+                          dot(geometricNormal, yAxis) / dot(yAxis, yAxis));
+        slope = -plane * (2.0 * length(depthAxis) / (float(size) * facing));
+    }
+
+    const ivec2 taps[5] = ivec2[5](
+        ivec2(0, 0), ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1)
+    );
+    const float weights[5] = float[5](0.40, 0.15, 0.15, 0.15, 0.15);
+    float contact = 0.0;
+    for (int i = 0; i < 5; ++i) {
+        ivec2 samplePixel = clamp(pixel + taps[i], ivec2(0), ivec2(size - 1));
+        float blocker = texelFetch(sunShadowAtlas, samplePixel, 0).r;
+        float receiver = light.z - bias + dot(slope, vec2(samplePixel) + 0.5 - pixelPosition);
+        float delta = receiver - blocker;
+        if (delta > 0.0) {
+            float distMeters = delta / depthScale;
+            float onset = smoothstep(0.10, 0.38, distMeters);
+            float falloff = 1.0 - smoothstep(2.5, 9.0, distMeters);
+            contact += onset * falloff * weights[i];
+        }
+    }
+    return clamp(contact * rangeFade, 0.0, 1.0);
 }
 #endif
 

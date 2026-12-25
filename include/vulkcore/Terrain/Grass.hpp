@@ -100,7 +100,7 @@ struct GrassInstance {
     glm::vec4 rootHeight;
     glm::vec4 normalWidth; // xyz ground normal, w blade width seed or flower card width
     glm::vec4 motion; // yaw, tilt seed, wind phase, shape variation
-    std::array<std::uint8_t, 4> mapColor{}; // RGB tint and a separate map-present flag
+    std::array<std::uint16_t, 4> mapColor{}; // Linear RGB tint and a separate map-present flag
 };
 
 struct GrassDrawRange {

@@ -451,9 +451,14 @@ void checkGrassCoverage() {
     const auto green = scene->grassAtWorld({96.0f, 96.0f});
     const auto interpolation = scene->grassAtWorld({312.5f, 96.0f});
     const auto bare = scene->grassAtWorld({400.0f, 96.0f});
+    const auto blended = scene->grassAtWorld({937.5f, 96.0f});
+    const glm::vec3 linearGreen(0.00913406f, 0.30498731f, 0.04518620f);
+    const glm::vec3 linearWarm(0.45641102f, 0.06480327f, 0.00518152f);
     require(green && std::abs(green->height - 128.0f / 255.0f) < 0.00001f &&
-        std::abs(green->color.g - 150.0f / 255.0f) < 0.00001f,
-        "grass height and tint decode incorrectly");
+        glm::distance(green->color, linearGreen) < 0.00001f,
+        "grass height must stay normalized and sRGB tint must decode to linear RGB");
+    require(blended && glm::distance(blended->color, linearWarm * (64.0f / 65.0f)) < 0.00001f,
+        "color interpolation must weight decoded linear RGB by grass height");
     require(interpolation && std::abs(interpolation->height - 64.0f / 255.0f) < 0.00001f &&
         glm::distance(interpolation->color, green->color) < 0.00001f,
         "empty map cells must fade height without tinting nearby grass");
@@ -468,9 +473,10 @@ void checkGrassCoverage() {
     };
     require(surface.width == 313 && surface.height == 313 &&
         surfacePixel(24, 24) == std::array<std::uint8_t, 4>{24, 150, 60, 255} &&
+        surfacePixel(225, 24) == std::array<std::uint8_t, 4>{169, 67, 14, 223} &&
         surfacePixel(100, 24)[3] == 0 && surfacePixel(24, 225)[3] == 0 &&
         surfacePixel(295, 24)[3] == 0,
-        "grass ground cover must keep planted tint and omit bare, missing and effectively empty grass");
+        "ground cover must premultiply in linear space before sRGB encoding and omit bare or missing grass");
 
     GrassCoverage grass;
     require(grass.update(*scene, {96.0f, 96.0f}), "initial grass coverage must populate");
@@ -567,8 +573,8 @@ void checkGrassCoverage() {
     };
     const auto* near = nearest({102.0f, 94.0f}, GrassLod::NearMesh);
     require(near && near->rootHeight.w > 0.0f &&
-        near->mapColor == std::array<std::uint8_t, 4>{24, 150, 60, 255},
-        "mesh blades must carry both map height and RGB");
+        near->mapColor == std::array<std::uint16_t, 4>{599, 19987, 2961, 65535},
+        "mesh blades must carry both map height and linear RGB");
     const auto* mappedCard = nearest({132.0f, 96.0f}, GrassLod::CrossCard);
     require(mappedCard && mappedCard->mapColor == near->mapColor,
         "a billboard must carry the same map RGB as nearby mesh blades");
@@ -613,11 +619,11 @@ void checkGrassCoverage() {
     near = nearest({900.0f, 96.0f}, GrassLod::NearMesh);
     require(near && near->rootHeight.w < startingRoot.w &&
         std::abs(near->rootHeight.x - 900.0f) < 2.0f &&
-        near->mapColor == std::array<std::uint8_t, 4>{180, 72, 16, 255},
+        near->mapColor == std::array<std::uint16_t, 4>{29911, 4247, 340, 65535},
         "grass coverage must follow long movement and adopt the new map");
     require(grass.update(*scene, {1180.0f, 96.0f}), "the short grass area must update coverage");
     const auto* shortGrass = nearest({1180.0f, 96.0f}, GrassLod::NearMesh);
-    require(shortGrass && shortGrass->mapColor == std::array<std::uint8_t, 4>{0, 0, 0, 255} &&
+    require(shortGrass && shortGrass->mapColor == std::array<std::uint16_t, 4>{0, 0, 0, 65535} &&
         shortGrass->rootHeight.w > 0.0f && shortGrass->rootHeight.w < 0.01f,
         "near grass must retain black RGB and the smallest positive grass map height");
     const auto& root = shortGrass->rootHeight;

@@ -10,6 +10,8 @@ layout(location = 3) flat in float fragLod;
 layout(location = 4) flat in float fragVariation;
 layout(location = 5) flat in vec4 fragMapColor;
 layout(location = 6) flat in float fragCanopyBlend;
+layout(location = 7) flat in float fragWindGust;
+layout(location = 8) flat in float fragClumpTint;
 
 #include "scene_fog.glsl"
 #include "sky_clouds.glsl"
@@ -36,6 +38,15 @@ layout(push_constant) uniform MaterialPushConstants {
 } material;
 
 SUN_SHADOW_OUTPUT
+
+float playerFootContactFactor(vec3 worldPos) {
+    if (ubo.playerPosition.w <= 0.5) return 0.0;
+    float sceneScale = max(abs(ubo.cameraPosition.w), 1e-8);
+    vec3 deltaWorld = (worldPos - ubo.playerPosition.xyz) / sceneScale;
+    float radial = 1.0 - smoothstep(0.18, 0.88, length(deltaWorld.xz));
+    float vertical = 1.0 - smoothstep(0.35, 1.35, abs(deltaWorld.y));
+    return radial * vertical * 0.82;
+}
 
 vec3 yellowFlower(vec2 uv) {
     // 在交叉卡片的局部 UV 中，用拉伸、旋转的椭圆拼出花瓣、花托和叶子，曲线阈值裁出茎。
@@ -83,7 +94,11 @@ void main() {
         bool stem = fragCanopyBlend == 4.0;
         vec4 detail = stem ? vec4(0.022, 0.070, 0.012, 1.0)
             : texture(terrainDetailAlbedo, vec3(uv, fragVariation));
-        if (detail.a < 0.5) discard;
+        float detailUvWidth = length(fwidth(uv));
+        float detailAlphaWidth = fwidth(detail.a);
+        float detailCutoff = mix(0.50, 0.54,
+            smoothstep(0.08, 0.30, max(detailUvWidth, detailAlphaWidth * 0.45)));
+        if (!stem && detail.a < detailCutoff) discard;
         bool stone = fragCanopyBlend == 3.0;
         float formShade = 1.0;
         if (stone) {
@@ -95,48 +110,101 @@ void main() {
             if (radius > 1.0) discard;
             formShade = mix(1.13, 0.62, smoothstep(0.25, 1.0, radius));
         }
-        sunlight *= sunVisibility(fragWorldPosition, shadowNormal) * skyCloudSunTransmission(fragWorldPosition);
+        float sunVis = sunVisibility(fragWorldPosition, shadowNormal) * skyCloudSunTransmission(fragWorldPosition);
+        float detailContact = max(
+            sunShadowContactFactor(fragWorldPosition, shadowNormal),
+            playerFootContactFactor(fragWorldPosition)
+        );
+        sunlight *= sunVis;
         bool onGround = fragCanopyBlend == 2.0 || stone;
+        bool petal = fragCanopyBlend == 1.0;
         float detailDiffuse = onGround ? max(facing, 0.0) : mix(0.42, 0.75, abs(facing));
-        vec3 lighting = ambient * 0.72 + sunlight * detailDiffuse + effectPointLighting(fragWorldPosition, normal);
-        vec3 color = detail.rgb * formShade * material.baseColor.rgb * lighting;
+        vec3 detailTint = vec3(1.0);
+        if (!onGround && !petal) {
+            detailTint *= mix(vec3(0.60, 0.68, 0.74), vec3(1.0), smoothstep(0.0, 0.45, bladeHeight));
+        }
+        float shade = 1.0 - clamp(sunVis, 0.0, 1.0);
+        vec3 detailContactTint = mix(vec3(1.0), vec3(0.68, 0.76, 0.84), detailContact);
+        vec3 detailAmbient = ambient * 0.72 * mix(vec3(1.0), vec3(0.82, 0.99, 1.22), shade) * detailContactTint;
+        vec3 detailTranslucency = vec3(0.0);
+        if (!onGround && !stem) {
+            float petalMask = petal ? 1.0 : smoothstep(0.35, 0.95, bladeHeight);
+            float transDir = pow(clamp(dot(viewDirection, -lightDirection + normal * 0.35), 0.0, 1.0), 3.0);
+            detailTranslucency = sunlight * vec3(1.18, 1.05, 0.72) * (transDir * 0.42 + 0.06) * petalMask;
+        }
+        vec3 lighting = detailAmbient + sunlight * detailDiffuse + detailTranslucency +
+            effectPointLighting(fragWorldPosition, normal);
+        vec3 color = detail.rgb * detailTint * formShade * material.baseColor.rgb * lighting;
         SUN_SHADOW_COLOR(vec4(applySceneFog(color, sceneFogAt(fragWorldPosition)), material.opacity));
         return;
     }
 
     if (nearBlade || billboard) {
         vec3 albedo;
+        float edgeStabilize = 1.0;
         if (billboard) {
             vec4 sampleColor = texture(grassCrossAlbedo, vec3(uv, step(0.5, variation)));
-            if (sampleColor.a < 0.36) discard;
+            float uvWidth = length(fwidth(uv));
+            float alphaWidth = fwidth(sampleColor.a);
+            float cutoff = mix(0.36, 0.41, smoothstep(0.08, 0.30, uvWidth));
+            if (sampleColor.a < cutoff) discard;
+            edgeStabilize = clamp((sampleColor.a - cutoff) / max(alphaWidth * 1.35, 0.10), 0.0, 1.0);
             albedo = sampleColor.rgb;
         } else {
             albedo = texture(grassBladeAlbedo, uv).rgb;
         }
-        if (fragMapColor.a > 0.0) {
-            // Mean linear luminance of the supplied textures, excluding cutout pixels.
-            const float bladeMeanLuminance = 0.07531;
-            const float billboardMeanLuminance = 0.06509;
-            const float textureContrast = 0.60;
-            float referenceLuminance = billboard ? billboardMeanLuminance : bladeMeanLuminance;
-            float relativeLuminance = dot(albedo, vec3(0.2126, 0.7152, 0.0722)) / referenceLuminance;
-            albedo = fragMapColor.rgb * mix(1.0, relativeLuminance, textureContrast);
-        }
-
         vec3 groundFacingNormal = dot(shadowNormal, normal) < 0.0 ? -shadowNormal : shadowNormal;
-        sunlight *= sunVisibility(fragWorldPosition, normalize(mix(normal, groundFacingNormal, 0.23))) *
+        vec3 shadowBasis = normalize(mix(normal, groundFacingNormal, 0.23));
+        float sunVis = sunVisibility(fragWorldPosition, shadowBasis) *
             skyCloudSunTransmission(fragWorldPosition);
-        ambient += effectPointLighting(fragWorldPosition, normal);
-        float diffuse = mix(0.25, 0.84, meadowDiffuse(facing));
+        float footContact = playerFootContactFactor(fragWorldPosition) * (1.0 - bladeHeight * 0.28);
+        float contactShadow = max(
+            sunShadowContactFactor(fragWorldPosition, shadowBasis) * (1.0 - bladeHeight * 0.22),
+            footContact
+        );
+        sunlight *= sunVis * mix(1.0, 0.76, footContact);
+        vec3 pointLight = effectPointLighting(fragWorldPosition, normal);
+        float diffuse = meadowDiffuse(facing) + rim * 0.28;
         vec3 halfDirection = normalize(lightDirection + viewDirection);
         float specularMask = texture(grassSpecular, vec2(billboard ? 0.5 : uv.x, uv.y)).r;
         float specular = specularMask * pow(max(dot(normal, halfDirection), 0.0), 28.0) * 0.052;
-        vec3 lighting = ambient + sunlight * (diffuse + (backLight + rim) * 0.35);
-        vec3 color = albedo * kMeadowTextureExposure * material.baseColor.rgb * lighting + sunlight * specular;
-        if (billboard && fragMapColor.a > 0.0) {
-            vec3 canopyLight = ambient + sunlight * meadowCanopyDiffuse(groundFacingNormal, lightDirection);
-            vec3 canopyColor = meadowCanopyAlbedo(fragMapColor.rgb) * material.baseColor.rgb * canopyLight;
-            color = mix(color, canopyColor, fragCanopyBlend);
+        vec3 color;
+        if (fragMapColor.a > 0.0) {
+            // The root uses the calibrated linear map tint. Texture contrast fades
+            // in up the blade and is normalized by the visible texels' mean.
+            const float bladeMeanLuminance = 0.07531;
+            const float billboardMeanLuminance = 0.06509;
+            float referenceLuminance = billboard ? billboardMeanLuminance : bladeMeanLuminance;
+            float relativeLuminance = dot(albedo, vec3(0.2126, 0.7152, 0.0722)) / referenceLuminance;
+            float textureContrast = 0.60 * smoothstep(0.0, 0.65, bladeHeight) * mix(0.45, 1.0, edgeStabilize);
+            vec3 macroTint = meadowMacroTint(daylightWorldPosition(fragWorldPosition).xz);
+            vec3 rootAlbedo = meadowAlbedo(fragMapColor.rgb) * material.baseColor.rgb * macroTint;
+            float verticalWeight = billboard ? (1.0 - fragCanopyBlend) : 1.0;
+            vec3 rootAo = mix(vec3(0.50, 0.64, 0.77), vec3(1.0), smoothstep(0.0, 0.48, bladeHeight));
+            vec3 tipTint = mix(vec3(1.0), vec3(1.11, 1.05, 0.84),
+                smoothstep(0.48, 1.0, bladeHeight) * (0.40 + 0.60 * sunVis));
+            vec3 clumpColor = mix(vec3(0.93, 0.99, 1.05), vec3(1.07, 1.02, 0.90), fragClumpTint);
+            float clumpWeight = billboard ? (0.45 * verticalWeight) : 1.0;
+            vec3 bladeColorMod = mix(vec3(1.0), rootAo * tipTint, verticalWeight) *
+                mix(vec3(1.0), clumpColor, clumpWeight);
+            float sssDir = pow(clamp(dot(viewDirection, -lightDirection + normal * 0.35), 0.0, 1.0), 3.0);
+            float sssMask = (sssDir * 0.70 + 0.10) * smoothstep(0.18, 1.0, bladeHeight) * sunVis * verticalWeight;
+            vec3 directSun = sunlight * (diffuse + specular) +
+                sunlight * vec3(1.28, 1.14, 0.55) * (sssMask * 0.22);
+            vec3 lighting = meadowLighting(ambient, directSun, pointLight, sunVis, contactShadow);
+            float windHeight = smoothstep(0.14, 0.85, bladeHeight);
+            color = rootAlbedo * bladeColorMod * mix(1.0, relativeLuminance, textureContrast) * lighting;
+            color *= meadowWindWaveTint(fragWindGust, windHeight, sunVis);
+            if (billboard) {
+                float canopyDiffuse = meadowDiffuse(dot(groundFacingNormal, lightDirection));
+                vec3 canopyColor = rootAlbedo * meadowLighting(ambient, sunlight * canopyDiffuse, pointLight, sunVis, contactShadow);
+                canopyColor *= meadowWindWaveTint(fragWindGust, 0.72, sunVis);
+                color = mix(color, canopyColor, fragCanopyBlend);
+            }
+        } else {
+            // Texture-only grass keeps its original exposure.
+            vec3 lighting = ambient + sunlight * (diffuse + backLight * 0.35) + pointLight;
+            color = albedo * 2.8 * material.baseColor.rgb * lighting + sunlight * specular;
         }
         SUN_SHADOW_COLOR(vec4(applySceneFog(color, sceneFogAt(fragWorldPosition, true)), material.opacity));
         return;
@@ -155,10 +223,19 @@ void main() {
     float flowerDiffuse = smallYellowFlower
         ? mix(0.63, 0.98, smoothstep(0.20, 0.84, flowerFacing))
         : (flowerFacing < 0.32 ? 0.72 : (flowerFacing < 0.67 ? 0.91 : 1.12));
-    sunlight *= sunVisibility(fragWorldPosition, shadowNormal) * skyCloudSunTransmission(fragWorldPosition);
-    vec3 lighting = ambient * 0.72 + sunlight * (flowerDiffuse + backLight + rim) +
+    float flowerSunVis = sunVisibility(fragWorldPosition, shadowNormal) * skyCloudSunTransmission(fragWorldPosition);
+    float flowerContact = max(
+        sunShadowContactFactor(fragWorldPosition, shadowNormal),
+        playerFootContactFactor(fragWorldPosition)
+    );
+    sunlight *= flowerSunVis;
+    float flowerShade = 1.0 - clamp(flowerSunVis, 0.0, 1.0);
+    vec3 flowerContactTint = mix(vec3(1.0), vec3(0.68, 0.76, 0.84), flowerContact);
+    vec3 flowerAmbient = ambient * 0.72 * mix(vec3(1.0), vec3(0.82, 0.99, 1.22), flowerShade) * flowerContactTint;
+    vec3 flowerRootAo = mix(vec3(0.62, 0.70, 0.76), vec3(1.0), smoothstep(0.0, 0.45, bladeHeight));
+    vec3 lighting = flowerAmbient + sunlight * (flowerDiffuse + backLight + rim) +
         effectPointLighting(fragWorldPosition, normal);
-    vec3 finalColor = albedo * lighting + vec3(0.045, 0.034, 0.004) * bladeHeight * backLight;
+    vec3 finalColor = albedo * flowerRootAo * lighting + vec3(0.045, 0.034, 0.004) * bladeHeight * backLight;
     SUN_SHADOW_COLOR(vec4(applySceneFog(finalColor * material.baseColor.rgb,
         sceneFogAt(fragWorldPosition)), material.opacity));
 }

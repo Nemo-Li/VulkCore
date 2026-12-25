@@ -499,26 +499,98 @@ void Renderer::updateGrassCoverage() {
 
     const auto& instances = grassCoverage_.instances();
     auto& frame = grassFrameBuffers_[currentFrame_];
-    if (instances.empty() || frame.uploadedRevision == grassRevision_) return;
+    if (instances.empty()) {
+        frame.totalInstances = 0;
+        frame.pendingUploadBytes = 0;
+        frame.lodSpans = {};
+        frame.lodSpansContiguous = false;
+        frame.stagedRevision = grassRevision_;
+        frame.uploadedRevision = grassRevision_;
+        return;
+    }
+
+    constexpr auto hostMemory =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    if (!grassIndexBuffer_) {
+        constexpr VkDeviceSize indexBytes = sizeof(kGrassIndices);
+        Buffer indexStaging(
+            *context_, indexBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, hostMemory
+        );
+        indexStaging.upload(kGrassIndices.data(), indexBytes);
+        grassIndexBuffer_ = std::make_unique<Buffer>(
+            *context_,
+            indexBytes,
+            VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+        );
+        context_->copyBuffer(indexStaging.handle(), grassIndexBuffer_->handle(), indexBytes);
+    }
+
+    if (frame.stagedRevision == grassRevision_) return;
 
     const VkDeviceSize size = sizeof(GrassInstance) * instances.size();
-    constexpr auto memory =
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    const VkDeviceSize allocSize = size + size / 4;
+
+    std::array<GrassLodSpan, kGrassLodSlotCount> spans{};
+    bool spansContiguous = true;
+    for (const auto& range : grassCoverage_.ranges()) {
+        const auto slot = static_cast<std::size_t>(range.lod);
+        if (slot >= kGrassLodSlotCount) {
+            spansContiguous = false;
+            break;
+        }
+        auto& span = spans[slot];
+        if (span.instanceCount == 0) {
+            span.firstInstance = range.firstInstance;
+            span.instanceCount = range.instanceCount;
+        } else if (span.firstInstance + span.instanceCount == range.firstInstance) {
+            span.instanceCount += range.instanceCount;
+        } else {
+            spansContiguous = false;
+            break;
+        }
+    }
+    frame.lodSpans = spans;
+    frame.lodSpansContiguous = spansContiguous;
+    frame.totalInstances = static_cast<std::uint32_t>(instances.size());
+
     // drawFrame has already waited for this frame's fence. Allocations for
-    // other in-flight frames and the shared terrain buffers stay resident.
-    if (!frame.instances || frame.instances->size() < size) {
-        frame.instances = std::make_unique<Buffer>(
-            *context_, size + size / 4, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, memory
+    // other in-flight frames stay resident; the staging copy to DEVICE_LOCAL
+    // is recorded asynchronously in the current frame's command buffer.
+    if (!frame.staging || frame.staging->size() < size) {
+        frame.staging = std::make_unique<Buffer>(
+            *context_, allocSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, hostMemory
         );
     }
-    frame.instances->upload(instances.data(), size);
-    frame.uploadedRevision = grassRevision_;
-    if (!grassIndexBuffer_) {
-        grassIndexBuffer_ = std::make_unique<Buffer>(
-            *context_, sizeof(kGrassIndices), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, memory
+    frame.staging->upload(instances.data(), size);
+
+    bool descriptorsDirty = false;
+    if (!frame.source || frame.source->size() < size) {
+        VkBufferUsageFlags sourceUsage =
+            VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+        if (grassComputeEnabled_) {
+            sourceUsage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        }
+        frame.source = std::make_unique<Buffer>(
+            *context_, allocSize, sourceUsage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
         );
-        grassIndexBuffer_->upload(kGrassIndices.data(), sizeof(kGrassIndices));
+        descriptorsDirty = true;
     }
+    if (grassComputeEnabled_ && (!frame.compacted || frame.compacted->size() < size)) {
+        frame.compacted = std::make_unique<Buffer>(
+            *context_,
+            allocSize,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+        );
+        descriptorsDirty = true;
+    }
+    if (grassComputeEnabled_ && descriptorsDirty) {
+        updateGrassCullDescriptorSet(currentFrame_);
+    }
+
+    frame.stagedRevision = grassRevision_;
+    frame.pendingUploadBytes = size;
 }
 
 void Renderer::createParticleBuffer() {
@@ -810,6 +882,12 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
         const std::array slots{&materialTextures_[index], &normalTextures_[index],
                                &specularTextures_[index], &alphaMaskTextures_[index]};
         constexpr std::array labels{"base color", "normal", "specular", "alpha mask"};
+        constexpr std::array colorSpaces{
+            TextureColorSpace::Srgb,
+            TextureColorSpace::Linear,
+            TextureColorSpace::Linear,
+            TextureColorSpace::Linear
+        };
         for (std::size_t slot = 0; slot < slots.size(); ++slot) {
             const auto* source = embedded[slot];
             if (source && source->empty()) source = nullptr;
@@ -817,12 +895,16 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
                 slots[slot]->reset();
                 continue;
             }
+            const TextureColorSpace colorSpace =
+                (slot == 0 && source && !source->compressed)
+                    ? (source->srgb ? TextureColorSpace::Srgb : TextureColorSpace::Linear)
+                    : colorSpaces[slot];
             const auto progress = 16 + static_cast<int>(80 * (index * slots.size() + slot)
                                                        / (materialCount * slots.size()));
             try {
                 if (source && !source->compressed) {
                     *slots[slot] = std::make_unique<Texture>(*context_, source->data, source->width,
-                        source->height, false, source->srgb ? TextureColorSpace::Srgb : TextureColorSpace::Linear);
+                        source->height, false, colorSpace);
                 } else {
                     const auto decodePixels = [&] {
                         return source ? decodeTexturePixels(source->data) : decodeTexturePixels(paths[slot]);
@@ -838,7 +920,7 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
                     } else {
                         image = decodePixels();
                     }
-                    *slots[slot] = std::make_unique<Texture>(*context_, image, false);
+                    *slots[slot] = std::make_unique<Texture>(*context_, image, false, colorSpace);
                 }
             } catch (const std::exception& error) {
                 slots[slot]->reset();
@@ -863,7 +945,9 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
             *context_,
             flatNormalPixel,
             1,
-            1
+            1,
+            false,
+            TextureColorSpace::Linear
         );
     }
 
@@ -1253,7 +1337,7 @@ SceneLoadTask Renderer::uploadTerrainGrass(TerrainGrassImages images) {
     if (!images.groundCover.rgba.empty()) {
         try {
             resources.groundCover = std::make_unique<Texture>(*context_, images.groundCover, false,
-                TextureColorSpace::Linear, clamp, clamp);
+                TextureColorSpace::Srgb, clamp, clamp);
         } catch (const std::exception& error) {
             std::cerr << "warning: terrain grass ground cover upload failed: " << error.what() << '\n';
         }
@@ -1833,6 +1917,7 @@ void Renderer::updateCameraBasis() {
 }
 
 std::optional<glm::mat4> Renderer::updateUniformBuffer() {
+    lastFrameCamera_.valid = false;
     const auto now = std::chrono::steady_clock::now();
     const float elapsedSeconds = std::chrono::duration<float>(now - startTime_).count();
 
@@ -1970,6 +2055,12 @@ std::optional<glm::mat4> Renderer::updateUniformBuffer() {
     updateSunShadowUniforms(ubo);
     prepareRealtimeEffects(ubo);
     uniformBuffers_[currentFrame_]->upload(&ubo, sizeof(ubo));
+    lastFrameCamera_.model = ubo.model;
+    lastFrameCamera_.view = ubo.view;
+    lastFrameCamera_.projection = ubo.projection;
+    lastFrameCamera_.viewport = ubo.viewport;
+    lastFrameCamera_.cameraPosition = ubo.cameraPosition;
+    lastFrameCamera_.valid = true;
     return clipFromWorld;
 }
 

@@ -119,6 +119,10 @@ VkQueue VulkanContext::presentQueue() const {
     return presentQueue_;
 }
 
+bool VulkanContext::graphicsQueueSupportsCompute() const {
+    return graphicsQueueSupportsCompute_;
+}
+
 VkCommandPool VulkanContext::commandPool() const {
     return commandPool_;
 }
@@ -279,6 +283,15 @@ void VulkanContext::createLogicalDevice() {
 
     vkGetDeviceQueue(device_, indices.graphicsFamily.value(), 0, &graphicsQueue_);
     vkGetDeviceQueue(device_, indices.presentFamily.value(), 0, &presentQueue_);
+
+    uint32_t queueFamilyCount = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &queueFamilyCount, nullptr);
+    std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCount);
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &queueFamilyCount, queueFamilies.data());
+    const uint32_t graphicsIndex = indices.graphicsFamily.value();
+    graphicsQueueSupportsCompute_ =
+        graphicsIndex < queueFamilies.size() &&
+        (queueFamilies[graphicsIndex].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
 }
 
 void VulkanContext::createCommandPool() {

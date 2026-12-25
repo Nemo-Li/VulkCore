@@ -1,0 +1,7 @@
+# High Noon Yasuo Q3 preview
+skybox 0 ""
+player_present 0
+camera_position 3.3 2.25 3.9
+authored_view 0 1.05 0 0 1 0 35 1.1
+camera_orbit -25 75
+realtime_effect 3489660928 "../assets/effects/player/yasuo_high_noon_q3.vfx3d" 1 1

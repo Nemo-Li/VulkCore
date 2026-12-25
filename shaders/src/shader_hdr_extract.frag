@@ -8,12 +8,15 @@ layout(binding = 0) uniform sampler2D source;
 layout(push_constant) uniform Parameters { vec4 value; } parameters;
 
 void main() {
-    vec3 color = texture(source, uv).rgb;
-    float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    vec3 color = max(texture(source, uv).rgb, vec3(0.0));
+    color = min(color, vec3(12.0));
+    float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
     float threshold = parameters.value.x;
     float smoothing = parameters.value.y;
-    // 以线性 Rec.709 亮度选择发光区域。软阈值让刚达到阈值的像素逐渐进入 Bloom。
-    float mask = smoothing > 0.0 ? smoothstep(threshold, threshold + smoothing, luminance)
-                                : step(threshold, luminance);
-    outColor = vec4(color * mask, 1.0);
+    // Soft-Knee Excess：仅平滑提取超过阈值的柔光能量，避免阈值处带入整片基色。
+    float knee = max(smoothing, 1e-4);
+    float soft = clamp(lum - threshold + knee, 0.0, 2.0 * knee);
+    soft = (soft * soft) / (4.0 * knee);
+    float contribution = max(lum - threshold, soft) / max(lum, 1e-4);
+    outColor = vec4(color * contribution, 1.0);
 }

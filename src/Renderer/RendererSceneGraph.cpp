@@ -237,6 +237,7 @@ int playerSkillClipScore(const SkeletalAnimationClip& clip, PlayerSkill skill) {
     const std::string name = normalizedAnimationName(clip.name);
     switch (skill) {
     case PlayerSkill::Q:
+        if (name == "spell1wind") return 1100;
         if (name == "attack2") return 1000;
         if (name == "attack3") return 800;
         break;
@@ -886,7 +887,7 @@ void renderer_detail::updateSkeletalMesh(
             continue;
         }
         const std::size_t vertexEnd = vertexStart + vertexCount;
-        if (!playback.enabled) {
+        const auto restoreBindPose = [&]() {
             if (!instance.bindPoseApplied) {
                 std::copy_n(
                     mesh.bindPoseVertices.begin() + vertexStart,
@@ -894,30 +895,27 @@ void renderer_detail::updateSkeletalMesh(
                     mesh.vertices.begin() + vertexStart
                 );
                 instance.bindPoseApplied = true;
-                instance.bindPoseUploadFramesRemaining =
-                    frameCount;
+                instance.bindPoseUploadFramesRemaining = frameCount;
             }
             if (instance.bindPoseUploadFramesRemaining > 0) {
                 updatedVertexRanges.push_back({vertexStart, vertexCount});
                 --instance.bindPoseUploadFramesRemaining;
             }
+        };
+        if (!playback.enabled) {
+            restoreBindPose();
             continue;
         }
-        std::copy_n(
-            mesh.bindPoseVertices.begin() + vertexStart,
-            vertexCount,
-            mesh.vertices.begin() + vertexStart
-        );
-        updatedVertexRanges.push_back({vertexStart, vertexCount});
-        instance.bindPoseApplied = true;
 
         if (instance.animationCount == 0 || instance.boneCount == 0) {
+            restoreBindPose();
             continue;
         }
         const std::size_t animationStart = instance.animationStart;
         const std::size_t animationEnd = animationStart + instance.animationCount;
         if (animationStart >= mesh.skeletalAnimations.size() ||
             animationEnd > mesh.skeletalAnimations.size()) {
+            restoreBindPose();
             continue;
         }
         const std::size_t clipIndex = std::min<std::size_t>(
@@ -960,6 +958,7 @@ void renderer_detail::updateSkeletalMesh(
             }
         }
         if (root == nullptr) {
+            restoreBindPose();
             continue;
         }
         std::unordered_map<std::uint32_t, const SkeletalAnimationChannel*> channels;
@@ -993,6 +992,7 @@ void renderer_detail::updateSkeletalMesh(
 
         const std::size_t boneStart = instance.boneStart;
         if (boneStart >= mesh.skeletonBones.size()) {
+            restoreBindPose();
             continue;
         }
         const std::size_t boneEnd = std::min<std::size_t>(
@@ -1023,12 +1023,31 @@ void renderer_detail::updateSkeletalMesh(
              ++vertexIndex) {
             Vertex& vertex = mesh.vertices[vertexIndex];
             const Vertex& sourceVertex = mesh.skinSourceVertices[vertexIndex];
+            const float w0 = sourceVertex.boneWeights.x;
+            const int b0 = sourceVertex.boneIndices.x;
+            if (w0 >= 0.999f && sourceVertex.boneWeights.y <= 0.0f &&
+                sourceVertex.boneWeights.z <= 0.0f && sourceVertex.boneWeights.w <= 0.0f &&
+                b0 >= 0) {
+                const std::size_t boneIndex = static_cast<std::size_t>(b0);
+                if (boneIndex >= boneStart && boneIndex < boneEnd) {
+                    const std::size_t localBoneIndex = boneIndex - boneStart;
+                    if (validBoneMatrices[localBoneIndex]) {
+                        vertex.position = glm::vec3(
+                            boneMatrices[localBoneIndex] * glm::vec4(sourceVertex.position, 1.0f)
+                        );
+                        vertex.normal = glm::normalize(
+                            boneNormalMatrices[localBoneIndex] * sourceVertex.normal
+                        );
+                        continue;
+                    }
+                }
+            }
             glm::vec4 skinnedPosition(0.0f);
             glm::vec3 skinnedNormal(0.0f);
             float totalWeight = 0.0f;
             for (int influenceIndex = 0; influenceIndex < 4; ++influenceIndex) {
-                const float weight = vertex.boneWeights[influenceIndex];
-                const int signedBoneIndex = vertex.boneIndices[influenceIndex];
+                const float weight = sourceVertex.boneWeights[influenceIndex];
+                const int signedBoneIndex = sourceVertex.boneIndices[influenceIndex];
                 if (weight <= 0.0f || signedBoneIndex < 0) {
                     continue;
                 }
@@ -1049,10 +1068,16 @@ void renderer_detail::updateSkeletalMesh(
                 totalWeight += weight;
             }
             if (totalWeight > std::numeric_limits<float>::epsilon()) {
-                vertex.position = glm::vec3(skinnedPosition) / totalWeight;
-                vertex.normal = glm::normalize(skinnedNormal / totalWeight);
+                const float invTotalWeight = 1.0f / totalWeight;
+                vertex.position = glm::vec3(skinnedPosition) * invTotalWeight;
+                vertex.normal = glm::normalize(skinnedNormal * invTotalWeight);
+            } else {
+                const Vertex& bindVertex = mesh.bindPoseVertices[vertexIndex];
+                vertex.position = bindVertex.position;
+                vertex.normal = bindVertex.normal;
             }
         }
+        updatedVertexRanges.push_back({vertexStart, vertexCount});
         instance.bindPoseApplied = false;
         instance.bindPoseUploadFramesRemaining = 0;
     }
@@ -1297,7 +1322,8 @@ void Renderer::updateModelGravity(
     lastTransform = transform;
 }
 
-void Renderer::updateSceneNodeTransforms(float elapsedSeconds, float deltaSeconds, const glm::vec3& editMovement) {
+void Renderer::updateSceneNodeTransforms(float elapsedSeconds, float deltaSeconds, const glm::vec3& editMovement,
+    bool updateSkinning) {
     sceneNodeTransforms_.clear();
     sceneNodeRenderEnabled_.clear();
 
@@ -1341,7 +1367,7 @@ void Renderer::updateSceneNodeTransforms(float elapsedSeconds, float deltaSecond
     for (ModelNode& node : meshData_.additionalNodes) {
         updateNode(updateNode, node, glm::mat4(1.0f), true);
     }
-    updateSkeletalAnimations(deltaSeconds);
+    if (updateSkinning) updateSkeletalAnimations(deltaSeconds);
 }
 
 glm::mat4 Renderer::transformForSceneNode(std::uint32_t nodeId) const {
