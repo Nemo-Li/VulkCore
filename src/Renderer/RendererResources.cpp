@@ -1252,7 +1252,7 @@ SceneLoadTask Renderer::uploadTerrainGrass(TerrainGrassImages images) {
     if (!images.groundCover.rgba.empty()) {
         try {
             resources.groundCover = std::make_unique<Texture>(*context_, images.groundCover, false,
-                TextureColorSpace::Linear, clamp, clamp);
+                TextureColorSpace::Srgb, clamp, clamp);
         } catch (const std::exception& error) {
             std::cerr << "warning: terrain grass ground cover upload failed: " << error.what() << '\n';
         }

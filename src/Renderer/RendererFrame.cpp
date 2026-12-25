@@ -653,10 +653,21 @@ void Renderer::recordCommandBuffer(
                 ? static_cast<std::uint32_t>(kGrassIndices.size()) : 6u;
             const auto clipFromGrass = shadow ? std::optional(sunShadowClipFromWorld_[cascade] * nodeTransform)
                 : (clipFromScene ? std::optional(*clipFromScene * nodeTransform) : std::nullopt);
+            const bool cullCrossCardInner = !shadow && *item.grassLod == GrassLod::CrossCard &&
+                nodeTransform == glm::mat4(1.0f);
+            const glm::vec3 worldEye = cameraPosition_ / std::max(std::abs(modelScale_), 1e-6f) + modelCenter_;
+            const float innerCullRadiusSq = materialPushConstants.waterFlow.x * materialPushConstants.waterFlow.x;
             std::uint32_t first = 0;
             std::uint32_t count = 0;
             for (const auto& range : grassCoverage_.ranges()) {
                 if (range.lod != *item.grassLod) continue;
+                if (cullCrossCardInner) {
+                    const glm::vec3 farthest = glm::max(
+                        glm::abs(worldEye - range.minimum),
+                        glm::abs(worldEye - range.maximum)
+                    );
+                    if (glm::dot(farthest, farthest) <= innerCullRadiusSq) continue;
+                }
                 // Larger blades can reach past the baked instance bounds.
                 const float expansion = isGrassVegetation(*item.grassLod)
                     ? 3.0f * std::max(0.0f, grassHeightScale_ - 1.0f) : 0.0f;
@@ -710,11 +721,14 @@ void Renderer::recordCommandBuffer(
         boundSet = VK_NULL_HANDLE;
     };
 
-    const auto drawOpaque = [&](bool hdr) {
+    const auto drawOpaque = [&](bool hdr, bool snapshotOnly = false) {
         if (skyBeforeOpaque) drawSky(hdr);
         boundPipeline = VK_NULL_HANDLE;
         boundSet = VK_NULL_HANDLE;
-        for (const DrawItem& item : opaque) drawPart(item, hdr);
+        for (const DrawItem& item : opaque) {
+            if (snapshotOnly && item.grassLod.has_value()) continue;
+            drawPart(item, hdr);
+        }
         // Fill the remaining clear-depth pixels before capturing the scene for water.
         if (drawDaylight && !skyBeforeOpaque) drawSky(hdr);
     };
@@ -829,7 +843,7 @@ void Renderer::recordCommandBuffer(
         vkCmdBeginRenderPass(commandBuffer, &sceneRenderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
         bindSceneViewport();
 
-        drawOpaque(false);
+        drawOpaque(false, hdr && needsOpaqueSnapshot);
         vkCmdEndRenderPass(commandBuffer);
     }
 

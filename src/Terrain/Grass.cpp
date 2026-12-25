@@ -192,9 +192,9 @@ GrassCoverage::Cell GrassCoverage::buildCell(
         };
         if (isGrassVegetation(lod)) {
             const auto channel = [](float value) {
-                return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+                return static_cast<std::uint16_t>(std::clamp(value, 0.0f, 1.0f) * 65535.0f + 0.5f);
             };
-            instance.mapColor = {channel(map.color.r), channel(map.color.g), channel(map.color.b), 255};
+            instance.mapColor = {channel(map.color.r), channel(map.color.g), channel(map.color.b), 65535};
         }
         cell.append(instance, bladeMesh ? GrassGrowthSettings::kMaxBladeWidth : widthOrSeed);
     };
@@ -234,6 +234,10 @@ GrassCoverage::Cell GrassCoverage::buildCell(
                 terrain.renderedHeightAtWorld(point - dz).value_or(*ground) -
                     terrain.renderedHeightAtWorld(point + dz).value_or(*ground)
             ));
+            constexpr float kMinGrassNormalY = 0.72f;
+            constexpr float kFullGrassNormalY = 0.88f;
+            if (normal.y <= kMinGrassNormalY) continue;
+            const float slopeScale = glm::smoothstep(kMinGrassNormalY, kFullGrassNormalY, normal.y);
 
             const glm::vec3 root(point.x, *ground, point.y);
             const float yaw = hash01(seed + 5u) * 2.0f * kPi;
@@ -253,7 +257,7 @@ GrassCoverage::Cell GrassCoverage::buildCell(
                     if (!bladeGround) continue;
                     const auto water = terrain.waterHeightAtWorld(bladePoint);
                     if (water && *water > *bladeGround + 0.02f) continue;
-                    const float bladeHeight = bladeMap->height * kMappedGrassHeight;
+                    const float bladeHeight = bladeMap->height * kMappedGrassHeight * slopeScale;
                     const float bladeYaw = angle + std::lerp(-0.85f, 0.85f, hash01(bladeSeed + 5u));
                     const float variation = hash01(bladeSeed + 9u);
                     const float heightScale = std::lerp(0.90f, 1.10f, hash01(bladeSeed + 1u));
@@ -262,13 +266,15 @@ GrassCoverage::Cell GrassCoverage::buildCell(
                            hash01(bladeSeed + 3u), bladeSeed, variation, *bladeMap);
                 }
             } else {
-                float height = std::min(0.48f + heightVariation * 0.32f, canopy);
+                const float scaledCanopy = canopy * slopeScale;
+                float height = std::min(0.48f + heightVariation * 0.32f, canopy) * slopeScale;
                 float width = std::min(0.42f, height * 0.65f);
                 if (!flower) {
-                    height = cardHeight;
-                    width = cardWidth;
+                    height = cardHeight * slopeScale;
+                    width = cardWidth * slopeScale;
+                    if (width <= kGrassCardMinWidth) continue;
                 } else if (yellowFlower) {
-                    height = canopy * std::lerp(0.94f, 1.14f, heightVariation);
+                    height = scaledCanopy * std::lerp(0.94f, 1.14f, heightVariation);
                     width = std::min(0.092f, height * 0.092f);
                 }
                 const float shade = hash01(seed + 9u);

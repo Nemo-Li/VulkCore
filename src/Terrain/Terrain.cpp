@@ -24,6 +24,15 @@ constexpr std::size_t kTscbMaterialRecordSize = 0x14;
 constexpr float kTerrainGridSize = 32.0f;
 constexpr float kTerrainWorldExtentMultiplier = 20.0f;
 
+const auto kGrassSrgbToLinear = [] {
+    std::array<float, 256> lookup{};
+    for (std::size_t i = 0; i < lookup.size(); ++i) {
+        const float srgb = static_cast<float>(i) / 255.0f;
+        lookup[i] = srgb <= 0.04045f ? srgb / 12.92f : std::pow((srgb + 0.055f) / 1.055f, 2.4f);
+    }
+    return lookup;
+}();
+
 std::uint32_t readU32BE(const std::vector<char>& data, std::size_t offset) {
     if (offset > data.size() || data.size() - offset < sizeof(std::uint32_t)) {
         throw std::runtime_error("TSCB contains a truncated 32-bit value");
@@ -1677,7 +1686,12 @@ TerrainGrassSurface TerrainScene::bakeGrassSurface(const std::atomic<bool>* canc
                 }
                 const float coverage = glm::smoothstep(0.008f, 0.32f, sample->height);
                 const auto offset = (static_cast<std::size_t>(z) * surface.width + x) * 4;
-                for (int c = 0; c < 3; ++c) surface.pixels[offset + c] = encode(sample->color[c] * coverage);
+                for (int c = 0; c < 3; ++c) {
+                    const float linear = sample->color[c] * coverage;
+                    const float srgb = linear <= 0.0031308f ? 12.92f * linear
+                        : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
+                    surface.pixels[offset + c] = encode(srgb);
+                }
                 surface.pixels[offset + 3] = encode(coverage);
             }
         }
@@ -1712,7 +1726,8 @@ std::optional<GrassSample> TerrainScene::grassAtWorld(const glm::vec2& worldPosi
         const std::size_t offset = (z * kTerrainGrassResolution + x) * 4u;
         const auto* bytes = selected->bytes.data() + offset;
         const float height = static_cast<float>(bytes[0]) / 255.0f;
-        const glm::vec3 color = glm::vec3(bytes[1], bytes[2], bytes[3]) / 255.0f;
+        const glm::vec3 color(kGrassSrgbToLinear[bytes[1]], kGrassSrgbToLinear[bytes[2]],
+            kGrassSrgbToLinear[bytes[3]]);
         return glm::vec4(color * height, height);
     };
     const glm::vec4 data = glm::mix(

@@ -167,9 +167,14 @@ void main() {
         float roadMask = clamp(dot(roads, vec3(material.metallic, 1.0, 1.0)), 0.0, 1.0);
         canopy *= 1.0 - roadMask;
 #endif
-        vec3 canopyLight = ambient + sunlight * meadowCanopyDiffuse(geometricNormal, lightDirection) + pointLight;
-        groundColor = groundColor * (1.0 - canopy * grass.a) +
-            meadowCanopyAlbedo(grass.rgb) * canopyLight * canopy;
+        float canopyDiffuse = meadowDiffuse(dot(geometricNormal, lightDirection));
+        vec3 canopyLight = meadowLighting(ambient, sunlight * canopyDiffuse, pointLight, visibility);
+        // The sampled RGB is already linear. Calibrate the tint before reapplying coverage.
+        vec3 canopyAlbedo = meadowAlbedo(grass.rgb / grass.a);
+        vec3 canopyColor = canopyAlbedo * canopyLight;
+        float terrainWindGust = meadowWindGust(fragTerrainPosition.xz, ubo.time.w);
+        canopyColor *= meadowWindWaveTint(terrainWindGust, 0.72 * (1.0 - farBlend * 0.45), visibility);
+        groundColor = mix(groundColor, canopyColor, canopy * grass.a);
     }
     vec3 cameraRay = fragWorldPosition - ubo.cameraPosition.xyz;
     AtmosphereSample fog = mobileTerrain

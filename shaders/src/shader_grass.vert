@@ -13,6 +13,7 @@ layout(location = 3) in vec4 inMapColor;
 
 #include "scene_frame.glsl"
 #include "terrain_road_weights.glsl"
+#include "meadow_shading.glsl"
 
 layout(push_constant) uniform MaterialPushConstants {
     mat4 nodeTransform;
@@ -32,6 +33,7 @@ layout(location = 3) flat out float fragLod;
 layout(location = 4) flat out float fragVariation;
 layout(location = 5) flat out vec4 fragMapColor;
 layout(location = 6) flat out float fragCanopyBlend;
+layout(location = 7) flat out float fragWindGust;
 
 layout(constant_id = 0) const bool legacyRoadBrush = true;
 
@@ -79,6 +81,7 @@ void main() {
     float dither = bladeDither(root.xz);
     // Reject invisible instances before doing wind and growth work for each vertex.
     gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
+    fragWindGust = 0.0;
     if (fadeOut <= 0.0 || visibility <= dither) return;
 
     vec3 rootNormal = inNormalWidth.xyz;
@@ -133,6 +136,7 @@ void main() {
         fragLod = lod;
         fragVariation = inMotion.w;
         fragCanopyBlend = inMotion.y;
+        fragWindGust = 0.0;
         return;
     }
     float shortHeight = mix(0.085, 0.22, inMotion.y);
@@ -186,13 +190,19 @@ void main() {
         localPosition -= rootNormal * (bladeHeight * 0.18 * heightWeight);
     }
 
-    // 低频阵风让附近草叶一起摆动，高频项使用独立相位以减弱整片草叶的同步感。
-    float broadWave = sin(root.x * 0.115 + root.z * 0.073 + ubo.time.w * 1.28);
-    float detailWave = sin(root.x * -0.31 + root.z * 0.27 + ubo.time.w * 2.15 +
+    // 2D 滚动风浪与高频局部颤动叠加，根部固定，叶尖随阵风顺风压伏并微弯。
+    float windGust = meadowWindGust(root.xz, ubo.time.w);
+    float broadWave = sin(root.x * 0.115 + root.z * 0.073 - ubo.time.w * 1.28);
+    float detailWave = sin(root.x * -0.31 + root.z * 0.27 - ubo.time.w * 2.15 +
                            inMotion.z * 6.2831853);
-    vec2 windOffset = vec2(0.82, 0.57) * (broadWave * 0.055 + detailWave * 0.016) +
-        vec2(-0.57, 0.82) * detailWave * 0.013;
-    localPosition.xz += windOffset * (bladeHeight * bendWeight);
+    const vec2 windDir = vec2(0.82, 0.57);
+    const vec2 windCross = vec2(-0.57, 0.82);
+    float gustPush = (0.04 + windGust * 0.30) + broadWave * 0.045;
+    float flutter = detailWave * (0.018 + windGust * 0.022);
+    vec2 windOffset = windDir * (gustPush + flutter) + windCross * (detailWave * 0.016);
+    float windScale = terrainDetail ? 0.45 : (billboard ? 0.65 : 1.0);
+    localPosition.xz += windOffset * (bladeHeight * bendWeight * windScale);
+    localPosition.y -= windGust * windGust * 0.09 * bladeHeight * bendWeight * windScale;
 
     // 玩家与草根都在归一化场景空间。把原始场景的踩踏半径换到同一空间再比较。
     vec2 playerDeltaScene = rootScene.xz - ubo.playerPosition.xz;
@@ -226,4 +236,5 @@ void main() {
     fragVariation = inMotion.w;
     fragMapColor = inMapColor;
     fragCanopyBlend = terrainDetail ? inMotion.y : canopyBlend;
+    fragWindGust = windGust;
 }

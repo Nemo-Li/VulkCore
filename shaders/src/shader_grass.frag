@@ -10,6 +10,7 @@ layout(location = 3) flat in float fragLod;
 layout(location = 4) flat in float fragVariation;
 layout(location = 5) flat in vec4 fragMapColor;
 layout(location = 6) flat in float fragCanopyBlend;
+layout(location = 7) flat in float fragWindGust;
 
 #include "scene_fog.glsl"
 #include "sky_clouds.glsl"
@@ -113,30 +114,39 @@ void main() {
         } else {
             albedo = texture(grassBladeAlbedo, uv).rgb;
         }
-        if (fragMapColor.a > 0.0) {
-            // Mean linear luminance of the supplied textures, excluding cutout pixels.
-            const float bladeMeanLuminance = 0.07531;
-            const float billboardMeanLuminance = 0.06509;
-            const float textureContrast = 0.60;
-            float referenceLuminance = billboard ? billboardMeanLuminance : bladeMeanLuminance;
-            float relativeLuminance = dot(albedo, vec3(0.2126, 0.7152, 0.0722)) / referenceLuminance;
-            albedo = fragMapColor.rgb * mix(1.0, relativeLuminance, textureContrast);
-        }
-
         vec3 groundFacingNormal = dot(shadowNormal, normal) < 0.0 ? -shadowNormal : shadowNormal;
-        sunlight *= sunVisibility(fragWorldPosition, normalize(mix(normal, groundFacingNormal, 0.23))) *
+        float sunVis = sunVisibility(fragWorldPosition, normalize(mix(normal, groundFacingNormal, 0.23))) *
             skyCloudSunTransmission(fragWorldPosition);
-        ambient += effectPointLighting(fragWorldPosition, normal);
-        float diffuse = mix(0.25, 0.84, meadowDiffuse(facing));
+        sunlight *= sunVis;
+        vec3 pointLight = effectPointLighting(fragWorldPosition, normal);
+        float diffuse = meadowDiffuse(facing) + (backLight + rim) * 0.35;
         vec3 halfDirection = normalize(lightDirection + viewDirection);
         float specularMask = texture(grassSpecular, vec2(billboard ? 0.5 : uv.x, uv.y)).r;
         float specular = specularMask * pow(max(dot(normal, halfDirection), 0.0), 28.0) * 0.052;
-        vec3 lighting = ambient + sunlight * (diffuse + (backLight + rim) * 0.35);
-        vec3 color = albedo * kMeadowTextureExposure * material.baseColor.rgb * lighting + sunlight * specular;
-        if (billboard && fragMapColor.a > 0.0) {
-            vec3 canopyLight = ambient + sunlight * meadowCanopyDiffuse(groundFacingNormal, lightDirection);
-            vec3 canopyColor = meadowCanopyAlbedo(fragMapColor.rgb) * material.baseColor.rgb * canopyLight;
-            color = mix(color, canopyColor, fragCanopyBlend);
+        vec3 color;
+        if (fragMapColor.a > 0.0) {
+            // The root uses the calibrated linear map tint. Texture contrast fades
+            // in up the blade and is normalized by the visible texels' mean.
+            const float bladeMeanLuminance = 0.07531;
+            const float billboardMeanLuminance = 0.06509;
+            float referenceLuminance = billboard ? billboardMeanLuminance : bladeMeanLuminance;
+            float relativeLuminance = dot(albedo, vec3(0.2126, 0.7152, 0.0722)) / referenceLuminance;
+            float textureContrast = 0.60 * smoothstep(0.0, 0.65, bladeHeight);
+            vec3 rootAlbedo = meadowAlbedo(fragMapColor.rgb) * material.baseColor.rgb;
+            vec3 lighting = meadowLighting(ambient, sunlight * (diffuse + specular), pointLight, sunVis);
+            float windHeight = smoothstep(0.14, 0.85, bladeHeight);
+            color = rootAlbedo * mix(1.0, relativeLuminance, textureContrast) * lighting;
+            color *= meadowWindWaveTint(fragWindGust, windHeight, sunVis);
+            if (billboard) {
+                float canopyDiffuse = meadowDiffuse(dot(groundFacingNormal, lightDirection));
+                vec3 canopyColor = rootAlbedo * meadowLighting(ambient, sunlight * canopyDiffuse, pointLight, sunVis);
+                canopyColor *= meadowWindWaveTint(fragWindGust, 0.72, sunVis);
+                color = mix(color, canopyColor, fragCanopyBlend);
+            }
+        } else {
+            // Texture-only grass keeps its original exposure.
+            vec3 lighting = ambient + sunlight * diffuse + pointLight;
+            color = albedo * 2.8 * material.baseColor.rgb * lighting + sunlight * specular;
         }
         SUN_SHADOW_COLOR(vec4(applySceneFog(color, sceneFogAt(fragWorldPosition, true)), material.opacity));
         return;
