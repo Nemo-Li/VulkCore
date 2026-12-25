@@ -12,7 +12,59 @@ vec3 meadowAlbedo(vec3 linearTint) {
 }
 
 float meadowDiffuse(float facing) {
-    return mix(0.25, 0.84, smoothstep(-0.24, 0.82, facing));
+    float ramp = smoothstep(-0.22, 0.84, facing);
+    // Soft painterly cel-ramp: separates sunlit and shaded clump hemispheres without aliasing.
+    float painted = mix(ramp, smoothstep(0.18, 0.72, ramp), 0.35);
+    return mix(0.22, 0.86, painted);
+}
+
+float meadowHash21(vec2 p) {
+    uvec2 q = uvec2(ivec2(floor(p)));
+    uint h = (q.x * 0x9E3779B9u) ^ (q.y * 0x85EBCA6Bu) ^ 0x27D4EB2Du;
+    h = (h ^ (h >> 15u)) * 0x85EBCA6Bu;
+    h = (h ^ (h >> 13u)) * 0xC2B2AE35u;
+    h ^= h >> 16u;
+    return float(h & 0x00FFFFFFu) * (1.0 / 16777216.0);
+}
+
+float meadowValueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = meadowHash21(i);
+    float b = meadowHash21(i + vec2(1.0, 0.0));
+    float c = meadowHash21(i + vec2(0.0, 1.0));
+    float d = meadowHash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Low-frequency two-octave painterly meadow color patches (~26m and ~64m wavelengths)
+// shared across LOD0, LOD1, and ground canopy for seamless Ghibli hillside color variation.
+vec3 meadowMacroTint(vec2 worldXZ) {
+    const mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    float n1 = meadowValueNoise(worldXZ / 26.0);
+    float n2 = meadowValueNoise((rot * worldXZ) / 64.0 + vec2(13.7, -9.2));
+    float patchField = clamp(n1 * 0.55 + n2 * 0.45, 0.0, 1.0);
+    vec3 deepCool = vec3(0.83, 0.95, 1.07);
+    vec3 lushMid = vec3(0.98, 1.02, 0.98);
+    vec3 warmGold = vec3(1.11, 1.04, 0.84);
+    float lowT = smoothstep(0.18, 0.52, patchField);
+    float highT = smoothstep(0.48, 0.84, patchField);
+    return mix(mix(deepCool, lushMid, lowT), warmGold, highT);
+}
+
+// Anisotropic watercolor brushwork for the ground grass cover along the wind/grass flow axis.
+vec3 meadowGroundBrushwork(vec2 worldXZ, float farBlend) {
+    const vec2 flow = vec2(0.82, 0.57);
+    const vec2 crossFlow = vec2(-0.57, 0.82);
+    vec2 aligned = vec2(dot(worldXZ, flow), dot(worldXZ, crossFlow));
+    float mediumStroke = meadowValueNoise(aligned * vec2(1.0 / 3.6, 1.0 / 2.0) + vec2(4.2, -7.1));
+    float fineStroke = meadowValueNoise(aligned * vec2(1.0 / 1.05, 1.0 / 0.48) + vec2(-11.3, 3.8));
+    float fineWeight = 1.0 - smoothstep(0.05, 0.65, farBlend);
+    float brush = mix(mediumStroke, mediumStroke * 0.62 + fineStroke * 0.38, fineWeight);
+    float contrast = mix(1.0, 0.68, clamp(farBlend, 0.0, 1.0));
+    float signedBrush = (brush - 0.5) * 2.0 * contrast;
+    return mix(vec3(0.87, 0.94, 1.02), vec3(1.12, 1.07, 0.92), 0.5 + 0.5 * signedBrush);
 }
 
 vec3 meadowLighting(vec3 ambient, vec3 directSun, vec3 pointLight, float sunVis) {

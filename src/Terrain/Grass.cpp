@@ -52,6 +52,24 @@ std::uint32_t cellSeed(int x, int z, GrassLod lod) {
         hashBits(static_cast<std::uint32_t>(z) * 0x85EBCA6Bu));
 }
 
+float gridHash01(int x, int z, std::uint32_t salt) {
+    return hash01(salt ^ hashBits(static_cast<std::uint32_t>(x) * 0x9E3779B9u) ^
+        hashBits(static_cast<std::uint32_t>(z) * 0x85EBCA6Bu));
+}
+
+float smoothNoise2D(glm::vec2 point, std::uint32_t salt) {
+    const glm::vec2 cell = glm::floor(point);
+    const glm::vec2 f = point - cell;
+    const glm::vec2 t = f * f * (3.0f - 2.0f * f);
+    const int ix = static_cast<int>(cell.x);
+    const int iz = static_cast<int>(cell.y);
+    const float a = gridHash01(ix, iz, salt);
+    const float b = gridHash01(ix + 1, iz, salt);
+    const float c = gridHash01(ix, iz + 1, salt);
+    const float d = gridHash01(ix + 1, iz + 1, salt);
+    return std::lerp(std::lerp(a, b, t.x), std::lerp(c, d, t.x), t.y);
+}
+
 bool intersectsDisk(glm::vec2 origin, glm::vec2 minimum, glm::vec2 maximum, float radius) {
     const glm::vec2 nearest = glm::clamp(origin, minimum, maximum) - origin;
     return glm::dot(nearest, nearest) <= radius * radius;
@@ -260,9 +278,17 @@ GrassCoverage::Cell GrassCoverage::buildCell(
                     const float bladeHeight = bladeMap->height * kMappedGrassHeight * slopeScale;
                     const float bladeYaw = angle + std::lerp(-0.85f, 0.85f, hash01(bladeSeed + 5u));
                     const float variation = hash01(bladeSeed + 9u);
-                    const float heightScale = std::lerp(0.90f, 1.10f, hash01(bladeSeed + 1u));
+                    const glm::ivec2 clumpCell(glm::floor(bladePoint / 1.8f));
+                    const float clumpHeightScale = std::lerp(0.88f, 1.14f,
+                        gridHash01(clumpCell.x, clumpCell.y, 0x3C6EF372u));
+                    float heightScale = std::lerp(0.90f, 1.10f, hash01(bladeSeed + 1u)) * clumpHeightScale;
+                    float widthSeed = hash01(bladeSeed + 2u);
+                    if (bladeMap->height >= 0.35f && hash01(bladeSeed + 10u) < 0.045f) {
+                        heightScale *= std::lerp(1.45f, 1.78f, hash01(bladeSeed + 11u));
+                        widthSeed *= 0.45f;
+                    }
                     append({bladePoint.x, *bladeGround, bladePoint.y}, normal,
-                           bladeHeight * heightScale, hash01(bladeSeed + 2u), bladeYaw,
+                           bladeHeight * heightScale, widthSeed, bladeYaw,
                            hash01(bladeSeed + 3u), bladeSeed, variation, *bladeMap);
                 }
             } else {
@@ -358,15 +384,16 @@ void GrassCoverage::scatterTerrainDetails(
         return false;
     };
     const auto emit = [&](glm::vec2 point, const Surface& surface, std::size_t layer,
-                          std::uint32_t seed, bool plant) {
+                          std::uint32_t seed, bool plant, float scaleBoost = 1.0f) {
         const auto& variant = (*terrainDetails_)[layer];
-        const float scale = std::lerp(0.72f, 1.12f, hash01(seed + 4u));
+        const float scale = std::lerp(0.72f, 1.12f, hash01(seed + 4u)) * scaleBoost;
         const float width = variant.width * scale;
         float height = variant.height * scale;
         if (plant) {
             const float canopy = grassHeightAt(point) * kMappedGrassHeight;
             const float top = variant.shape == TerrainDetailShape::Petal ? 0.82f : 1.0f;
-            const float bloomHeight = canopy * std::lerp(0.82f, 1.12f, hash01(seed + 6u));
+            const float bloomHeight = canopy * std::lerp(0.82f, 1.12f, hash01(seed + 6u)) *
+                std::lerp(1.0f, scaleBoost, 0.65f);
             height = std::max(height, std::min(1.65f, bloomHeight / top));
         }
         const glm::vec3 root(point.x, surface.height + (plant ? 0.005f : 0.010f), point.y);
@@ -391,7 +418,8 @@ void GrassCoverage::scatterTerrainDetails(
         for (int x = 0; x < patchesPerSide; ++x) {
             const auto seed = cellSeed(coordinate.first * patchesPerSide + x,
                 coordinate.second * patchesPerSide + z, GrassLod::TerrainDetail);
-            if (hash01(seed) >= 0.70f) continue;
+            const float patchRoll = hash01(seed);
+            if (patchRoll >= 0.88f) continue;
             const glm::vec2 patchOrigin = origin + glm::vec2(x, z) * patchSize;
             glm::vec2 center;
             std::optional<Surface> ground;
@@ -411,10 +439,27 @@ void GrassCoverage::scatterTerrainDetails(
             if (!shore && ground->material.y > 0.55f) continue;
             const Habitat habitat = shore && (ground->material.y > 0.55f || hash01(seed + 3u) < 0.65f)
                 ? Habitat::ShorePlant : Habitat::Meadow;
+            float clusterValue = 0.0f;
+            if (habitat == Habitat::Meadow) {
+                const float clusterRaw = smoothNoise2D(center / 14.0f, 0x517CC1B7u) * 0.72f +
+                    smoothNoise2D(center / 6.5f + glm::vec2(7.3f, -4.1f), 0x9E3779B1u) * 0.28f;
+                clusterValue = glm::smoothstep(0.32f, 0.72f, clusterRaw);
+                const float meadowChance = std::lerp(0.17f, 0.86f, clusterValue);
+                if (patchRoll >= meadowChance) continue;
+            } else if (patchRoll >= 0.70f) {
+                continue;
+            }
             const auto& candidates = layers(habitat);
             if (candidates.empty()) continue;
             const auto layer = candidates[hashBits(seed + 10u) % candidates.size()];
-            const int stems = 3 + static_cast<int>(hashBits(seed + 11u) % 4u);
+            const int stems = habitat == Habitat::Meadow
+                ? (clusterValue >= 0.45f
+                    ? 6 + static_cast<int>(hashBits(seed + 11u) % 5u)
+                    : 2 + static_cast<int>(hashBits(seed + 11u) % 3u))
+                : (3 + static_cast<int>(hashBits(seed + 11u) % 4u));
+            const float scaleBoost = habitat == Habitat::Meadow
+                ? std::lerp(1.0f, 1.18f, clusterValue)
+                : 1.0f;
             const float phase = hash01(seed + 6u) * 2.0f * kPi;
             const auto stemSurfaceAt = [&](glm::vec2 point) -> std::optional<Surface> {
                 if (!inMeadow(point)) return std::nullopt;
@@ -425,19 +470,21 @@ void GrassCoverage::scatterTerrainDetails(
                 if (habitat == Habitat::Meadow && surface->material.y > 0.55f) return std::nullopt;
                 return surface;
             };
-            emit(center, *ground, layer, hashBits(seed + 12u), true);
+            emit(center, *ground, layer, hashBits(seed + 12u), true, scaleBoost);
             for (int i = 1; i < stems; ++i) {
                 const auto stemSeed = hashBits(seed + 12u + static_cast<std::uint32_t>(i));
                 const float angle = phase + kGoldenAngle * i;
                 const glm::vec2 direction(std::cos(angle), std::sin(angle));
-                const float radius = std::lerp(0.45f, 1.10f, hash01(stemSeed + 7u));
+                const float minRadius = (habitat == Habitat::Meadow && clusterValue >= 0.45f) ? 0.30f : 0.45f;
+                const float maxRadius = (habitat == Habitat::Meadow && clusterValue >= 0.45f) ? 0.82f : 1.05f;
+                const float radius = std::lerp(minRadius, maxRadius, hash01(stemSeed + 7u));
                 glm::vec2 point = center + direction * radius;
                 auto surface = stemSurfaceAt(point);
                 if (!surface) {
                     point = center + direction * (radius * 0.62f);
                     surface = stemSurfaceAt(point);
                 }
-                if (surface) emit(point, *surface, layer, stemSeed, true);
+                if (surface) emit(point, *surface, layer, stemSeed, true, scaleBoost);
             }
         }
     }

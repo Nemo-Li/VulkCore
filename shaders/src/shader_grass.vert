@@ -34,6 +34,7 @@ layout(location = 4) flat out float fragVariation;
 layout(location = 5) flat out vec4 fragMapColor;
 layout(location = 6) flat out float fragCanopyBlend;
 layout(location = 7) flat out float fragWindGust;
+layout(location = 8) flat out float fragClumpTint;
 
 layout(constant_id = 0) const bool legacyRoadBrush = true;
 
@@ -60,6 +61,31 @@ float bladeDither(vec2 root) {
     return fract(sin(dot(root, vec2(12.9898, 78.233))) * 43758.5453);
 }
 
+// Deterministic Voronoi-style world-space grass clump center (cell ~1.6m) + per-clump hash.
+vec3 nearestClump(vec2 worldXZ) {
+    const float clumpSize = 1.6;
+    vec2 baseCell = floor(worldXZ / clumpSize);
+    float bestDist2 = 1e9;
+    vec2 bestCenter = worldXZ;
+    float bestHash = 0.5;
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            vec2 cell = baseCell + vec2(float(dx), float(dz));
+            float h1 = meadowHash21(cell + vec2(3.1, 7.7));
+            float h2 = meadowHash21(cell + vec2(19.4, -5.3));
+            vec2 center = (cell + vec2(0.18 + h1 * 0.64, 0.18 + h2 * 0.64)) * clumpSize;
+            vec2 delta = worldXZ - center;
+            float dist2 = dot(delta, delta);
+            if (dist2 < bestDist2) {
+                bestDist2 = dist2;
+                bestCenter = center;
+                bestHash = meadowHash21(cell + vec2(-11.2, 23.8));
+            }
+        }
+    }
+    return vec3(bestCenter.x, bestCenter.y, bestHash);
+}
+
 void main() {
     // waterSurface 分别保存高度倍率、最小和最大倾斜弧度、GrassLod。
     // LOD1 的 y、z 分别是最小草丛宽度和按镜头俯角计算的可见比例。
@@ -82,15 +108,18 @@ void main() {
     // Reject invisible instances before doing wind and growth work for each vertex.
     gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
     fragWindGust = 0.0;
+    fragClumpTint = 0.5;
     if (fadeOut <= 0.0 || visibility <= dither) return;
 
     vec3 rootNormal = inNormalWidth.xyz;
     vec3 right;
     vec3 forward;
     mat3 localFromScene = inverse(mat3(model));
+    vec3 localViewRaw = localFromScene * cameraDelta;
+    float localViewLen2 = dot(localViewRaw, localViewRaw);
+    vec3 localView = localViewLen2 > 1e-10 ? localViewRaw * inversesqrt(localViewLen2) : vec3(0.0, 0.0, 1.0);
     if (billboard) {
         // Rotate the card around its growth axis using the direction from its root to the camera.
-        vec3 localView = normalize(localFromScene * cameraDelta);
         vec3 widthDirection = cross(rootNormal, localView);
         float widthLengthSquared = dot(widthDirection, widthDirection);
         if (widthLengthSquared < 1e-6) return;
@@ -137,6 +166,7 @@ void main() {
         fragVariation = inMotion.w;
         fragCanopyBlend = inMotion.y;
         fragWindGust = 0.0;
+        fragClumpTint = 0.5;
         return;
     }
     float shortHeight = mix(0.085, 0.22, inMotion.y);
@@ -146,7 +176,11 @@ void main() {
         float baseWidth = mix(ubo.grassBladeWidthRange.x, ubo.grassBladeWidthRange.y, width);
         baseWidth = mix(baseWidth, min(baseWidth, mix(0.018, 0.036, width)), shortGrass);
         if (inMapColor.a > 0.0) baseWidth *= min(1.0, sourceHeight / 0.70);
-        width = baseWidth * (1.0 - 0.62 * heightWeight);
+        float bladeProfile = (1.0 - 0.58 * pow(heightWeight, 1.35)) *
+            (1.0 + 0.15 * sin(heightWeight * 3.14159265));
+        width = baseWidth * bladeProfile;
+        // Compensate thinning in the 30-40m LOD0 fade-out band to soften the LOD0->LOD1 handoff.
+        width *= 1.0 + (1.0 - fadeOut) * 0.55;
     }
     float canopyBlend = 0.0;
     if (billboard) {
@@ -164,16 +198,47 @@ void main() {
     }
     float twist = nearBlade ? (inMotion.w - 0.5) * 0.58 * heightWeight : 0.0;
     vec3 widthAxis = right * cos(twist) + forward * sin(twist);
+    float tallBladeMask = smoothstep(0.14, 0.42, bladeHeight);
+    if (nearBlade) {
+        // View-dependent edge-on thickening & subtle face-camera rotation to eliminate grazing-angle shimmer.
+        vec2 viewXZ = normalize(localView.xz + vec2(1e-5, 0.0));
+        vec2 axisXZ = normalize(widthAxis.xz + vec2(1e-5, 0.0));
+        float edgeOn = abs(dot(axisXZ, viewXZ));
+        width *= (1.0 + edgeOn * (0.20 + 0.30 * tallBladeMask));
+        vec3 billRight = cross(rootNormal, localView);
+        float billLen2 = dot(billRight, billRight);
+        if (billLen2 > 1e-6) {
+            billRight *= inversesqrt(billLen2);
+            if (dot(billRight, widthAxis) < 0.0) billRight = -billRight;
+            widthAxis = normalize(mix(widthAxis, billRight, edgeOn * 0.40));
+        }
+    }
+    float clumpTint = 0.5;
+    vec2 clumpRadialDir = vec2(0.0);
+    float clumpRadialWeight = 0.0;
+    if (vegetation) {
+        vec3 clump = nearestClump(root.xz);
+        clumpTint = clump.z;
+        vec2 radial = root.xz - clump.xy;
+        float radialLen = length(radial);
+        if (radialLen > 1e-4) {
+            clumpRadialDir = radial / radialLen;
+            clumpRadialWeight = clamp(radialLen / 0.90, 0.0, 1.0);
+        }
+    }
     vec3 growthOffset = rootNormal * heightWeight;
     if (nearBlade && material.waterSurface.z > 0.0) {
-        // 根坐标上的连续噪声决定草丛走向，每叶朝向再增加局部差异。
+        // 根坐标上的连续噪声决定草丛走向，叠加同团草叶微微外绽的径向趋势。
         vec2 direction = growthNoise(root.xz * material.waterFlow.x) + right.xz * 0.40;
         direction = dot(direction, direction) > 0.000001 ? normalize(direction) : right.xz;
+        if (clumpRadialWeight > 0.0) {
+            direction = normalize(mix(direction, clumpRadialDir, 0.28 * clumpRadialWeight) + vec2(1e-5, 0.0));
+        }
         vec3 tangentX = normalize(vec3(rootNormal.y, -rootNormal.x, 0.0));
         vec3 tangentZ = cross(tangentX, rootNormal);
         vec3 tiltDirection = direction.x * tangentX + direction.y * tangentZ;
         float tilt = mix(material.waterSurface.y, material.waterSurface.z, inMotion.y);
-        float leanWeight = mix(heightWeight, bendWeight, 0.80);
+        float leanWeight = mix(heightWeight, bendWeight, 0.72);
         growthOffset = rootNormal * (cos(tilt) * heightWeight)
             + tiltDirection * (sin(tilt) * leanWeight);
     }
@@ -231,10 +296,17 @@ void main() {
 
     mat3 normalMatrix = transpose(localFromScene);
     fragBladeUv = vec2(side * 0.5 + 0.5, heightWeight);
-    fragNormal = normalize(normalMatrix * mix(forward, rootNormal, vegetation ? 0.88 : 0.68));
+    if (nearBlade) {
+        vec3 clumpNormal = normalize(rootNormal +
+            vec3(clumpRadialDir.x, 0.0, clumpRadialDir.y) * (0.44 * clumpRadialWeight));
+        fragNormal = normalize(normalMatrix * normalize(rootNormal * 0.60 + clumpNormal * 0.28 + forward * 0.12));
+    } else {
+        fragNormal = normalize(normalMatrix * mix(forward, rootNormal, vegetation ? 0.88 : 0.68));
+    }
     fragLod = lod;
     fragVariation = inMotion.w;
     fragMapColor = inMapColor;
     fragCanopyBlend = terrainDetail ? inMotion.y : canopyBlend;
-    fragWindGust = windGust;
+    fragWindGust = nearBlade ? windGust * mix(0.25, 1.0, tallBladeMask) : windGust;
+    fragClumpTint = clumpTint;
 }

@@ -162,18 +162,25 @@ void main() {
         float farBlend = smoothstep(material.waterFlow.w, material.waterFlow.w * 2.8, worldDistance);
         float rockMask = smoothstep(0.15, 0.75, rock);
         float canopy = mix(mix(0.20, 0.90, distanceBlend), 0.08, farBlend) * (1.0 - rockMask);
+        float roadClear = 1.0;
 #ifdef VULKCORE_LEGACY_ROAD_BRUSH
         vec3 roads = terrainRoadWeights(fragTerrainPosition.xz);
         float roadMask = clamp(dot(roads, vec3(material.metallic, 1.0, 1.0)), 0.0, 1.0);
-        canopy *= 1.0 - roadMask;
+        roadClear = 1.0 - roadMask;
+        canopy *= roadClear;
 #endif
         float canopyDiffuse = meadowDiffuse(dot(geometricNormal, lightDirection));
         vec3 canopyLight = meadowLighting(ambient, sunlight * canopyDiffuse, pointLight, visibility);
+        vec3 macroPatch = meadowMacroTint(fragTerrainPosition.xz);
+        vec3 brushwork = meadowGroundBrushwork(fragTerrainPosition.xz, farBlend);
         // The sampled RGB is already linear. Calibrate the tint before reapplying coverage.
-        vec3 canopyAlbedo = meadowAlbedo(grass.rgb / grass.a);
+        vec3 canopyAlbedo = meadowAlbedo(grass.rgb / grass.a) * macroPatch * brushwork;
         vec3 canopyColor = canopyAlbedo * canopyLight;
         float terrainWindGust = meadowWindGust(fragTerrainPosition.xz, ubo.time.w);
         canopyColor *= meadowWindWaveTint(terrainWindGust, 0.72 * (1.0 - farBlend * 0.45), visibility);
+        float lawnMask = (1.0 - rockMask) * roadClear * grass.a;
+        groundColor *= mix(vec3(1.0), brushwork * mix(vec3(1.0), macroPatch, 0.45),
+            lawnMask * (1.0 - canopy) * 0.65);
         groundColor = mix(groundColor, canopyColor, canopy * grass.a);
     }
     vec3 cameraRay = fragWorldPosition - ubo.cameraPosition.xyz;

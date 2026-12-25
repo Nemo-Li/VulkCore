@@ -4,7 +4,7 @@ skybox 1 ""
 grass_settings 1 ""
 terrain_details 1
 grass_growth 8 36 6.5
-grass_blade_width 0.0399999991 0.0799999982
+grass_blade_width 0.060 0.112
 terrain_road_layout "../assets/road_layouts/game.yml"
 terrain_resource "../assets/terrain"
 player_present 1
