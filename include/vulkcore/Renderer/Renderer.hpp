@@ -361,7 +361,8 @@ private:
     void updatePlayerSkillEffects();
     bool removeSceneNodeById(std::uint32_t nodeId);
     void selectModelNode(ModelNode& node);
-    void updateSceneNodeTransforms(float elapsedSeconds, float deltaSeconds, const glm::vec3& editMovement);
+    void updateSceneNodeTransforms(float elapsedSeconds, float deltaSeconds, const glm::vec3& editMovement,
+        bool updateSkinning = true);
     bool translateSceneNode(ModelNode& node, const glm::mat4& parentTransform, const glm::vec3& movement);
     bool updateEnemyPatrol(const ModelNode& node, glm::mat4& transform, bool visible, float deltaSeconds);
     void updateModelGravity(ModelNode& node, const glm::mat4& parentTransform, glm::mat4& transform,

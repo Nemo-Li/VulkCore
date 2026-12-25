@@ -487,9 +487,11 @@ VulkCore::MaterialData readMaterial(
                 hasEmbeddedBaseTexture = !materialData.embeddedTexture.empty();
             } else if (isNormalTexture && !hasEmbeddedNormalTexture && embeddedTexture != nullptr) {
                 materialData.embeddedNormalTexture = copyEmbeddedTexture(scene, texturePath);
+                materialData.embeddedNormalTexture.srgb = false;
                 hasEmbeddedNormalTexture = !materialData.embeddedNormalTexture.empty();
             } else if (isSpecularTexture && !hasEmbeddedSpecularTexture && embeddedTexture != nullptr) {
                 materialData.embeddedSpecularTexture = copyEmbeddedTexture(scene, texturePath);
+                materialData.embeddedSpecularTexture.srgb = false;
                 hasEmbeddedSpecularTexture = !materialData.embeddedSpecularTexture.empty();
             } else if (isNormalTexture && materialData.normalTexturePath.empty() && !resolvedPath.empty()) {
                 materialData.normalTexturePath = resolvedPath;
@@ -503,6 +505,42 @@ VulkCore::MaterialData readMaterial(
     const bool isGltf = extension == ".glb" || extension == ".gltf" ||
                         extension == ".GLB" || extension == ".GLTF";
     if (isGltf) {
+        int shadingModel = 0;
+        const bool isUnlit =
+            material->Get(AI_MATKEY_SHADING_MODEL, shadingModel) == AI_SUCCESS &&
+            shadingModel == aiShadingMode_Unlit;
+        if (!isUnlit) {
+            ai_real metallic = 0.0f;
+            if (material->Get(AI_MATKEY_METALLIC_FACTOR, metallic) == AI_SUCCESS &&
+                std::isfinite(metallic)) {
+                materialData.metallic = std::clamp(static_cast<float>(metallic), 0.0f, 1.0f);
+            }
+            ai_real roughness = 0.5f;
+            if (material->Get(AI_MATKEY_ROUGHNESS_FACTOR, roughness) == AI_SUCCESS &&
+                std::isfinite(roughness)) {
+                materialData.roughness = std::clamp(static_cast<float>(roughness), 0.04f, 1.0f);
+            }
+        }
+        aiColor3D emissive(0.0f, 0.0f, 0.0f);
+        if (material->Get(AI_MATKEY_COLOR_EMISSIVE, emissive) == AI_SUCCESS &&
+            std::isfinite(emissive.r) && std::isfinite(emissive.g) && std::isfinite(emissive.b)) {
+            const glm::vec3 rawEmissive = glm::max(
+                glm::vec3(emissive.r, emissive.g, emissive.b),
+                glm::vec3(0.0f)
+            );
+            const float maxComponent = std::max({rawEmissive.r, rawEmissive.g, rawEmissive.b});
+            if (maxComponent > 0.0f) {
+                const float scale = maxComponent > 1.0f ? maxComponent : 1.0f;
+                materialData.emissionColor = rawEmissive / scale;
+                ai_real emissiveIntensity = 1.0f;
+                const float intensity =
+                    (material->Get(AI_MATKEY_EMISSIVE_INTENSITY, emissiveIntensity) == AI_SUCCESS &&
+                     std::isfinite(emissiveIntensity))
+                        ? static_cast<float>(emissiveIntensity)
+                        : 1.0f;
+                materialData.emissionStrength = std::clamp(intensity * scale, 0.0f, 20.0f);
+            }
+        }
         aiString alphaMode;
         if (material->Get(AI_MATKEY_GLTF_ALPHAMODE, alphaMode) == AI_SUCCESS && alphaMode == aiString("MASK")) {
             constexpr ai_real defaultCutoff = 0.5f;

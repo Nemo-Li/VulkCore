@@ -1423,7 +1423,22 @@ bool Renderer::drawFrame() {
 #ifndef VULKCORE_OHOS
         editMovement = updateGameEditorSelection(particleDeltaSeconds, viewportHovered);
 #endif
-        updateSceneNodeTransforms(elapsedSeconds, particleDeltaSeconds, editMovement);
+        if (!fixedFrameOutput_.empty()) {
+            const float targetTime = std::clamp(transitionPlayer_.flowTime, 0.0f, 3600.0f);
+            if (targetTime > 0.0f) {
+                constexpr float kFixedStep = 1.0f / 30.0f;
+                const int stepCount = std::max(1, static_cast<int>(std::ceil(targetTime / kFixedStep)));
+                const float step = targetTime / static_cast<float>(stepCount);
+                for (int i = 1; i <= stepCount; ++i) {
+                    updateSceneNodeTransforms(step * static_cast<float>(i), step, editMovement, false);
+                }
+                updateSkeletalAnimations(targetTime);
+            } else {
+                updateSceneNodeTransforms(0.0f, 0.0f, editMovement, true);
+            }
+        } else {
+            updateSceneNodeTransforms(elapsedSeconds, particleDeltaSeconds, editMovement);
+        }
 #ifndef VULKCORE_OHOS
         if (resourcePreview_.draw) {
             updateSkeletalMesh(resourcePreview_.mesh, particleDeltaSeconds, kMaxFramesInFlight,

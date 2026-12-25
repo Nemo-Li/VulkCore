@@ -881,6 +881,12 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
         const std::array slots{&materialTextures_[index], &normalTextures_[index],
                                &specularTextures_[index], &alphaMaskTextures_[index]};
         constexpr std::array labels{"base color", "normal", "specular", "alpha mask"};
+        constexpr std::array colorSpaces{
+            TextureColorSpace::Srgb,
+            TextureColorSpace::Linear,
+            TextureColorSpace::Linear,
+            TextureColorSpace::Linear
+        };
         for (std::size_t slot = 0; slot < slots.size(); ++slot) {
             const auto* source = embedded[slot];
             if (source && source->empty()) source = nullptr;
@@ -888,12 +894,16 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
                 slots[slot]->reset();
                 continue;
             }
+            const TextureColorSpace colorSpace =
+                (slot == 0 && source && !source->compressed)
+                    ? (source->srgb ? TextureColorSpace::Srgb : TextureColorSpace::Linear)
+                    : colorSpaces[slot];
             const auto progress = 16 + static_cast<int>(80 * (index * slots.size() + slot)
                                                        / (materialCount * slots.size()));
             try {
                 if (source && !source->compressed) {
                     *slots[slot] = std::make_unique<Texture>(*context_, source->data, source->width,
-                        source->height, false, source->srgb ? TextureColorSpace::Srgb : TextureColorSpace::Linear);
+                        source->height, false, colorSpace);
                 } else {
                     const auto decodePixels = [&] {
                         return source ? decodeTexturePixels(source->data) : decodeTexturePixels(paths[slot]);
@@ -909,7 +919,7 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
                     } else {
                         image = decodePixels();
                     }
-                    *slots[slot] = std::make_unique<Texture>(*context_, image, false);
+                    *slots[slot] = std::make_unique<Texture>(*context_, image, false, colorSpace);
                 }
             } catch (const std::exception& error) {
                 slots[slot]->reset();
@@ -934,7 +944,9 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
             *context_,
             flatNormalPixel,
             1,
-            1
+            1,
+            false,
+            TextureColorSpace::Linear
         );
     }
 

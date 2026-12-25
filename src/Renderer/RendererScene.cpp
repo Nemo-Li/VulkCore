@@ -1357,7 +1357,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 co_return false;
             }
             patrol.enabled = enabled != 0;
-            patrol.offset = glm::clamp(patrol.offset, glm::vec2(-100.0f), glm::vec2(100.0f));
+            patrol.offset = glm::clamp(patrol.offset, glm::vec2(-500.0f), glm::vec2(500.0f));
             patrol.speed = std::clamp(patrol.speed, 0.1f, 20.0f);
             patrol.wait = std::clamp(patrol.wait, 0.0f, 30.0f);
             patrol.facingOffsetDegrees = std::clamp(patrol.facingOffsetDegrees, -180.0f, 180.0f);

@@ -734,7 +734,7 @@ void Renderer::drawEnemyPatrol(const ModelNode& modelRoot) {
     editorDirty_ |= ImGui::Checkbox("Patrol Enabled", &patrol.enabled);
     ImGui::TextUnformatted("Waypoint offset X/Z (m)");
     ImGui::SetNextItemWidth(-1.0f);
-    editorDirty_ |= ImGui::DragFloat2("##Waypoint offset X/Z", &patrol.offset.x, 0.1f, -100.0f, 100.0f, "%.1f", clamp);
+    editorDirty_ |= ImGui::DragFloat2("##Waypoint offset X/Z", &patrol.offset.x, 0.1f, -500.0f, 500.0f, "%.1f", clamp);
     editorDirty_ |= ImGui::DragFloat("Walk speed", &patrol.speed, 0.05f, 0.1f, 20.0f, "%.2f m/s", clamp);
     editorDirty_ |= ImGui::DragFloat("Endpoint wait", &patrol.wait, 0.1f, 0.0f, 30.0f, "%.1f s", clamp);
     editorDirty_ |= ImGui::DragFloat("Facing offset", &patrol.facingOffsetDegrees, 1.0f, -180.0f, 180.0f, "%.0f deg", clamp);
