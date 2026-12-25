@@ -7,7 +7,7 @@
 #include "sun_shadow.glsl"
 #include "terrain_rock.glsl"
 #include "meadow_shading.glsl"
-#ifdef VULKCORE_LEGACY_ROAD_BRUSH
+#ifndef VULKCORE_OHOS
 #include "terrain_road_weights.glsl"
 #endif
 
@@ -129,6 +129,113 @@ void main() {
 
     vec3 gradient = vec3(0.0);
     float ambientVisibility = 1.0;
+    float layoutRoadDirtMask = 0.0;
+    float layoutRoadVergeMask = 0.0;
+    float layoutRoadCanopyClear = 1.0;
+    vec3 layoutRoadTint = vec3(1.0);
+#if !defined(VULKCORE_OHOS) && !defined(VULKCORE_LEGACY_ROAD_BRUSH)
+    vec4 roadSample = terrainRoadLayoutSample(fragTerrainPosition.xz);
+    if (roadSample.w > 0.5 && roadSample.x < 2.25) {
+        vec2 roadXZ = fragTerrainPosition.xz;
+        float rNorm = roadSample.x;
+        float broadBreak = roadFbm(roadXZ * 0.22 + vec2(3.7, -5.2));
+        float midBreak = roadFbm(roadXZ * 0.68 + vec2(-14.3, 6.1));
+        float fineBreak = roadGrassNoise(roadXZ * 1.45 + vec2(-12.4, 8.9));
+        float clusterGrass = roadGrassClusters(roadXZ);
+        float edgePerturb = (broadBreak - 0.5) * 0.62 + (midBreak - 0.5) * 0.24 + (fineBreak - 0.5) * 0.16;
+        float warpedNorm = rNorm + edgePerturb;
+
+        // Core dirt track with soft feathered shoulder fading smoothly out into grass.
+        float outerDirt = 1.0 - smoothstep(0.60, 1.34, warpedNorm);
+        // Subtle dual wheel tracks / footpath wear vs grassier center ridge.
+        float trackFactor = smoothstep(0.18, 0.34, rNorm) * (1.0 - smoothstep(0.52, 0.78, rNorm));
+        float centerRidge = 1.0 - smoothstep(0.0, 0.36, rNorm);
+        // Living patches of grass poking through dirt (strongest in shoulders and center ridge).
+        float innerGrassChance = mix(0.10, 0.42, centerRidge) + smoothstep(0.42, 1.16, warpedNorm) * 0.64;
+        float roadGrassPatch = smoothstep(0.22, 0.74, clusterGrass * 0.72 + midBreak * 0.28 + (broadBreak - 0.5) * 0.35) *
+            clamp(innerGrassChance, 0.0, 0.96);
+        roadGrassPatch *= (1.0 - trackFactor * 0.66);
+        layoutRoadDirtMask = clamp(outerDirt * (1.0 - roadGrassPatch * 0.84), 0.0, 1.0);
+        // Wide transition zone for dry olive grass tint and sparse-to-dense canopy ramp.
+        layoutRoadVergeMask = (1.0 - smoothstep(0.72, 2.02, warpedNorm)) * (1.0 - layoutRoadDirtMask * 0.45);
+        float canopyRamp = smoothstep(0.48, 1.72, warpedNorm);
+        float sparseCenterCanopy = roadGrassPatch * 0.55;
+        layoutRoadCanopyClear = clamp(max(canopyRamp, sparseCenterCanopy) * (1.0 - layoutRoadDirtMask * 0.72), 0.0, 1.0);
+
+        // Sample real BOTW dirt/mud, gravel/soil+stone, and grass layers from albedoLayers.
+        vec2 uvA = roadXZ / 3.2;
+        vec2 dxA = dx.xz / 3.2;
+        vec2 dyA = dy.xz / 3.2;
+        const mat2 tileRot = mat2(0.766, -0.643, 0.643, 0.766);
+        vec2 uvB = (tileRot * roadXZ) / 5.4 + vec2(0.37, 0.61);
+        vec2 dxB = (tileRot * dx.xz) / 5.4;
+        vec2 dyB = (tileRot * dy.xz) / 5.4;
+
+        int dirtIdx = int(round(material.waterSurface.y));
+        int gravelIdx = int(round(material.waterSurface.z));
+        int grassIdx = int(round(material.waterSurface.w));
+        int layerCount = textureSize(albedoLayers, 0).z;
+
+        vec3 gravelColor = vec3(0.24, 0.165, 0.095);
+        if (gravelIdx >= 0 && gravelIdx < layerCount) {
+            vec3 g0 = textureGrad(albedoLayers, vec3(uvA * 1.25, float(gravelIdx)), dxA * 1.25, dyA * 1.25).rgb;
+            vec3 g1 = textureGrad(albedoLayers, vec3(uvB * 1.10, float(gravelIdx)), dxB * 1.10, dyB * 1.10).rgb;
+            gravelColor = mix(g0, g1, 0.44);
+        }
+
+        vec3 dirtColor;
+        if (dirtIdx >= 0 && dirtIdx < layerCount) {
+            vec3 d0 = textureGrad(albedoLayers, vec3(uvA, float(dirtIdx)), dxA, dyA).rgb;
+            vec3 d1 = textureGrad(albedoLayers, vec3(uvB, float(dirtIdx)), dxB, dyB).rgb;
+            dirtColor = mix(d0, d1, 0.46);
+        } else {
+            // If only gravel/soil+stone is available, use it everywhere instead of flat untextured brown.
+            dirtColor = gravelColor;
+        }
+        // Organic moisture / warm earthy soil-hue variation and slightly compacted darker wheel tracks.
+        vec3 soilPatch = mix(vec3(0.98, 0.80, 0.62), vec3(1.24, 0.98, 0.74), broadBreak);
+        float fineSoil = mix(0.90, 1.10, midBreak);
+        dirtColor *= soilPatch * fineSoil * mix(1.0, 0.84, trackFactor);
+
+        // Mix gravelly soil+stone texture softly across the center ridge, shoulders, and patches.
+        vec3 warmedGravel = gravelColor * mix(vec3(1.08, 0.92, 0.74), vec3(1.16, 1.00, 0.82), broadBreak);
+        float gravelMix = clamp(
+            centerRidge * 0.62 +
+            smoothstep(0.42, 1.05, rNorm) * 0.48 +
+            smoothstep(0.32, 0.78, roadFbm(roadXZ * 0.34 + vec2(-9.1, 4.3))) * 0.54,
+            0.0, 0.78
+        );
+        vec3 roadSurface = mix(dirtColor, warmedGravel, gravelMix * (1.0 - trackFactor * 0.45));
+
+        // Blend grass patches smoothly into the dirt road surface (matching meadow tone).
+        float mudGrassMix = smoothstep(0.10, 0.82, roadGrassPatch) * outerDirt;
+        vec3 roadGrassTex;
+        if (grassIdx >= 0 && grassIdx < layerCount) {
+            vec3 gr0 = textureGrad(albedoLayers, vec3(uvA, float(grassIdx)), dxA, dyA).rgb;
+            vec3 gr1 = textureGrad(albedoLayers, vec3(uvB, float(grassIdx)), dxB, dyB).rgb;
+            roadGrassTex = mix(gr0, gr1, 0.45) * mix(vec3(0.94, 0.90, 0.72), vec3(1.04, 1.02, 0.88), midBreak);
+        } else {
+            roadGrassTex = mix(vec3(0.18, 0.24, 0.065), vec3(0.25, 0.31, 0.095), midBreak);
+        }
+        roadSurface = mix(roadSurface, roadGrassTex, mudGrassMix * 0.72);
+
+        // Micro-relief normal perturbation for soil clods and grit (fades smoothly with distance).
+        float roadDetailFade = 1.0 - smoothstep(26.0, 82.0, worldDistance);
+        if (roadDetailFade > 0.0 && layoutRoadDirtMask > 0.01) {
+            float hC = roadFbm(roadXZ * 3.1);
+            float hX = roadFbm(roadXZ * 3.1 + vec2(0.08, 0.0));
+            float hZ = roadFbm(roadXZ * 3.1 + vec2(0.0, 0.08));
+            gradient += vec3(hX - hC, 0.0, hZ - hC) * (2.10 * roadDetailFade * layoutRoadDirtMask);
+        }
+
+        // Preserve steep cliff rock where a road crosses rock outcrops.
+        float roadRockKeep = 1.0 - smoothstep(0.45, 0.88, rock);
+        float finalRoadBlend = layoutRoadDirtMask * roadRockKeep;
+        albedo = mix(albedo, roadSurface, finalRoadBlend);
+        // Dusty olive-ochre ground tint on the grassy verge transitioning out of the road.
+        layoutRoadTint = mix(vec3(1.0), vec3(1.12, 0.92, 0.58), layoutRoadVergeMask * 0.62);
+    }
+#endif
     if (!mobileTerrain && rock > 0.0) {
         float grain = nearBlend * rockBandFade(vec3(rockGrainFrequency), dx, dy);
         if (grain > 0.0) {
@@ -177,6 +284,9 @@ void main() {
         float roadMask = clamp(dot(roads, vec3(material.metallic, 1.0, 1.0)), 0.0, 1.0);
         roadClear = 1.0 - roadMask;
         canopy *= roadClear;
+#elif !defined(VULKCORE_OHOS)
+        roadClear = layoutRoadCanopyClear;
+        canopy *= roadClear;
 #endif
         float slopeFacing = dot(geometricNormal, lightDirection);
         float slopeSunMask = smoothstep(-0.25, 0.65, slopeFacing) * visibility;
@@ -188,7 +298,7 @@ void main() {
         // Deepen the close under-canopy soil/root bed slightly so foreground blades pop in 3D depth.
         vec3 rootBedTint = mix(vec3(0.68, 0.82, 0.72), vec3(1.0), smoothstep(0.0, 0.55, distanceBlend));
         // The sampled RGB is already linear. Calibrate the tint before reapplying coverage.
-        vec3 canopyAlbedo = meadowAlbedo(grass.rgb / grass.a) * macroPatch * brushwork * rootBedTint;
+        vec3 canopyAlbedo = meadowAlbedo(grass.rgb / grass.a) * macroPatch * brushwork * rootBedTint * layoutRoadTint;
         vec3 canopyColor = canopyAlbedo * canopyLight;
         float terrainWindGust = meadowWindGust(fragTerrainPosition.xz, ubo.time.w);
         canopyColor *= meadowWindWaveTint(terrainWindGust, 0.72 * (1.0 - farBlend * 0.45), visibility);

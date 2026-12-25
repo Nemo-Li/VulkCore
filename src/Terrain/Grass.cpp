@@ -75,6 +75,42 @@ bool intersectsDisk(glm::vec2 origin, glm::vec2 minimum, glm::vec2 maximum, floa
     return glm::dot(nearest, nearest) <= radius * radius;
 }
 
+struct RoadGrassTransition {
+    float density = 1.0f;
+    float heightScale = 1.0f;
+    float verge = 0.0f; // 1 = inside/right at dirt road edge, 0 = full meadow
+    bool nearRoad = false;
+};
+
+RoadGrassTransition evaluateRoadGrassTransition(const TerrainScene& terrain, glm::vec2 point) {
+    const TerrainRoadInfo info = terrain.roadInfoAtWorld(point);
+    if (!info.valid || info.normalized > 2.2f) return {};
+    const float broad = smoothNoise2D(point * 0.24f + glm::vec2(3.7f, -5.2f), 0x6F1A4B31u) * 0.65f +
+        smoothNoise2D(point * 0.62f + glm::vec2(-8.1f, 4.9f), 0x2C7E914Du) * 0.35f;
+    const float clump = smoothNoise2D(point * 1.45f + glm::vec2(16.7f, -4.9f), 0x9B41D207u);
+    const float edgePerturb = (broad - 0.5f) * 0.58f;
+    const float warpedNorm = info.normalized + edgePerturb;
+
+    // Wheel track wear vs slightly grassier center ridge.
+    const float trackFactor = glm::smoothstep(0.20f, 0.36f, info.normalized) *
+        (1.0f - glm::smoothstep(0.54f, 0.80f, info.normalized));
+    const float centerRidge = 1.0f - glm::smoothstep(0.0f, 0.34f, info.normalized);
+
+    // Wide smooth density ramp from sparse clumpy road tufts to full meadow.
+    const float outerRamp = glm::smoothstep(0.54f, 1.82f, warpedNorm);
+    const float tuftChance = glm::smoothstep(0.38f, 0.84f, clump) *
+        (0.08f + 0.22f * centerRidge) * (1.0f - 0.76f * trackFactor);
+    const float density = std::clamp(std::max(outerRamp, tuftChance), 0.0f, 1.0f);
+
+    // Height ramps smoothly from tiny trampled tufts on/beside the road to full height.
+    const float heightT = glm::smoothstep(0.48f, 2.02f, warpedNorm + (clump - 0.5f) * 0.28f);
+    const float heightScale = std::lerp(0.16f, 1.0f, heightT);
+
+    // Color transition zone extends slightly wider than the bare mud core.
+    const float verge = 1.0f - glm::smoothstep(0.50f, 2.00f, warpedNorm);
+    return {density, heightScale, std::clamp(verge, 0.0f, 1.0f), true};
+}
+
 } // namespace
 
 GrassCoverMask::GrassCoverMask(std::uint32_t width, std::uint32_t height, std::vector<std::uint8_t> red)
@@ -201,7 +237,7 @@ GrassCoverage::Cell GrassCoverage::buildCell(
     constexpr float baseClearanceRatio = 0.06f;
     const auto append = [&](glm::vec3 root, glm::vec3 normal, float height, float widthOrSeed,
                             float yaw, float tiltSeed, std::uint32_t seed, float variation,
-                            const GrassSample& map) {
+                            const GrassSample& map, float roadVerge = 0.0f) {
         // A fixed offset would leave millimeter-height blades floating above the ground.
         root.y += std::min(groundOffset, height * baseClearanceRatio);
         GrassInstance instance{
@@ -212,7 +248,9 @@ GrassCoverage::Cell GrassCoverage::buildCell(
             const auto channel = [](float value) {
                 return static_cast<std::uint16_t>(std::clamp(value, 0.0f, 1.0f) * 65535.0f + 0.5f);
             };
-            instance.mapColor = {channel(map.color.r), channel(map.color.g), channel(map.color.b), 65535};
+            // Encode roadside verge blend in alpha while keeping alpha strictly > 0.
+            const float encodedAlpha = std::clamp(1.0f - 0.85f * std::clamp(roadVerge, 0.0f, 1.0f), 0.15f, 1.0f);
+            instance.mapColor = {channel(map.color.r), channel(map.color.g), channel(map.color.b), channel(encodedAlpha)};
         }
         cell.append(instance, bladeMesh ? GrassGrowthSettings::kMaxBladeWidth : widthOrSeed);
     };
@@ -226,13 +264,22 @@ GrassCoverage::Cell GrassCoverage::buildCell(
             const glm::vec2 point = (glm::vec2(gx, gz) + glm::vec2(
                 0.12f + hash01(seed + 1u) * 0.76f, 0.12f + hash01(seed + 2u) * 0.76f
             )) * spacing;
-            if (!bladeMesh && terrain.roadContains(point)) continue;
+            RoadGrassTransition pointRoad{};
+            if (!bladeMesh) {
+                if (flower) {
+                    const auto info = terrain.roadInfoAtWorld(point);
+                    if (info.valid && info.normalized < 1.25f) continue;
+                } else {
+                    pointRoad = evaluateRoadGrassTransition(terrain, point);
+                    if (pointRoad.nearRoad && hash01(seed + 13u) > pointRoad.density) continue;
+                }
+            }
             const auto map = terrain.grassAtWorld(point);
             const float grassHeight = map ? map->height : 0.0f;
             if (!map || (!bladeMesh && grassHeight <= 0.0f)) continue;
             const float heightVariation = hash01(seed + 4u);
             const float canopy = grassHeight * kMappedGrassHeight;
-            const float cardHeight = canopy * std::lerp(0.90f, 1.10f, heightVariation);
+            const float cardHeight = canopy * std::lerp(0.90f, 1.10f, heightVariation) * pointRoad.heightScale;
             const float cardWidth = cardHeight * 1.75f;
             if (lod == GrassLod::CrossCard && cardWidth <= kGrassCardMinWidth) continue;
             const auto ground = terrain.renderedHeightAtWorld(point);
@@ -268,14 +315,16 @@ GrassCoverage::Cell GrassCoverage::buildCell(
                         std::lerp(0.76f, 1.18f, hash01(bladeSeed + 6u));
                     const glm::vec2 offset = glm::vec2(std::cos(angle), std::sin(angle)) * radius;
                     const glm::vec2 bladePoint = point + offset;
-                    if (terrain.roadContains(bladePoint) || !coverMask_.contains(bladePoint)) continue;
+                    if (!coverMask_.contains(bladePoint)) continue;
+                    const RoadGrassTransition bladeRoad = evaluateRoadGrassTransition(terrain, bladePoint);
+                    if (bladeRoad.nearRoad && hash01(bladeSeed + 13u) > bladeRoad.density) continue;
                     const auto bladeMap = terrain.grassAtWorld(bladePoint);
                     if (!bladeMap || bladeMap->height <= 0.0f) continue;
                     const auto bladeGround = terrain.renderedHeightAtWorld(bladePoint);
                     if (!bladeGround) continue;
                     const auto water = terrain.waterHeightAtWorld(bladePoint);
                     if (water && *water > *bladeGround + 0.02f) continue;
-                    const float bladeHeight = bladeMap->height * kMappedGrassHeight * slopeScale;
+                    const float bladeHeight = bladeMap->height * kMappedGrassHeight * slopeScale * bladeRoad.heightScale;
                     const float bladeYaw = angle + std::lerp(-0.95f, 0.95f, hash01(bladeSeed + 5u));
                     const float variation = hash01(bladeSeed + 9u);
                     const glm::ivec2 clumpCell(glm::floor(bladePoint / 1.6f));
@@ -284,13 +333,13 @@ GrassCoverage::Cell GrassCoverage::buildCell(
                     // Multi-tiered botanical height layering: shorter under-blades + medium body + arching tips.
                     float heightScale = std::lerp(0.66f, 1.18f, hash01(bladeSeed + 1u)) * clumpHeightScale;
                     float widthSeed = hash01(bladeSeed + 2u);
-                    if (bladeMap->height >= 0.35f && hash01(bladeSeed + 10u) < 0.05f) {
+                    if (bladeMap->height >= 0.35f && bladeRoad.verge < 0.25f && hash01(bladeSeed + 10u) < 0.05f) {
                         heightScale *= std::lerp(1.20f, 1.42f, hash01(bladeSeed + 11u));
                         widthSeed *= 0.62f;
                     }
                     append({bladePoint.x, *bladeGround, bladePoint.y}, normal,
                            bladeHeight * heightScale, widthSeed, bladeYaw,
-                           hash01(bladeSeed + 3u), bladeSeed, variation, *bladeMap);
+                           hash01(bladeSeed + 3u), bladeSeed, variation, *bladeMap, bladeRoad.verge);
                 }
             } else {
                 const float scaledCanopy = canopy * slopeScale;
@@ -306,7 +355,7 @@ GrassCoverage::Cell GrassCoverage::buildCell(
                 }
                 const float shade = hash01(seed + 9u);
                 const float tilt = hash01(seed + 6u);
-                append(root, normal, height, width, yaw, tilt, seed, shade, *map);
+                append(root, normal, height, width, yaw, tilt, seed, shade, *map, pointRoad.verge);
                 if (flower) {
                     append(root, normal, height, width, yaw + kPi * 0.5f, tilt, seed, shade, *map);
                 }
@@ -533,6 +582,60 @@ void GrassCoverage::scatterTerrainDetails(
             const auto& candidates = layers(habitat);
             if (!candidates.empty()) emit(point, *ground, candidates[hashBits(seed + 10u) % candidates.size()],
                 seed, false);
+        }
+    }
+
+    // Scatter random pebbles and occasional larger flat stones along dirt roads.
+    const auto& stoneLayers = layers(Habitat::Gravel);
+    if (terrain.hasRoadMesh() && !stoneLayers.empty()) {
+        constexpr int roadSamples = 10;
+        const float roadSpacing = kDetailSettings.cellSize / roadSamples;
+        for (int z = 0; z < roadSamples; ++z) {
+            for (int x = 0; x < roadSamples; ++x) {
+                const auto seed = hashBits(cellSeed(coordinate.first * roadSamples + x,
+                    coordinate.second * roadSamples + z, GrassLod::TerrainDetail) ^ 0x7A3C91E5u);
+                const glm::vec2 point = origin + (glm::vec2(x, z) + glm::vec2(
+                    0.10f + hash01(seed + 1u) * 0.80f, 0.10f + hash01(seed + 2u) * 0.80f)) * roadSpacing;
+                const auto road = terrain.roadInfoAtWorld(point);
+                if (!road.valid || road.normalized > 1.18f) continue;
+
+                // Concentrate stones along the center ridge and near shoulders, with organic clustering.
+                const float centerBias = 1.0f - glm::smoothstep(0.0f, 0.42f, road.normalized);
+                const float shoulderBias = glm::smoothstep(0.55f, 0.85f, road.normalized) *
+                    (1.0f - glm::smoothstep(0.95f, 1.20f, road.normalized));
+                const float cluster = smoothNoise2D(point * 0.55f + glm::vec2(4.2f, -9.7f), 0x4E81A2C3u);
+                const float chance = (0.14f + 0.24f * centerBias + 0.16f * shoulderBias) *
+                    std::lerp(0.45f, 1.45f, cluster);
+                if (hash01(seed) >= chance) continue;
+
+                const auto height = terrain.renderedHeightAtWorld(point);
+                if (!height) continue;
+                const auto water = terrain.waterHeightAtWorld(point);
+                if (water && *water + 0.03f >= *height) continue;
+                constexpr float clearance = 0.24f;
+                const auto hL = terrain.renderedHeightAtWorld(point - axes[0] * clearance);
+                const auto hR = terrain.renderedHeightAtWorld(point + axes[0] * clearance);
+                const auto hD = terrain.renderedHeightAtWorld(point - axes[2] * clearance);
+                const auto hU = terrain.renderedHeightAtWorld(point + axes[2] * clearance);
+                if (!hL || !hR || !hD || !hU) continue;
+                const glm::vec3 normal = glm::normalize(glm::vec3(*hL - *hR, 2.0f * clearance, *hD - *hU));
+                if (normal.y < 0.82f) continue;
+
+                const float sizeRoll = hash01(seed + 7u);
+                const float scaleBoost = sizeRoll > 0.88f
+                    ? std::lerp(1.35f, 1.95f, hash01(seed + 9u))
+                    : std::lerp(0.56f, 1.18f, sizeRoll);
+                const std::size_t layer = stoneLayers[hashBits(seed + 10u) % stoneLayers.size()];
+                const auto& variant = (*terrainDetails_)[layer];
+                const float baseScale = std::lerp(0.76f, 1.12f, hash01(seed + 4u)) * scaleBoost;
+                const float width = variant.width * baseScale * std::lerp(0.85f, 1.28f, hash01(seed + 11u));
+                const float stoneLen = variant.height * baseScale * std::lerp(0.82f, 1.18f, hash01(seed + 12u));
+                const glm::vec3 root(point.x, *height + 0.018f, point.y);
+                const float yaw = hash01(seed + 5u) * 2.0f * kPi;
+                cell.append({glm::vec4(root, stoneLen), glm::vec4(normal, width),
+                    glm::vec4(yaw, static_cast<float>(TerrainDetailShape::Stone), hash01(seed + 8u),
+                              static_cast<float>(layer))}, std::max(width, stoneLen));
+            }
         }
     }
 }

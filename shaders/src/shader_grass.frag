@@ -102,13 +102,20 @@ void main() {
         bool stone = fragCanopyBlend == 3.0;
         float formShade = 1.0;
         if (stone) {
-            // The source stone layers are solid square swatches. Give each pebble
-            // a rounded outline and a darker edge where it meets the ground.
+            // Give each stone an organic rounded pebble outline, directional dome shading,
+            // and a soft crevice edge where it nests into the road dirt.
             vec2 pebble = uv * 2.0 - 1.0;
-            float radius = length(pebble * vec2(1.1, 1.14));
-            radius += 0.045 * sin(pebble.x * 12.0 + pebble.y * 8.0);
+            float angle = fragVariation * 2.39996 + 0.7;
+            float warp = 0.055 * sin(pebble.x * 9.0 + pebble.y * 6.0 + angle) +
+                0.035 * cos(pebble.x * 5.0 - pebble.y * 11.0 - angle * 0.7);
+            float radius = length(pebble * vec2(1.06, 1.12)) + warp;
             if (radius > 1.0) discard;
-            formShade = mix(1.13, 0.62, smoothstep(0.25, 1.0, radius));
+            vec2 sunXZ = normalize(ubo.sunLightDirection.xz + vec2(1e-4, 0.0));
+            float domeLight = clamp(0.5 + 0.5 * dot(normalize(pebble + vec2(1e-4)), sunXZ), 0.0, 1.0);
+            float rimAo = mix(1.12, 0.66, smoothstep(0.32, 1.0, radius));
+            formShade = rimAo * mix(0.86, 1.12, domeLight);
+            // Harmonize extreme stone swatch colors softly with the warm dirt road bed.
+            detail.rgb = mix(detail.rgb, vec3(0.24, 0.22, 0.19), 0.22);
         }
         float sunVis = sunVisibility(fragWorldPosition, shadowNormal) * skyCloudSunTransmission(fragWorldPosition);
         float detailContact = max(
@@ -181,7 +188,13 @@ void main() {
             float relativeLuminance = dot(albedo, vec3(0.2126, 0.7152, 0.0722)) / referenceLuminance;
             float textureContrast = 0.34 * smoothstep(0.0, 0.65, bladeHeight) * mix(0.45, 1.0, edgeStabilize);
             vec3 macroTint = meadowMacroTint(daylightWorldPosition(fragWorldPosition).xz);
+            float roadVerge = clamp((1.0 - fragMapColor.a) / 0.85, 0.0, 1.0);
             vec3 rootAlbedo = meadowAlbedo(fragMapColor.rgb) * material.baseColor.rgb * macroTint;
+            // Warm dry olive-ochre color gradient transitioning from meadow into the dirt road.
+            vec3 dryVergeRoot = vec3(0.56, 0.44, 0.24);
+            vec3 dryVergeTip = vec3(1.14, 0.88, 0.44);
+            rootAlbedo = mix(rootAlbedo, rootAlbedo * mix(dryVergeRoot, dryVergeTip, smoothstep(0.0, 0.72, bladeHeight)),
+                roadVerge * 0.88);
             float verticalWeight = billboard ? (1.0 - fragCanopyBlend) : 1.0;
 
             // Rich botanical root-to-tip gradient:
@@ -213,6 +226,7 @@ void main() {
             color *= meadowWindWaveTint(fragWindGust, windHeight, sunVis);
             float viewDistWorld = length(viewRay) / max(abs(ubo.cameraPosition.w), 1e-8);
             color = meadowPastelLift(color, viewDistWorld, sunVis * mix(0.65, 1.0, sunFaceMask));
+            color = mix(color, color * vec3(1.06, 0.82, 0.48), roadVerge * 0.48 * (1.0 - 0.30 * bladeHeight));
             if (billboard) {
                 float groundFacing = dot(groundFacingNormal, lightDirection);
                 float canopyDiffuse = meadowDiffuse(groundFacing);

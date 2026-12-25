@@ -246,6 +246,7 @@ private:
         std::vector<int> layerForTile;
         std::vector<std::uint8_t> missingIds;
         std::array<glm::vec3, 256> detailMaterials{};
+        glm::ivec3 roadMaterialLayers{-1}; // x = dirt/mud, y = gravel/soil+stone, z = grass
     };
     static TerrainMaterialImages decodeTerrainMaterials(const TerrainScene& terrain,
         const std::filesystem::path& terrainRoot, const std::atomic<bool>* cancelled);
@@ -740,6 +741,7 @@ private:
     std::unique_ptr<Texture> terrainMacroAlbedo_;
     std::unique_ptr<Texture> terrainRockCoverage_;
     std::unique_ptr<Texture> fallbackTerrainLayers_;
+    glm::ivec3 terrainRoadMaterialLayers_{-1};
     std::unordered_map<std::uint32_t, std::unique_ptr<Texture>> particleTextures_;
     std::unique_ptr<Texture> skyboxTexture_;
     std::unique_ptr<Texture> skyCloudFields_;

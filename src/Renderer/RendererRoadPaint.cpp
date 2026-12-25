@@ -31,11 +31,21 @@ void Renderer::bindRoadIndex(std::uint32_t frame) {
 }
 
 void Renderer::updateRoadIndex() {
-    const auto revision = roadPaint_.revision();
+    const bool useRoadLayout =
+#ifndef VULKCORE_OHOS
+        terrainScene_ && terrainScene_->hasRoadMesh();
+#else
+        false;
+#endif
+    const auto revision = useRoadLayout
+        ? (0x8000000000000000ull + terrainScene_->roadRevision())
+        : roadPaint_.revision();
     auto& frame = roadFrameBuffers_[currentFrame_];
     if (frame.revision == revision) return;
     if (roadIndexRevision_ != revision) {
-        roadIndex_ = roadPaint_.buildGpuIndex();
+        roadIndex_ = useRoadLayout
+            ? terrainScene_->buildRoadGpuIndex()
+            : roadPaint_.buildGpuIndex();
         roadIndexRevision_ = revision;
     }
     const VkDeviceSize size = sizeof(std::uint32_t) * roadIndex_.size();

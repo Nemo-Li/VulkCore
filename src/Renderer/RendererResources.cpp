@@ -1018,7 +1018,7 @@ std::map<unsigned, unsigned> readTerrainAlbedoBindings(const std::filesystem::pa
 void decodeTerrainAlbedoArchive(const std::filesystem::path& archivePath,
     const std::filesystem::path& tablePath, std::array<int, 256>& albedoLayers,
     DecodedTexturePixels& albedo, TextureColorSpace& colorSpace, std::array<bool, 256>& rockLayers,
-    std::array<glm::vec3, 256>& detailMaterials) {
+    std::array<glm::vec3, 256>& detailMaterials, glm::ivec3& roadMaterialLayers) {
     const SbfresTextureArchive archive(archivePath);
     const auto entries = archive.entries();
     const auto entry = std::find_if(entries.begin(), entries.end(), [](const SbfresTextureInfo& info) {
@@ -1032,6 +1032,10 @@ void decodeTerrainAlbedoArchive(const std::filesystem::path& archivePath,
     const auto materialLayers = archive.readMaterialLayerIndices(index);
     std::vector<bool> rockSourceLayers(entry->layers);
     std::vector<glm::vec3> habitats(entry->layers, glm::vec3(0.0f));
+    int bestDirtSource = -1, bestDirtScore = 0;
+    int bestGravelSource = -1, bestGravelScore = 0;
+    int bestGrassSource = -1, bestGrassScore = 0;
+    std::string bestDirtName, bestGravelName, bestGrassName;
     try {
         const auto materialFiles = archive.readMaterialFileNames(index);
         if (materialFiles.size() == materialLayers.size()) {
@@ -1046,6 +1050,55 @@ void decodeTerrainAlbedoArchive(const std::filesystem::path& archivePath,
                     has("SoilAndStone") || has("MadAndStone") || has("DebriStone");
                 rockSourceLayers[layer] = rock;
                 habitats[layer] = {bareRock || name.starts_with("Snow_"), beach, gravel};
+
+                // Select representative BOTW MaterialAlb layers for road dirt/gravel/grass blending.
+                const bool soilPrefix = name.starts_with("Soil_") || name.starts_with("Mad_") ||
+                    name.starts_with("Mud_") || name.starts_with("Dirt_") ||
+                    (name.starts_with("Sand_") && !has("Beach") && !has("Desert") && !has("White") && !has("Red"));
+                if (soilPrefix && !has("Snow") && !has("Ash") && !has("Volcano") &&
+                    !has("Poison") && !has("Lava") && !has("Burn") && !has("Swamp")) {
+                    int score = 10;
+                    if (has("Road") || has("Path")) score += 50;
+                    if (has("Soil") && !has("AndStone") && !has("Stone")) score += 35;
+                    if (has("Brown") || has("Field") || has("Main") || has("Dry")) score += 12;
+                    if (name.starts_with("Soil_") || name.starts_with("Mad_")) score += 10;
+                    if (has("AndGrass") || has("Moss")) score -= 8;
+                    if (has("AndStone") || has("Stone") || has("Pebbly")) score -= 18;
+                    if (has("Dark") || has("Wet")) score -= 4;
+                    if (score > bestDirtScore) {
+                        bestDirtScore = score;
+                        bestDirtSource = static_cast<int>(layer);
+                        bestDirtName = std::string(name);
+                    }
+                }
+                if (gravel && !has("Snow") && !has("Volcano") && !has("Ash") && !has("Burn")) {
+                    int score = 10;
+                    if (has("SoilAndStone")) score += 30;
+                    else if (has("MadAndStone")) score += 25;
+                    else if (has("Pebbly")) score += 20;
+                    else if (name.starts_with("Rock_Gravel")) score += 15;
+                    if (has("Field") || has("Main")) score += 6;
+                    if (score > bestGravelScore) {
+                        bestGravelScore = score;
+                        bestGravelSource = static_cast<int>(layer);
+                        bestGravelName = std::string(name);
+                    }
+                }
+                const bool grassPrefix = name.starts_with("Grass_") || name.starts_with("Lawn_") ||
+                    name.starts_with("Glass_") || has("GreenLawn") || has("Lawn");
+                if (grassPrefix && !has("Snow") && !has("Burn") && !has("Wither") &&
+                    !has("Dead") && !has("Volcano") && !has("Ash") && !has("Cliff")) {
+                    int score = 10;
+                    if (name.starts_with("Grass_") || name.starts_with("Lawn_")) score += 12;
+                    if (has("Normal") || has("Field") || has("Plain") || has("Lawn") || has("Green")) score += 20;
+                    if (has("AndStone") || has("AndRock") || has("Soil")) score -= 10;
+                    if (has("Dark") || has("Swamp") || has("Yellow")) score -= 5;
+                    if (score > bestGrassScore) {
+                        bestGrassScore = score;
+                        bestGrassSource = static_cast<int>(layer);
+                        bestGrassName = std::string(name);
+                    }
+                }
             }
         }
     } catch (const std::exception& error) {
@@ -1092,8 +1145,24 @@ void decodeTerrainAlbedoArchive(const std::filesystem::path& archivePath,
         albedoLayers[id] = static_cast<int>(uploadedLayers.at(layer));
         detailMaterials[id] = habitats[layer];
     }
+    const auto resolveRoadLayer = [&](int sourceLayer) {
+        if (sourceLayer < 0) return -1;
+        const auto found = uploadedLayers.find(static_cast<unsigned>(sourceLayer));
+        return found != uploadedLayers.end() ? static_cast<int>(found->second) : -1;
+    };
+    roadMaterialLayers = {
+        resolveRoadLayer(bestDirtSource),
+        resolveRoadLayer(bestGravelSource),
+        resolveRoadLayer(bestGrassSource)
+    };
     std::cerr << "Terrain albedo: " << albedo.layers << '/' << entry->layers << " MaterialAlb layers from "
               << archivePath.string() << '\n';
+    std::cerr << "Terrain road layers: dirt=" << (bestDirtName.empty() ? "none" : bestDirtName)
+              << '(' << roadMaterialLayers.x << ") gravel="
+              << (bestGravelName.empty() ? "none" : bestGravelName)
+              << '(' << roadMaterialLayers.y << ") grass="
+              << (bestGrassName.empty() ? "none" : bestGrassName)
+              << '(' << roadMaterialLayers.z << ")\n";
 }
 
 void decodeTerrainAlbedoPng(const std::filesystem::path& directory, std::array<int, 256>& albedoLayers,
@@ -1167,7 +1236,7 @@ Renderer::TerrainMaterialImages Renderer::decodeTerrainMaterials(const TerrainSc
         const auto table = source / "material-albedo-layers.txt";
         if (std::filesystem::exists(archive) || std::filesystem::exists(table)) {
             decodeTerrainAlbedoArchive(archive, table, albedoLayers, images.albedo, images.albedoColorSpace,
-                rockLayers, images.detailMaterials);
+                rockLayers, images.detailMaterials, images.roadMaterialLayers);
         } else {
             decodeTerrainAlbedoPng(terrainRoot / "materials", albedoLayers, images.albedo);
         }

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <bitset>
 #include <cmath>
 #include <cstring>
@@ -1522,10 +1523,24 @@ std::size_t TerrainScene::waterTileCount() const {
 
 namespace {
 constexpr float kRoadCellSize = 8.0f;
+constexpr float kRoadSegmentCellSize = 16.0f;
 constexpr float kRoadSurfaceLift = 0.10f;
+// Keep in sync with terrain_road_weights.glsl.
+constexpr float kRoadLayoutMaxWidthScale = 1.28f;
+constexpr float kRoadLayoutVergePadding = 9.0f;
+constexpr float kRoadGpuCellSizeMin = 32.0f;
+constexpr int kRoadGpuMaxCellsPerAxis = 256;
+constexpr std::uint32_t kRoadGpuHeaderSize = 5;
+
+std::uint32_t roadFloatBits(float value) { return std::bit_cast<std::uint32_t>(value); }
 
 std::pair<int, int> roadCell(glm::vec2 point) {
     const glm::vec2 cell = glm::floor(point / kRoadCellSize);
+    return {static_cast<int>(cell.x), static_cast<int>(cell.y)};
+}
+
+std::pair<int, int> roadSegmentCell(glm::vec2 point) {
+    const glm::vec2 cell = glm::floor(point / kRoadSegmentCellSize);
     return {static_cast<int>(cell.x), static_cast<int>(cell.y)};
 }
 
@@ -1534,13 +1549,26 @@ float roadEdge(glm::vec2 a, glm::vec2 b, glm::vec2 p) {
     const glm::vec2 ap = p - a;
     return ab.x * ap.y - ab.y * ap.x;
 }
+
+// Keep in sync with roadLayoutHalfWidth() in terrain_road_weights.glsl.
+float roadLayoutHalfWidth(float baseHalfWidth, glm::vec2 closest, glm::vec2 outwardDir) {
+    const glm::vec2 probe = closest + outwardDir * std::max(1.5f, baseHalfWidth * 0.75f);
+    const float swell = std::sin(glm::dot(closest, glm::vec2(0.061f, 0.047f)) + 0.7f) * 0.14f;
+    const float meander = std::sin(glm::dot(probe, glm::vec2(0.113f, -0.097f)) + 2.1f) * 0.10f;
+    const float pinch = std::sin(glm::dot(probe, glm::vec2(-0.23f, 0.19f)) + 4.3f) * 0.06f;
+    const float scale = std::clamp(1.0f + swell + meander + pinch, 0.76f, kRoadLayoutMaxWidthScale);
+    return baseHalfWidth * scale;
+}
 } // namespace
 
 TerrainMeshData TerrainScene::buildRoadMesh(
     std::vector<TerrainRoadPath> paths, const std::atomic<bool>* cancelled
 ) {
     roadPaths_ = std::move(paths);
+    roadSegments_.clear();
+    roadSegmentCells_.clear();
     roadCells_.clear();
+    ++roadRevision_;
     TerrainMeshData mesh;
     const auto indexTriangle = [&](const RoadTriangle& triangle) {
         const auto [minX, minZ] = roadCell(glm::min(glm::min(triangle[0], triangle[1]), triangle[2]));
@@ -1549,13 +1577,30 @@ TerrainMeshData TerrainScene::buildRoadMesh(
             for (int x = minX; x <= maxX; ++x) roadCells_[{x, z}].push_back(triangle);
         }
     };
-    for (const auto& path : roadPaths_) {
+    const auto indexSegment = [&](std::uint32_t segIndex, glm::vec2 a, glm::vec2 b, float halfWidth) {
+        const glm::vec2 pad(halfWidth * kRoadLayoutMaxWidthScale + kRoadLayoutVergePadding);
+        const auto [minX, minZ] = roadSegmentCell(glm::min(a, b) - pad);
+        const auto [maxX, maxZ] = roadSegmentCell(glm::max(a, b) + pad);
+        for (int z = minZ; z <= maxZ; ++z) {
+            for (int x = minX; x <= maxX; ++x) roadSegmentCells_[{x, z}].push_back(segIndex);
+        }
+    };
+    for (std::uint32_t pathId = 0; pathId < roadPaths_.size(); ++pathId) {
+        const auto& path = roadPaths_[pathId];
         if (path.points.size() < 2) continue;
         const float halfWidth = path.width * 0.5f;
+        for (std::size_t i = 1; i < path.points.size(); ++i) {
+            const glm::vec2 a = path.points[i - 1];
+            const glm::vec2 b = path.points[i];
+            if (glm::dot(b - a, b - a) <= 1e-6f) continue;
+            const auto segIndex = static_cast<std::uint32_t>(roadSegments_.size());
+            roadSegments_.push_back({a, b, halfWidth, pathId});
+            indexSegment(segIndex, a, b, halfWidth);
+        }
         const int columns = std::max(2, static_cast<int>(std::ceil(path.width / kTerrainRoadSampleSpacing)));
         const std::size_t last = path.points.size() - 1;
         const bool closed = last > 2 && path.points.front() == path.points.back();
-        const auto sideAt = [&](std::size_t i) {
+        const auto sideDirAt = [&](std::size_t i) {
             const auto previous = i == 0 ? (closed ? last - 1 : 0) : i - 1;
             const auto next = i == last ? (closed ? 1 : last) : i + 1;
             const glm::vec2 before = i == previous ? path.points[next] - path.points[i]
@@ -1565,16 +1610,21 @@ TerrainMeshData TerrainScene::buildRoadMesh(
             const glm::vec2 outgoing = glm::normalize(after);
             const glm::vec2 sum = incoming + outgoing;
             const glm::vec2 tangent = glm::dot(sum, sum) > 0.001f ? glm::normalize(sum) : outgoing;
-            return glm::vec2(-tangent.y, tangent.x) * halfWidth /
-                std::max(0.65f, glm::dot(tangent, outgoing));
+            return glm::vec2(-tangent.y, tangent.x) / std::max(0.65f, glm::dot(tangent, outgoing));
         };
         std::optional<std::uint32_t> lastRow;
         glm::vec2 lastLeft{}, lastRight{};
-        const auto appendRow = [&](glm::vec2 center, glm::vec2 side, float distance) {
+        const auto appendRow = [&](glm::vec2 center, glm::vec2 sideDir, float distance) {
+            const float unitLen = glm::length(sideDir);
+            const glm::vec2 unitDir = unitLen > 1e-5f ? sideDir / unitLen : glm::vec2(1.0f, 0.0f);
+            const float leftHalf = roadLayoutHalfWidth(halfWidth, center, -unitDir);
+            const float rightHalf = roadLayoutHalfWidth(halfWidth, center, unitDir);
+            const glm::vec2 left = center - sideDir * leftHalf;
+            const glm::vec2 right = center + sideDir * rightHalf;
             const auto row = static_cast<std::uint32_t>(mesh.vertices.size());
             for (int column = 0; column <= columns; ++column) {
                 const float u = static_cast<float>(column) / columns;
-                const glm::vec2 p = center + side * (2.0f * u - 1.0f);
+                const glm::vec2 p = glm::mix(left, right, u);
                 const auto y = renderedHeightAtWorld(p);
                 if (!y) {
                     mesh.vertices.resize(row);
@@ -1597,7 +1647,6 @@ TerrainMeshData TerrainScene::buildRoadMesh(
                     glm::vec4(glm::vec3(0.155f, 0.103f, 0.055f) * tone, 1.0f)
                 });
             }
-            const glm::vec2 left = center - side, right = center + side;
             if (lastRow) {
                 for (int column = 0; column < columns; ++column) {
                     const auto a = *lastRow + static_cast<std::uint32_t>(column);
@@ -1613,20 +1662,22 @@ TerrainMeshData TerrainScene::buildRoadMesh(
         };
 
         float distance = 0.0f;
-        appendRow(path.points.front(), sideAt(0), distance);
+        appendRow(path.points.front(), sideDirAt(0), distance);
         for (std::size_t i = 1; i < path.points.size(); ++i) {
             if (loadCancelled(cancelled)) {
                 roadPaths_.clear();
+                roadSegments_.clear();
+                roadSegmentCells_.clear();
                 roadCells_.clear();
                 return {};
             }
             const glm::vec2 start = path.points[i - 1], end = path.points[i];
-            const glm::vec2 startSide = sideAt(i - 1), endSide = sideAt(i);
+            const glm::vec2 startDir = sideDirAt(i - 1), endDir = sideDirAt(i);
             const float length = glm::length(end - start);
             const int intervals = static_cast<int>(std::ceil(length / kTerrainRoadSampleSpacing));
             for (int step = 1; step <= intervals; ++step) {
                 const float t = static_cast<float>(step) / intervals;
-                appendRow(glm::mix(start, end, t), glm::mix(startSide, endSide, t), distance + t * length);
+                appendRow(glm::mix(start, end, t), glm::mix(startDir, endDir, t), distance + t * length);
             }
             distance += length;
         }
@@ -1634,7 +1685,42 @@ TerrainMeshData TerrainScene::buildRoadMesh(
     return mesh;
 }
 
+TerrainRoadInfo TerrainScene::roadInfoAtWorld(glm::vec2 worldPosition) const {
+    TerrainRoadInfo best;
+    if (roadSegmentCells_.empty()) return best;
+    const auto found = roadSegmentCells_.find(roadSegmentCell(worldPosition));
+    if (found == roadSegmentCells_.end()) return best;
+    for (const std::uint32_t segIndex : found->second) {
+        const auto& seg = roadSegments_[segIndex];
+        const glm::vec2 span = seg.b - seg.a;
+        const float spanLenSq = glm::dot(span, span);
+        if (spanLenSq <= 1e-6f) continue;
+        const float t = std::clamp(glm::dot(worldPosition - seg.a, span) / spanLenSq, 0.0f, 1.0f);
+        const glm::vec2 closest = seg.a + t * span;
+        const glm::vec2 offset = worldPosition - closest;
+        const float dist = glm::length(offset);
+        const glm::vec2 tangent = span / std::sqrt(spanLenSq);
+        const glm::vec2 rightDir(-tangent.y, tangent.x);
+        const float signedSide = glm::dot(offset, rightDir) >= 0.0f ? 1.0f : -1.0f;
+        const glm::vec2 outwardDir = dist > 1e-4f ? offset / dist : rightDir * signedSide;
+        const float localHalf = roadLayoutHalfWidth(seg.halfWidth, closest, outwardDir);
+        const float edgeDist = dist - localHalf;
+        if (!best.valid || edgeDist < best.edgeDistance) {
+            best.distance = dist;
+            best.halfWidth = localHalf;
+            best.normalized = localHalf > 1e-4f ? dist / localHalf : 100.0f;
+            best.edgeDistance = edgeDist;
+            best.side = signedSide;
+            best.valid = true;
+        }
+    }
+    return best;
+}
+
 bool TerrainScene::roadContains(glm::vec2 worldPosition) const {
+    if (!roadSegmentCells_.empty()) {
+        return roadInfoAtWorld(worldPosition).edgeDistance <= 0.0f;
+    }
     if (roadCells_.empty()) return false;
     const auto found = roadCells_.find(roadCell(worldPosition));
     if (found == roadCells_.end()) return false;
@@ -1645,6 +1731,54 @@ bool TerrainScene::roadContains(glm::vec2 worldPosition) const {
         if ((a >= 0.0f && b >= 0.0f && c >= 0.0f) || (a <= 0.0f && b <= 0.0f && c <= 0.0f)) return true;
     }
     return false;
+}
+
+std::vector<std::uint32_t> TerrainScene::buildRoadGpuIndex() const {
+    if (roadSegments_.empty()) return std::vector<std::uint32_t>(kRoadGpuHeaderSize, 0);
+    glm::vec2 minimum(1e9f);
+    glm::vec2 maximum(-1e9f);
+    for (const auto& seg : roadSegments_) {
+        const glm::vec2 pad(seg.halfWidth * kRoadLayoutMaxWidthScale + kRoadLayoutVergePadding);
+        minimum = glm::min(minimum, glm::min(seg.a, seg.b) - pad);
+        maximum = glm::max(maximum, glm::max(seg.a, seg.b) + pad);
+    }
+    const glm::vec2 extent = glm::max(maximum - minimum, glm::vec2(1.0f));
+    const float cellSize = std::max(kRoadGpuCellSizeMin,
+        std::max(extent.x, extent.y) / static_cast<float>(kRoadGpuMaxCellsPerAxis));
+    const glm::ivec2 dimensions = glm::clamp(glm::ivec2(glm::ceil(extent / cellSize)),
+        glm::ivec2(1), glm::ivec2(kRoadGpuMaxCellsPerAxis));
+    const auto cellAt = [&](glm::vec2 point) {
+        return glm::clamp(glm::ivec2(glm::floor((point - minimum) / cellSize)),
+            glm::ivec2(0), dimensions - 1);
+    };
+    const auto cellCount = static_cast<std::size_t>(dimensions.x * dimensions.y);
+    std::vector<std::vector<std::uint32_t>> cells(cellCount);
+    std::vector<std::uint32_t> data(kRoadGpuHeaderSize + cellCount * 2);
+    data[0] = static_cast<std::uint32_t>(dimensions.x);
+    data[1] = static_cast<std::uint32_t>(dimensions.y);
+    data[2] = roadFloatBits(minimum.x);
+    data[3] = roadFloatBits(minimum.y);
+    data[4] = roadFloatBits(cellSize);
+    for (const auto& seg : roadSegments_) {
+        const glm::vec2 pad(seg.halfWidth * kRoadLayoutMaxWidthScale + kRoadLayoutVergePadding);
+        const auto start = cellAt(glm::min(seg.a, seg.b) - pad);
+        const auto end = cellAt(glm::max(seg.a, seg.b) + pad);
+        const auto offset = static_cast<std::uint32_t>(data.size());
+        data.insert(data.end(), {
+            roadFloatBits(seg.a.x), roadFloatBits(seg.a.y),
+            roadFloatBits(seg.b.x), roadFloatBits(seg.b.y),
+            roadFloatBits(seg.halfWidth), 10u, seg.pathId
+        });
+        for (int z = start.y; z <= end.y; ++z) {
+            for (int x = start.x; x <= end.x; ++x) cells[static_cast<std::size_t>(z * dimensions.x + x)].push_back(offset);
+        }
+    }
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        data[kRoadGpuHeaderSize + i * 2] = static_cast<std::uint32_t>(data.size());
+        data[kRoadGpuHeaderSize + i * 2 + 1] = static_cast<std::uint32_t>(cells[i].size());
+        data.insert(data.end(), cells[i].begin(), cells[i].end());
+    }
+    return data;
 }
 
 TerrainGrassSurface TerrainScene::bakeGrassSurface(const std::atomic<bool>* cancelled) const {

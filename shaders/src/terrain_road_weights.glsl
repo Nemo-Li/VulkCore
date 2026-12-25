@@ -115,3 +115,73 @@ vec3 terrainRoadWeights(vec2 position) {
     float unusedVerge;
     return terrainRoadWeights(position, false, 0.0, unusedVerge);
 }
+
+// Keep in sync with roadLayoutHalfWidth() in src/Terrain/Terrain.cpp.
+float roadLayoutHalfWidth(float baseHalfWidth, vec2 closest, vec2 outwardDir) {
+    vec2 probe = closest + outwardDir * max(1.5, baseHalfWidth * 0.75);
+    float swell = sin(dot(closest, vec2(0.061, 0.047)) + 0.7) * 0.14;
+    float meander = sin(dot(probe, vec2(0.113, -0.097)) + 2.1) * 0.10;
+    float pinch = sin(dot(probe, vec2(-0.23, 0.19)) + 4.3) * 0.06;
+    float scale = clamp(1.0 + swell + meander + pinch, 0.76, 1.28);
+    return baseHalfWidth * scale;
+}
+
+// Returns vec4(normalizedDist, edgeDist, localHalfWidth, valid).
+vec4 terrainRoadLayoutSample(vec2 position) {
+    ivec2 dimensions = ivec2(roadWords[0], roadWords[1]);
+    if (dimensions.x == 0) return vec4(100.0, 100.0, 1.0, 0.0);
+    vec2 origin = vec2(uintBitsToFloat(roadWords[2]), uintBitsToFloat(roadWords[3]));
+    float cellSize = uintBitsToFloat(roadWords[4]);
+    ivec2 cell = ivec2(floor((position - origin) / cellSize));
+    if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, dimensions))) {
+        return vec4(100.0, 100.0, 1.0, 0.0);
+    }
+    uint cellOffset = 5u + 2u * uint(cell.y * dimensions.x + cell.x);
+    uint first = roadWords[cellOffset];
+    uint count = roadWords[cellOffset + 1u];
+    float bestEdge = 1e9;
+    float bestDist = 1e9;
+    float bestHalf = 1.0;
+    bool found = false;
+    for (uint i = 0u; i < count; ++i) {
+        uint segment = roadWords[first + i];
+        vec2 a = vec2(uintBitsToFloat(roadWords[segment]), uintBitsToFloat(roadWords[segment + 1u]));
+        vec2 b = vec2(uintBitsToFloat(roadWords[segment + 2u]), uintBitsToFloat(roadWords[segment + 3u]));
+        vec2 span = b - a;
+        float spanLenSq = dot(span, span);
+        if (spanLenSq <= 1e-6) continue;
+        float t = clamp(dot(position - a, span) / spanLenSq, 0.0, 1.0);
+        vec2 closest = a + t * span;
+        vec2 offset = position - closest;
+        float dist = length(offset);
+        float baseHalf = uintBitsToFloat(roadWords[segment + 4u]);
+        // Quick conservative reject before sin/wave evaluation.
+        if (dist > baseHalf * 1.28 + 9.0) continue;
+        vec2 tangent = span * inversesqrt(spanLenSq);
+        vec2 rightDir = vec2(-tangent.y, tangent.x);
+        float sideSign = dot(offset, rightDir) >= 0.0 ? 1.0 : -1.0;
+        vec2 outwardDir = dist > 1e-4 ? offset / dist : rightDir * sideSign;
+        float localHalf = roadLayoutHalfWidth(baseHalf, closest, outwardDir);
+        float edgeDist = dist - localHalf;
+        if (!found || edgeDist < bestEdge) {
+            bestEdge = edgeDist;
+            bestDist = dist;
+            bestHalf = localHalf;
+            found = true;
+        }
+    }
+    if (!found) return vec4(100.0, 100.0, 1.0, 0.0);
+    return vec4(bestDist / max(bestHalf, 1e-4), bestEdge, bestHalf, 1.0);
+}
+
+float roadFbm(vec2 p) {
+    const mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    float value = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 3; ++i) {
+        value += amp * roadGrassNoise(p);
+        p = rot * p * 2.07 + vec2(11.3, -7.1);
+        amp *= 0.5;
+    }
+    return value;
+}

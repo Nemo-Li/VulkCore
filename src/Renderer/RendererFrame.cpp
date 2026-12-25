@@ -1,4 +1,5 @@
 #include "RendererImplementation.hpp"
+#include "vulkcore/Terrain/Terrain.hpp"
 #include "SceneLoadTask.hpp"
 
 #include <utility>
@@ -492,6 +493,11 @@ void Renderer::recordCommandBuffer(
         const MaterialData& material = meshData_.materials[index];
         if (material.shaderConfiguration.shader(ShaderStage::Vertex).starts_with("shader_grass")
             != grassLod.has_value()) continue;
+        if (part.nodeId == kTerrainRoadSceneNodeId) {
+#ifndef VULKCORE_OHOS
+            if (terrainScene_ && terrainScene_->hasRoadMesh()) continue;
+#endif
+        }
         const bool waterShader = isWaterShaderConfiguration(material.shaderConfiguration);
         if (!kWaterRenderingEnabled && waterShader) continue;
         if (material.transitionOpacity && transitionSettings_.enabled &&
@@ -697,7 +703,12 @@ void Renderer::recordCommandBuffer(
         }
         if (fragment == "shader_terrain.frag") {
             materialPushConstants.waterFlow = grassFadeDistances(GrassLod::CrossCard);
-            materialPushConstants.waterSurface.x = grassGroundCoverEnabled ? 1.0f : 0.0f;
+            materialPushConstants.waterSurface = glm::vec4(
+                grassGroundCoverEnabled ? 1.0f : 0.0f,
+                static_cast<float>(terrainRoadMaterialLayers_.x),
+                static_cast<float>(terrainRoadMaterialLayers_.y),
+                static_cast<float>(terrainRoadMaterialLayers_.z)
+            );
             materialPushConstants.metallic = ochreDirtRatio_;
         }
         if (item.grassLod) {

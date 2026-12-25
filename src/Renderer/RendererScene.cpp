@@ -260,6 +260,7 @@ void Renderer::initializeEmptyScene() {
     terrainWaterWaves_.reset();
     terrainMacroAlbedo_.reset();
     terrainRockCoverage_.reset();
+    terrainRoadMaterialLayers_ = glm::ivec3(-1);
     terrainResourcePath_.clear();
     roadLayoutPath_.clear();
     inlineRoadPathCount_ = 0;
@@ -1859,6 +1860,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                     VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, false);
                 terrainAlbedoLayers_ = std::move(albedo);
                 terrainMaterialMaps_ = std::move(maps);
+                terrainRoadMaterialLayers_ = images.roadMaterialLayers;
             } catch (const std::exception& error) {
                 warnResource("Terrain material textures", terrainPath, error.what());
             }

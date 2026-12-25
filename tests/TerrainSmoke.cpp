@@ -493,10 +493,19 @@ void checkGrassCoverage() {
     require(!roadMesh.indices.empty(), "grass fixture road must generate");
     GrassCoverage grassBesideRoad;
     grassBesideRoad.update(*scene, {96.0f, 96.0f});
+    std::size_t grassOnRoad = 0;
+    std::size_t flowersOnRoad = 0;
+    for (const auto& range : grassBesideRoad.ranges()) {
+        for (std::uint32_t i = 0; i < range.instanceCount; ++i) {
+            const auto& blade = grassBesideRoad.instances()[range.firstInstance + i];
+            if (!scene->roadContains({blade.rootHeight.x, blade.rootHeight.z})) continue;
+            if (isGrassVegetation(range.lod)) ++grassOnRoad;
+            else ++flowersOnRoad;
+        }
+    }
     require(grassBesideRoad.instances().size() < grass.instances().size() &&
-        std::none_of(grassBesideRoad.instances().begin(), grassBesideRoad.instances().end(), [&](const auto& blade) {
-            return scene->roadContains({blade.rootHeight.x, blade.rootHeight.z});
-        }), "road must exclude grass and flowers from its footprint during instance generation");
+        flowersOnRoad == 0 && grassOnRoad < grassBesideRoad.instances().size() / 4,
+        "road must strongly thin grass into sparse tufts and exclude flowers from its core");
     using Habitat = TerrainDetailHabitat;
     GrassCoverage terrainDetails;
     terrainDetails.setTerrainDetails({
@@ -524,15 +533,17 @@ void checkGrassCoverage() {
             const auto layer = static_cast<std::size_t>(instance.motion.w);
             require(layer < seenDetailLayers.size(), "shells and shore plants must stay out of inland terrain");
             const glm::vec2 point(instance.rootHeight.x, instance.rootHeight.z);
-            require(!scene->roadContains(point), "terrain detail roots must stay off the road");
+            const bool onRoad = scene->roadContains(point);
+            const bool isRoadStone = onRoad && layer == 1;
+            require(!onRoad || isRoadStone, "non-stone terrain detail roots must stay off the road");
             const auto material = scene->materialWeightsAtWorld(point, detailMaterials).value_or(glm::vec3(0.0f));
             const float grassHeight = scene->grassAtWorld(point).value_or(GrassSample{}).height;
             if (layer == 0) {
                 require(grassHeight >= 0.14f && material.x <= 0.55f,
                     "flowers must grow in non-rocky grass rather than on bare ground or cliffs");
             } else if (layer == 1) {
-                require(grassHeight <= 0.21f && material.z >= 0.34f,
-                    "stones must fall on exposed gravel");
+                require(isRoadStone || (grassHeight <= 0.21f && material.z >= 0.34f),
+                    "stones must fall on exposed gravel or dirt roads");
             } else {
                 require(glm::distance(point, tree) <= crownRadius && glm::distance(point, tree) >= 0.45f,
                     "leaf litter must follow the tree canopy and stay clear of the trunk");

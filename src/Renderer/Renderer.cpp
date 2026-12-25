@@ -115,6 +115,7 @@ Renderer::~Renderer() {
     terrainWaterWaves_.reset();
     terrainMacroAlbedo_.reset();
     terrainRockCoverage_.reset();
+    terrainRoadMaterialLayers_ = glm::ivec3(-1);
     fallbackTerrainLayers_.reset();
     particleTextures_.clear();
     skyboxTexture_.reset();

@@ -4,7 +4,7 @@ Rails:
   # Western foothill road (D-8 to D-6)
   - UnitConfigName: NavigationMeshRoad
     RailType: Linear
-    Width: 5.5
+    Width: 8.4
     RailPoints:
       - Translate: [-1740, 0, 3100]
       - Translate: [-1740, 0, 3060]
@@ -39,7 +39,7 @@ Rails:
   # South lakeshore road (D-6 to F-7)
   - UnitConfigName: NavigationMeshRoad
     RailType: Linear
-    Width: 7.0
+    Width: 10.2
     RailPoints:
       - Translate: [-1500, 0, 1880]
       - Translate: [-1500, 0, 1860]
@@ -125,7 +125,7 @@ Rails:
   # Southeast ridge road (F-7 to G-7)
   - UnitConfigName: NavigationMeshRoad
     RailType: Linear
-    Width: 7.0
+    Width: 10.0
     RailPoints:
       - Translate: [590, 0, 2210]
       - Translate: [580, 0, 2200]
@@ -167,7 +167,7 @@ Rails:
   # Plateau approach near the spawn (E-6)
   - UnitConfigName: NavigationMeshRoad
     RailType: Linear
-    Width: 4.5
+    Width: 7.2
     RailPoints:
       - Translate: [-550, 0, 2160]
       - Translate: [-540, 0, 1990]
@@ -215,7 +215,7 @@ Rails:
   # Central plain road (E-5 to F-5)
   - UnitConfigName: NavigationMeshRoad
     RailType: Linear
-    Width: 5.5
+    Width: 8.6
     RailPoints:
       - Translate: [-280, 0, 1150]
       - Translate: [-280, 0, 1070]
@@ -229,7 +229,7 @@ Rails:
   # Western plain branch (E-5)
   - UnitConfigName: NavigationMeshRoad
     RailType: Linear
-    Width: 4.5
+    Width: 7.0
     RailPoints:
       - Translate: [30, 0, 370]
       - Translate: [-50, 0, 290]
@@ -246,7 +246,7 @@ Rails:
   # Eastern slope road (G-6)
   - UnitConfigName: NavigationMeshRoad
     RailType: Linear
-    Width: 5.5
+    Width: 8.4
     RailPoints:
       - Translate: [1380, 0, 2260]
       - Translate: [1410, 0, 2230]
