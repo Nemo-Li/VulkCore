@@ -67,6 +67,7 @@ private:
         std::vector<VkDescriptorSet> downSets;
         std::vector<VkDescriptorSet> upSets;
         VkDescriptorSet weightSet = VK_NULL_HANDLE;
+        mutable bool bloomLayoutReady = false;
     };
 
     void createImage(Image& image, VkExtent2D extent, VkFormat format, bool depth);

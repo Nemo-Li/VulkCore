@@ -67,16 +67,23 @@ vec3 meadowGroundBrushwork(vec2 worldXZ, float farBlend) {
     return mix(vec3(0.87, 0.94, 1.02), vec3(1.12, 1.07, 0.92), 0.5 + 0.5 * signedBrush);
 }
 
-vec3 meadowLighting(vec3 ambient, vec3 directSun, vec3 pointLight, float sunVis) {
+vec3 meadowLighting(vec3 ambient, vec3 directSun, vec3 pointLight, float sunVis, float contactShadow) {
     // Shift ambient sky fill gently toward clear cool cyan-teal inside cast and cloud
     // shadows while keeping sunlit regions clean and vibrant.
     float shade = 1.0 - clamp(sunVis, 0.0, 1.0);
     vec3 coolShadowTint = mix(vec3(1.0), vec3(0.72, 1.03, 1.40), shade);
-    return ambient * kMeadowAmbientGain * coolShadowTint + directSun * kMeadowSunGain + pointLight;
+    // Ground ambient fill up to ~26% inside near contact shadows (tree roots, rocks, feet)
+    // while keeping shaded foliage crisp and cool-cyan instead of muddy gray.
+    vec3 contactTint = mix(vec3(1.0), vec3(0.68, 0.76, 0.84), clamp(contactShadow, 0.0, 1.0));
+    return ambient * kMeadowAmbientGain * coolShadowTint * contactTint + directSun * kMeadowSunGain + pointLight;
+}
+
+vec3 meadowLighting(vec3 ambient, vec3 directSun, vec3 pointLight, float sunVis) {
+    return meadowLighting(ambient, directSun, pointLight, sunVis, 0.0);
 }
 
 vec3 meadowLighting(vec3 ambient, vec3 directSun, vec3 pointLight) {
-    return meadowLighting(ambient, directSun, pointLight, 1.0);
+    return meadowLighting(ambient, directSun, pointLight, 1.0, 0.0);
 }
 
 // Organic 2D rolling wind gust field (wavelength ~22-36 m) shared across LOD0, LOD1,

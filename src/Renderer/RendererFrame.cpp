@@ -11,6 +11,46 @@
 
 namespace VulkCore {
 
+namespace {
+
+std::array<glm::vec4, 6> extractVulkanFrustumPlanes(const glm::mat4& clipFromLocal) {
+    const glm::vec4 row0(clipFromLocal[0][0], clipFromLocal[1][0], clipFromLocal[2][0], clipFromLocal[3][0]);
+    const glm::vec4 row1(clipFromLocal[0][1], clipFromLocal[1][1], clipFromLocal[2][1], clipFromLocal[3][1]);
+    const glm::vec4 row2(clipFromLocal[0][2], clipFromLocal[1][2], clipFromLocal[2][2], clipFromLocal[3][2]);
+    const glm::vec4 row3(clipFromLocal[0][3], clipFromLocal[1][3], clipFromLocal[2][3], clipFromLocal[3][3]);
+
+    std::array<glm::vec4, 6> planes{
+        row3 + row0, // Left:   w + x >= 0
+        row3 - row0, // Right:  w - x >= 0
+        row3 + row1, // Bottom: w + y >= 0
+        row3 - row1, // Top:    w - y >= 0
+        row2,        // Near:   z >= 0 (Vulkan depth [0, w])
+        row3 - row2, // Far:    w - z >= 0
+    };
+    for (auto& plane : planes) {
+        const float len = glm::length(glm::vec3(plane));
+        if (len > 1.0e-12f && std::isfinite(len)) {
+            plane /= len;
+        } else {
+            plane = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        }
+    }
+    return planes;
+}
+
+const char* grassLodDiagnosticName(std::size_t slot) {
+    switch (slot) {
+        case static_cast<std::size_t>(GrassLod::NearMesh): return "LOD0 NearMesh";
+        case static_cast<std::size_t>(GrassLod::CrossCard): return "LOD1 CrossCard";
+        case static_cast<std::size_t>(GrassLod::FlowerCard): return "LOD3 FlowerCard";
+        case static_cast<std::size_t>(GrassLod::YellowFlowerCard): return "LOD4 YellowFlowerCard";
+        case static_cast<std::size_t>(GrassLod::TerrainDetail): return "LOD5 TerrainDetail";
+        default: return "Unknown";
+    }
+}
+
+} // namespace
+
 void Renderer::ensureScreenshotBuffer() {
     const VkExtent2D extent = swapChain_->extent();
     if (extent.width == 0 || extent.height == 0) {
@@ -436,6 +476,7 @@ void Renderer::recordCommandBuffer(
     const float grassBillboardVisibility = 1.0f - glm::smoothstep(
         glm::sin(glm::radians(45.0f)), glm::sin(glm::radians(60.0f)), -cameraForward_.y
     );
+    std::array<bool, kGrassLodSlotCount> activeGrassLods{};
     terrainDrawCandidates_ = 0;
     terrainDrawCulled_ = 0;
     for (const MeshPart& part : meshData_.parts) {
@@ -443,6 +484,7 @@ void Renderer::recordCommandBuffer(
         if (grassLod == GrassLod::CrossCard && grassBillboardVisibility <= 0.0f) continue;
         if ((!grassLod && part.indexCount == 0) || !isSceneNodeRenderEnabled(part.nodeId)) continue;
         if (grassLod && (grassCoverage_.ranges().empty() || !grassIndexBuffer_ ||
+            !grassFrameBuffers_[currentFrame_].source ||
             (isGrassVegetation(*grassLod) && !terrainGrass_.bladeAlbedo) ||
             (*grassLod == GrassLod::TerrainDetail && !terrainGrass_.details))) continue;
         const std::uint32_t index = materialIndexForPart(part);
@@ -484,6 +526,10 @@ void Renderer::recordCommandBuffer(
         needsOpaqueSnapshot |= readsOpaque;
         auto& queue = readsOpaque || isTransparentMaterial(material) ? transparent : opaque;
         queue.push_back({&part, index, grassLod});
+        if (grassLod && transformForSceneNode(part.nodeId) == glm::mat4(1.0f)) {
+            const auto slot = static_cast<std::size_t>(*grassLod);
+            if (slot < kGrassLodSlotCount) activeGrassLods[slot] = true;
+        }
     }
     if (!forestInstances_.empty() || !placementInstances_.empty()) {
         const auto worldEye = cameraPosition_ / modelScale_ + modelCenter_;
@@ -522,6 +568,17 @@ void Renderer::recordCommandBuffer(
             }
         }
     }
+
+    auto& grassFrame = grassFrameBuffers_[currentFrame_];
+    const bool hasGrassInstances = grassFrame.totalInstances > 0 && grassFrame.source != nullptr;
+    const bool anyActiveGrassLod = std::any_of(
+        activeGrassLods.begin(), activeGrassLods.end(), [](bool active) { return active; }
+    );
+    const bool grassComputeActive = grassComputeEnabled_ && hasGrassInstances &&
+        grassFrame.compacted != nullptr && grassFrame.indirect != nullptr &&
+        grassFrame.cullUniform != nullptr && grassFrame.cullDescriptorSet != VK_NULL_HANDLE &&
+        grassFrame.lodSpansContiguous && lastFrameCamera_.valid && anyActiveGrassLod;
+    std::uint32_t grassIndirectDrawCalls = 0;
 
     VkPipeline boundPipeline = VK_NULL_HANDLE;
     VkDescriptorSet boundSet = VK_NULL_HANDLE;
@@ -646,42 +703,61 @@ void Renderer::recordCommandBuffer(
                 return;
             }
 
-            const VkBuffer instanceBuffer = grassFrameBuffers_[currentFrame_].instances->handle();
-            vkCmdBindVertexBuffers(commandBuffer, 0, 1, &instanceBuffer, offsets);
+            const auto slot = static_cast<std::size_t>(*item.grassLod);
             vkCmdBindIndexBuffer(commandBuffer, grassIndexBuffer_->handle(), 0, VK_INDEX_TYPE_UINT16);
-            const std::uint32_t indexCount = *item.grassLod == GrassLod::NearMesh
-                ? static_cast<std::uint32_t>(kGrassIndices.size()) : 6u;
-            const auto clipFromGrass = shadow ? std::optional(sunShadowClipFromWorld_[cascade] * nodeTransform)
-                : (clipFromScene ? std::optional(*clipFromScene * nodeTransform) : std::nullopt);
-            const bool cullCrossCardInner = !shadow && *item.grassLod == GrassLod::CrossCard &&
-                nodeTransform == glm::mat4(1.0f);
-            const glm::vec3 worldEye = cameraPosition_ / std::max(std::abs(modelScale_), 1e-6f) + modelCenter_;
-            const float innerCullRadiusSq = materialPushConstants.waterFlow.x * materialPushConstants.waterFlow.x;
-            std::uint32_t first = 0;
-            std::uint32_t count = 0;
-            for (const auto& range : grassCoverage_.ranges()) {
-                if (range.lod != *item.grassLod) continue;
-                if (cullCrossCardInner) {
-                    const glm::vec3 farthest = glm::max(
-                        glm::abs(worldEye - range.minimum),
-                        glm::abs(worldEye - range.maximum)
+            if (!shadow && grassComputeActive && nodeTransform == glm::mat4(1.0f)) {
+                if (slot < kGrassLodSlotCount && grassFrame.lodSpans[slot].instanceCount > 0) {
+                    const VkBuffer compactedBuffer = grassFrame.compacted->handle();
+                    const VkDeviceSize instanceOffset =
+                        static_cast<VkDeviceSize>(grassFrame.lodSpans[slot].firstInstance) *
+                        sizeof(GrassInstance);
+                    vkCmdBindVertexBuffers(commandBuffer, 0, 1, &compactedBuffer, &instanceOffset);
+                    vkCmdDrawIndexedIndirect(
+                        commandBuffer,
+                        grassFrame.indirect->handle(),
+                        static_cast<VkDeviceSize>(slot) * sizeof(VkDrawIndexedIndirectCommand),
+                        1,
+                        sizeof(VkDrawIndexedIndirectCommand)
                     );
-                    if (glm::dot(farthest, farthest) <= innerCullRadiusSq) continue;
+                    ++grassIndirectDrawCalls;
                 }
-                // Larger blades can reach past the baked instance bounds.
-                const float expansion = isGrassVegetation(*item.grassLod)
-                    ? 3.0f * std::max(0.0f, grassHeightScale_ - 1.0f) : 0.0f;
-                if (clipFromGrass && isOutsideVulkanFrustum(*clipFromGrass,
-                    range.minimum - glm::vec3(expansion),
-                    range.maximum + glm::vec3(expansion))) continue;
-                if (count && first + count != range.firstInstance) {
-                    vkCmdDrawIndexed(commandBuffer, indexCount, count, 0, 0, first);
-                    count = 0;
+            } else {
+                const VkBuffer instanceBuffer = grassFrame.source->handle();
+                vkCmdBindVertexBuffers(commandBuffer, 0, 1, &instanceBuffer, offsets);
+                const std::uint32_t indexCount = *item.grassLod == GrassLod::NearMesh
+                    ? static_cast<std::uint32_t>(kGrassIndices.size()) : 6u;
+                const auto clipFromGrass = shadow ? std::optional(sunShadowClipFromWorld_[cascade] * nodeTransform)
+                    : (clipFromScene ? std::optional(*clipFromScene * nodeTransform) : std::nullopt);
+                const bool cullCrossCardInner = !shadow && *item.grassLod == GrassLod::CrossCard &&
+                    nodeTransform == glm::mat4(1.0f);
+                const glm::vec3 worldEye = cameraPosition_ / std::max(std::abs(modelScale_), 1e-6f) + modelCenter_;
+                const float innerCullRadiusSq = materialPushConstants.waterFlow.x * materialPushConstants.waterFlow.x;
+                std::uint32_t first = 0;
+                std::uint32_t count = 0;
+                for (const auto& range : grassCoverage_.ranges()) {
+                    if (range.lod != *item.grassLod) continue;
+                    if (cullCrossCardInner) {
+                        const glm::vec3 farthest = glm::max(
+                            glm::abs(worldEye - range.minimum),
+                            glm::abs(worldEye - range.maximum)
+                        );
+                        if (glm::dot(farthest, farthest) <= innerCullRadiusSq) continue;
+                    }
+                    // Larger blades can reach past the baked instance bounds.
+                    const float expansion = isGrassVegetation(*item.grassLod)
+                        ? 3.0f * std::max(0.0f, grassHeightScale_ - 1.0f) : 0.0f;
+                    if (clipFromGrass && isOutsideVulkanFrustum(*clipFromGrass,
+                        range.minimum - glm::vec3(expansion),
+                        range.maximum + glm::vec3(expansion))) continue;
+                    if (count && first + count != range.firstInstance) {
+                        vkCmdDrawIndexed(commandBuffer, indexCount, count, 0, 0, first);
+                        count = 0;
+                    }
+                    if (!count) first = range.firstInstance;
+                    count += range.instanceCount;
                 }
-                if (!count) first = range.firstInstance;
-                count += range.instanceCount;
+                if (count) vkCmdDrawIndexed(commandBuffer, indexCount, count, 0, 0, first);
             }
-            if (count) vkCmdDrawIndexed(commandBuffer, indexCount, count, 0, 0, first);
             vkCmdBindVertexBuffers(commandBuffer, 0, 1, buffers, offsets);
             vkCmdBindIndexBuffer(commandBuffer, indexBuffer_->handle(), 0, VK_INDEX_TYPE_UINT32);
         };
@@ -777,6 +853,147 @@ void Renderer::recordCommandBuffer(
             }
         }
     };
+
+    if (hasGrassInstances && grassFrame.uploadedRevision != grassFrame.stagedRevision &&
+        grassFrame.pendingUploadBytes > 0 && grassFrame.staging != nullptr) {
+        VkBufferCopy copyRegion{};
+        copyRegion.size = grassFrame.pendingUploadBytes;
+        vkCmdCopyBuffer(
+            commandBuffer,
+            grassFrame.staging->handle(),
+            grassFrame.source->handle(),
+            1,
+            &copyRegion
+        );
+        VkBufferMemoryBarrier srcBarrier{};
+        srcBarrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        srcBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        srcBarrier.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT |
+            (grassComputeActive ? VK_ACCESS_SHADER_READ_BIT : 0u);
+        srcBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        srcBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        srcBarrier.buffer = grassFrame.source->handle();
+        srcBarrier.offset = 0;
+        srcBarrier.size = grassFrame.pendingUploadBytes;
+        vkCmdPipelineBarrier(
+            commandBuffer,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
+                (grassComputeActive ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : 0u),
+            0, 0, nullptr, 1, &srcBarrier, 0, nullptr
+        );
+        grassFrame.uploadedRevision = grassFrame.stagedRevision;
+        grassFrame.pendingUploadBytes = 0;
+    }
+
+    if (grassComputeActive) {
+        static_assert(kGrassCardMinWidth == 0.30f, "Keep shader_grass_cull.comp widthCoverage in sync with kGrassCardMinWidth");
+        GrassCullUniforms cull{};
+        cull.model = lastFrameCamera_.model;
+        cull.view = lastFrameCamera_.view;
+        cull.frustumPlanes = extractVulkanFrustumPlanes(
+            lastFrameCamera_.projection * lastFrameCamera_.view * lastFrameCamera_.model
+        );
+        cull.cameraPosition = lastFrameCamera_.cameraPosition;
+        cull.screenParams = glm::vec4(
+            std::abs(lastFrameCamera_.projection[1][1]),
+            lastFrameCamera_.viewport.y,
+            grassHeightScale_,
+            grassBillboardVisibility
+        );
+        for (const auto lod : kGrassLods) {
+            const auto slot = static_cast<std::size_t>(lod);
+            if (slot < kGrassLodSlotCount) {
+                cull.lodFades[slot] = grassFadeDistances(lod);
+            }
+        }
+        for (std::size_t slot = 0; slot < kGrassLodSlotCount; ++slot) {
+            const auto& span = grassFrame.lodSpans[slot];
+            const std::uint32_t active = (activeGrassLods[slot] && span.instanceCount > 0) ? 1u : 0u;
+            cull.lodRanges[slot] = glm::uvec4(
+                span.firstInstance, span.instanceCount, active, static_cast<std::uint32_t>(slot)
+            );
+        }
+        cull.meta = glm::uvec4(grassFrame.totalInstances, 0u, 0u, 0u);
+        grassFrame.cullUniform->upload(&cull, sizeof(cull));
+
+        std::array<VkDrawIndexedIndirectCommand, kGrassLodSlotCount> indirectCmds{};
+        for (std::size_t slot = 0; slot < kGrassLodSlotCount; ++slot) {
+            indirectCmds[slot].indexCount = (slot == static_cast<std::size_t>(GrassLod::NearMesh))
+                ? static_cast<std::uint32_t>(kGrassIndices.size()) : 6u;
+            indirectCmds[slot].instanceCount = 0;
+            indirectCmds[slot].firstIndex = 0;
+            indirectCmds[slot].vertexOffset = 0;
+            indirectCmds[slot].firstInstance = 0;
+        }
+        vkCmdUpdateBuffer(
+            commandBuffer,
+            grassFrame.indirect->handle(),
+            0,
+            sizeof(indirectCmds),
+            indirectCmds.data()
+        );
+
+        VkBufferMemoryBarrier indirectResetBarrier{};
+        indirectResetBarrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        indirectResetBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        indirectResetBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        indirectResetBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        indirectResetBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        indirectResetBarrier.buffer = grassFrame.indirect->handle();
+        indirectResetBarrier.offset = 0;
+        indirectResetBarrier.size = sizeof(indirectCmds);
+        vkCmdPipelineBarrier(
+            commandBuffer,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0, 0, nullptr, 1, &indirectResetBarrier, 0, nullptr
+        );
+
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, grassCullPipeline_);
+        vkCmdBindDescriptorSets(
+            commandBuffer,
+            VK_PIPELINE_BIND_POINT_COMPUTE,
+            grassCullPipelineLayout_,
+            0,
+            1,
+            &grassFrame.cullDescriptorSet,
+            0,
+            nullptr
+        );
+        const std::uint32_t workgroupCount = (grassFrame.totalInstances + 63u) / 64u;
+        vkCmdDispatch(commandBuffer, workgroupCount, 1, 1);
+
+        std::array<VkBufferMemoryBarrier, 2> postCullBarriers{};
+        postCullBarriers[0].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        postCullBarriers[0].srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        postCullBarriers[0].dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+        postCullBarriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        postCullBarriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        postCullBarriers[0].buffer = grassFrame.indirect->handle();
+        postCullBarriers[0].offset = 0;
+        postCullBarriers[0].size = sizeof(indirectCmds);
+
+        postCullBarriers[1].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        postCullBarriers[1].srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        postCullBarriers[1].dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+        postCullBarriers[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        postCullBarriers[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        postCullBarriers[1].buffer = grassFrame.compacted->handle();
+        postCullBarriers[1].offset = 0;
+        postCullBarriers[1].size =
+            static_cast<VkDeviceSize>(grassFrame.totalInstances) * sizeof(GrassInstance);
+
+        vkCmdPipelineBarrier(
+            commandBuffer,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+            0, 0, nullptr,
+            static_cast<std::uint32_t>(postCullBarriers.size()),
+            postCullBarriers.data(),
+            0, nullptr
+        );
+    }
 
     if (sunShadowRenderPass_) {
         const auto atlasSize = 2 * sunShadowTileSize_;
@@ -977,11 +1194,75 @@ void Renderer::recordCommandBuffer(
     ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), commandBuffer);
 
     vkCmdEndRenderPass(commandBuffer);
+    grassFrame.lastFrameComputeActive = grassComputeActive;
+    grassFrame.lastFrameActiveLods = activeGrassLods;
+    grassFrame.lastFrameIndirectDrawCalls = grassIndirectDrawCalls;
+    if (captureScreenshot && !fixedFrameOutput_.empty() && grassComputeActive &&
+        grassIndirectReadbackBuffer_ != nullptr) {
+        constexpr VkDeviceSize indirectBytes =
+            sizeof(VkDrawIndexedIndirectCommand) * kGrassLodSlotCount;
+        VkBufferMemoryBarrier indirectToTransfer{};
+        indirectToTransfer.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        indirectToTransfer.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        indirectToTransfer.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        indirectToTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        indirectToTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        indirectToTransfer.buffer = grassFrame.indirect->handle();
+        indirectToTransfer.offset = 0;
+        indirectToTransfer.size = indirectBytes;
+        vkCmdPipelineBarrier(
+            commandBuffer,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            0, 0, nullptr, 1, &indirectToTransfer, 0, nullptr
+        );
+        VkBufferCopy readbackCopy{};
+        readbackCopy.size = indirectBytes;
+        vkCmdCopyBuffer(
+            commandBuffer,
+            grassFrame.indirect->handle(),
+            grassIndirectReadbackBuffer_->handle(),
+            1,
+            &readbackCopy
+        );
+    }
     if (captureScreenshot) {
         recordScreenshotCopy(commandBuffer, imageIndex);
     }
     if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
         throw std::runtime_error("failed to record command buffer!");
+    }
+}
+
+void Renderer::logGrassCullDiagnostics(std::uint32_t frameIndex) const {
+    if (frameIndex >= grassFrameBuffers_.size()) return;
+    const auto& frame = grassFrameBuffers_[frameIndex];
+    if (!frame.lastFrameComputeActive || !grassIndirectReadbackBuffer_) return;
+
+    std::array<VkDrawIndexedIndirectCommand, kGrassLodSlotCount> cmds{};
+    grassIndirectReadbackBuffer_->download(cmds.data(), sizeof(cmds));
+
+    std::uint64_t totalOriginal = 0;
+    std::uint64_t totalSurviving = 0;
+    for (std::size_t slot = 0; slot < kGrassLodSlotCount; ++slot) {
+        if (!frame.lastFrameActiveLods[slot] || frame.lodSpans[slot].instanceCount == 0) continue;
+        totalOriginal += frame.lodSpans[slot].instanceCount;
+        totalSurviving += cmds[slot].instanceCount;
+    }
+    const double totalCullPct = totalOriginal > 0
+        ? 100.0 * static_cast<double>(totalOriginal - totalSurviving) / static_cast<double>(totalOriginal)
+        : 0.0;
+    std::cout << std::fixed << std::setprecision(2)
+              << "Grass GPU compute culling: " << totalSurviving << '/' << totalOriginal
+              << " surviving (" << totalCullPct << "% culled), indirect draw calls: "
+              << frame.lastFrameIndirectDrawCalls << '\n';
+    for (std::size_t slot = 0; slot < kGrassLodSlotCount; ++slot) {
+        const std::uint32_t orig = frame.lodSpans[slot].instanceCount;
+        if (!frame.lastFrameActiveLods[slot] || orig == 0) continue;
+        const std::uint32_t surv = cmds[slot].instanceCount;
+        const double pct = 100.0 * static_cast<double>(orig - surv) / static_cast<double>(orig);
+        std::cout << "  " << grassLodDiagnosticName(slot) << ": " << surv << '/' << orig
+                  << " (" << pct << "% culled)\n";
     }
 }
 
@@ -1104,6 +1385,14 @@ bool Renderer::drawFrame() {
     }
     if (captureScreenshot) {
         ensureScreenshotBuffer();
+        if (!fixedFrameOutput_.empty() && grassComputeEnabled_ && !grassIndirectReadbackBuffer_) {
+            grassIndirectReadbackBuffer_ = std::make_unique<Buffer>(
+                *context_,
+                sizeof(VkDrawIndexedIndirectCommand) * kGrassLodSlotCount,
+                VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+            );
+        }
     }
 
     std::optional<glm::mat4> clipFromScene;
@@ -1220,6 +1509,9 @@ bool Renderer::drawFrame() {
             if (!fixedFrameOutput_.empty()) throw;
             screenshotStatus_ = "Screenshot failed: " + std::string(error.what());
             std::cerr << "Warning: " << screenshotStatus_ << '\n';
+        }
+        if (!fixedFrameOutput_.empty()) {
+            logGrassCullDiagnostics(currentFrame_);
         }
     }
     const bool presented = presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR;

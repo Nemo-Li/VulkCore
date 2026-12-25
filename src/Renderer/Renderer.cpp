@@ -48,6 +48,7 @@ Renderer::Renderer(
     skyboxPipeline_ = createSkyboxPipeline(sceneRenderPass_);
     createBoundingBoxPipeline();
     createParticlePipelines();
+    createGrassComputePipeline();
     swapChain_->createFramebuffers(renderPass_);
     if (mode_ == Mode::Scene) loadResourceSettings();
     createMeshData();
@@ -123,7 +124,7 @@ Renderer::~Renderer() {
     fallbackNormalTexture_.reset();
     indexBuffer_.reset();
     grassIndexBuffer_.reset();
-    for (auto& frame : grassFrameBuffers_) frame.instances.reset();
+    destroyGrassComputeResources();
     for (auto& frame : roadFrameBuffers_) frame.buffer.reset();
     vertexBuffers_.clear();
     particleVertexBuffers_.clear();

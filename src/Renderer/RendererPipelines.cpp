@@ -463,7 +463,8 @@ void Renderer::discoverShaderBinaries() {
             shaderName == "shader_hdr_composite.vert" ||
             shaderName == "shader_hdr_composite.frag" ||
             shaderName == "shader_skybox.vert" ||
-            shaderName == "shader_skybox.frag") {
+            shaderName == "shader_skybox.frag" ||
+            shaderName == "shader_grass_cull.comp") {
             continue;
         }
         availableShaders_[static_cast<std::size_t>(stage)].push_back(std::move(shaderName));
@@ -888,6 +889,207 @@ void Renderer::createParticlePipelines() {
     particleAlphaPipeline_ = createParticlePipeline(false, renderPass_);
     particleAdditivePipeline_ = createParticlePipeline(true, renderPass_);
     if (sunShadowRenderPass_) sunShadowParticlePipeline_ = createParticlePipeline(false, sunShadowRenderPass_);
+}
+
+void Renderer::createGrassComputePipeline() {
+    grassComputeEnabled_ = false;
+    if (!context_->graphicsQueueSupportsCompute()) {
+        return;
+    }
+
+    try {
+        const VkShaderModule computeModule = shaderModule("shader_grass_cull.comp");
+
+        std::array<VkDescriptorSetLayoutBinding, 4> bindings{};
+        for (std::uint32_t i = 0; i < 3; ++i) {
+            bindings[i].binding = i;
+            bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            bindings[i].descriptorCount = 1;
+            bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        }
+        bindings[3].binding = 3;
+        bindings[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        bindings[3].descriptorCount = 1;
+        bindings[3].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+
+        VkDescriptorSetLayoutCreateInfo layoutInfo{};
+        layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        layoutInfo.bindingCount = static_cast<std::uint32_t>(bindings.size());
+        layoutInfo.pBindings = bindings.data();
+        if (vkCreateDescriptorSetLayout(
+                context_->device(), &layoutInfo, nullptr, &grassCullDescriptorSetLayout_
+            ) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create grass compute descriptor set layout");
+        }
+
+        VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
+        pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        pipelineLayoutInfo.setLayoutCount = 1;
+        pipelineLayoutInfo.pSetLayouts = &grassCullDescriptorSetLayout_;
+        if (vkCreatePipelineLayout(
+                context_->device(), &pipelineLayoutInfo, nullptr, &grassCullPipelineLayout_
+            ) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create grass compute pipeline layout");
+        }
+
+        VkPipelineShaderStageCreateInfo stageInfo{};
+        stageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stageInfo.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        stageInfo.module = computeModule;
+        stageInfo.pName = "main";
+
+        VkComputePipelineCreateInfo pipelineInfo{};
+        pipelineInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        pipelineInfo.stage = stageInfo;
+        pipelineInfo.layout = grassCullPipelineLayout_;
+        if (vkCreateComputePipelines(
+                context_->device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &grassCullPipeline_
+            ) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create grass compute culling pipeline");
+        }
+
+        const std::array<VkDescriptorPoolSize, 2> poolSizes{{
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3u * kMaxFramesInFlight},
+            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxFramesInFlight},
+        }};
+        VkDescriptorPoolCreateInfo poolInfo{};
+        poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        poolInfo.poolSizeCount = static_cast<std::uint32_t>(poolSizes.size());
+        poolInfo.pPoolSizes = poolSizes.data();
+        poolInfo.maxSets = kMaxFramesInFlight;
+        if (vkCreateDescriptorPool(
+                context_->device(), &poolInfo, nullptr, &grassCullDescriptorPool_
+            ) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create grass compute descriptor pool");
+        }
+
+        std::array<VkDescriptorSetLayout, kMaxFramesInFlight> layouts{};
+        layouts.fill(grassCullDescriptorSetLayout_);
+        std::array<VkDescriptorSet, kMaxFramesInFlight> sets{};
+        VkDescriptorSetAllocateInfo allocInfo{};
+        allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        allocInfo.descriptorPool = grassCullDescriptorPool_;
+        allocInfo.descriptorSetCount = kMaxFramesInFlight;
+        allocInfo.pSetLayouts = layouts.data();
+        if (vkAllocateDescriptorSets(context_->device(), &allocInfo, sets.data()) != VK_SUCCESS) {
+            throw std::runtime_error("failed to allocate grass compute descriptor sets");
+        }
+
+        constexpr VkDeviceSize indirectBytes =
+            sizeof(VkDrawIndexedIndirectCommand) * kGrassLodSlotCount;
+        constexpr VkMemoryPropertyFlags hostMemory =
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        for (std::uint32_t i = 0; i < kMaxFramesInFlight; ++i) {
+            auto& frame = grassFrameBuffers_[i];
+            frame.cullDescriptorSet = sets[i];
+            frame.indirect = std::make_unique<Buffer>(
+                *context_,
+                indirectBytes,
+                VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+            );
+            frame.cullUniform = std::make_unique<Buffer>(
+                *context_,
+                sizeof(GrassCullUniforms),
+                VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                hostMemory
+            );
+        }
+
+        grassComputeEnabled_ = true;
+    } catch (const std::exception& error) {
+        destroyGrassComputeResources();
+        std::cerr << "warning: grass GPU compute culling disabled, falling back to CPU draw: "
+                  << error.what() << '\n';
+    }
+}
+
+void Renderer::destroyGrassComputeResources() {
+    grassIndirectReadbackBuffer_.reset();
+    for (auto& frame : grassFrameBuffers_) {
+        frame.source.reset();
+        frame.compacted.reset();
+        frame.staging.reset();
+        frame.indirect.reset();
+        frame.cullUniform.reset();
+        frame.cullDescriptorSet = VK_NULL_HANDLE;
+        frame.stagedRevision = 0;
+        frame.uploadedRevision = 0;
+        frame.pendingUploadBytes = 0;
+        frame.totalInstances = 0;
+        frame.lodSpans = {};
+        frame.lodSpansContiguous = false;
+        frame.lastFrameComputeActive = false;
+        frame.lastFrameActiveLods = {};
+        frame.lastFrameIndirectDrawCalls = 0;
+    }
+    if (context_ && context_->device() != VK_NULL_HANDLE) {
+        if (grassCullPipeline_ != VK_NULL_HANDLE) {
+            vkDestroyPipeline(context_->device(), grassCullPipeline_, nullptr);
+        }
+        if (grassCullPipelineLayout_ != VK_NULL_HANDLE) {
+            vkDestroyPipelineLayout(context_->device(), grassCullPipelineLayout_, nullptr);
+        }
+        if (grassCullDescriptorPool_ != VK_NULL_HANDLE) {
+            vkDestroyDescriptorPool(context_->device(), grassCullDescriptorPool_, nullptr);
+        }
+        if (grassCullDescriptorSetLayout_ != VK_NULL_HANDLE) {
+            vkDestroyDescriptorSetLayout(context_->device(), grassCullDescriptorSetLayout_, nullptr);
+        }
+    }
+    grassCullPipeline_ = VK_NULL_HANDLE;
+    grassCullPipelineLayout_ = VK_NULL_HANDLE;
+    grassCullDescriptorPool_ = VK_NULL_HANDLE;
+    grassCullDescriptorSetLayout_ = VK_NULL_HANDLE;
+    grassComputeEnabled_ = false;
+}
+
+void Renderer::updateGrassCullDescriptorSet(std::uint32_t frameIndex) {
+    if (!grassComputeEnabled_ || frameIndex >= grassFrameBuffers_.size()) return;
+    const auto& frame = grassFrameBuffers_[frameIndex];
+    if (frame.cullDescriptorSet == VK_NULL_HANDLE || !frame.source || !frame.compacted ||
+        !frame.indirect || !frame.cullUniform) {
+        return;
+    }
+
+    const VkDescriptorBufferInfo srcInfo{frame.source->handle(), 0, frame.source->size()};
+    const VkDescriptorBufferInfo dstInfo{frame.compacted->handle(), 0, frame.compacted->size()};
+    const VkDescriptorBufferInfo indirectInfo{frame.indirect->handle(), 0, frame.indirect->size()};
+    const VkDescriptorBufferInfo uniformInfo{frame.cullUniform->handle(), 0, frame.cullUniform->size()};
+
+    std::array<VkWriteDescriptorSet, 4> writes{};
+    writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[0].dstSet = frame.cullDescriptorSet;
+    writes[0].dstBinding = 0;
+    writes[0].descriptorCount = 1;
+    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    writes[0].pBufferInfo = &srcInfo;
+
+    writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[1].dstSet = frame.cullDescriptorSet;
+    writes[1].dstBinding = 1;
+    writes[1].descriptorCount = 1;
+    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    writes[1].pBufferInfo = &dstInfo;
+
+    writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[2].dstSet = frame.cullDescriptorSet;
+    writes[2].dstBinding = 2;
+    writes[2].descriptorCount = 1;
+    writes[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    writes[2].pBufferInfo = &indirectInfo;
+
+    writes[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[3].dstSet = frame.cullDescriptorSet;
+    writes[3].dstBinding = 3;
+    writes[3].descriptorCount = 1;
+    writes[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    writes[3].pBufferInfo = &uniformInfo;
+
+    vkUpdateDescriptorSets(
+        context_->device(), static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr
+    );
 }
 
 void Renderer::createPostProcessPipeline() {

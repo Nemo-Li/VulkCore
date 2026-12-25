@@ -31,6 +31,26 @@ vec3 neighborhood(vec3 center) {
     return (first * weight.x + second * weight.y) / (weight.x + weight.y);
 }
 
+vec3 pbrNeutralToneMap(vec3 color) {
+    // Khronos PBR Neutral: preserves Ghibli midtone hues faithfully while rolling off highlights smoothly.
+    const float startCompression = 0.76;
+    const float desaturation = 0.15;
+
+    float x = min(color.r, min(color.g, color.b));
+    float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+    color -= offset;
+
+    float peak = max(color.r, max(color.g, color.b));
+    if (peak < startCompression) return color;
+
+    const float d = 1.0 - startCompression;
+    float newPeak = 1.0 - d * d / (peak + d - startCompression);
+    color *= newPeak / peak;
+
+    float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
+    return mix(color, vec3(newPeak), g);
+}
+
 vec3 linearToSrgb(vec3 color) {
     return mix(12.92 * color, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055,
                greaterThan(color, vec3(0.0031308)));
@@ -39,8 +59,15 @@ vec3 linearToSrgb(vec3 color) {
 void main() {
     vec3 color = texture(source, uv).rgb;
     if (parameters.value.y > 0.5) color = neighborhood(color);
-    // 线性域的加法完成后截到显示范围。UNORM 目标由 shader 编码，sRGB 目标由附件格式编码。
-    color += texture(bloom, uv).rgb * parameters.value.x + solarFlareRadiance(uv, solarFlare);
+    // 线性域的加法完成后执行可选 PBR Neutral 色调映射或直接截到显示范围。
+    // UNORM 目标由 shader 编码，sRGB 目标由附件格式编码。
+    if (parameters.value.x > 0.0) {
+        color += texture(bloom, uv).rgb * parameters.value.x;
+    }
+    color += solarFlareRadiance(uv, solarFlare);
+    if (parameters.value.w > 0.0) {
+        color = pbrNeutralToneMap(max(color, vec3(0.0)) * parameters.value.w);
+    }
     color = clamp(color, 0.0, 1.0);
     if (parameters.value.z > 0.5) color = linearToSrgb(color);
     outColor = vec4(color, 1.0);

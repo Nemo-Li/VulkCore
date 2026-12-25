@@ -1,0 +1,105 @@
+#version 450
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+// Strict 56-byte scalar layout matching C++ GrassInstance (no vec4 std430 padding to 64B).
+struct GpuGrassInstance {
+    float rx, ry, rz, height;
+    float nx, ny, nz, width;
+    float mx, my, mz, mw;
+    uint mapColorRG;
+    uint mapColorBA;
+};
+
+struct DrawIndexedIndirectCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer SrcInstances {
+    GpuGrassInstance srcInstances[];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer DstInstances {
+    GpuGrassInstance dstInstances[];
+};
+
+layout(std430, set = 0, binding = 2) buffer IndirectCommands {
+    DrawIndexedIndirectCommand cmds[6];
+};
+
+layout(std140, set = 0, binding = 3) uniform CullParams {
+    mat4 model;
+    mat4 view;
+    vec4 frustumPlanes[6];
+    vec4 cameraPosition; // xyz = normalized scene camera position, w = sceneScale
+    vec4 screenParams;   // x = abs(proj[1][1]), y = viewport.y, z = grassHeightScale, w = grassBillboardVisibility
+    vec4 lodFades[6];
+    uvec4 lodRanges[6];  // x = firstInstance, y = count, z = active, w = lod
+    uvec4 meta;          // x = totalInstances
+} cull;
+
+float bladeDither(vec2 root) {
+    return fract(sin(dot(root, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid >= cull.meta.x) return;
+
+    uint slot = 6u;
+    for (uint i = 0u; i < 6u; ++i) {
+        uvec4 r = cull.lodRanges[i];
+        if (r.z != 0u && gid >= r.x && gid < r.x + r.y) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot >= 6u) return;
+
+    GpuGrassInstance inst = srcInstances[gid];
+    vec3 root = vec3(inst.rx, inst.ry, inst.rz);
+    vec3 normal = vec3(inst.nx, inst.ny, inst.nz);
+
+    // 1. Distance, pitch visibility and dither culling (matches shader_grass.vert)
+    float sceneScale = max(abs(cull.cameraPosition.w), 1e-6);
+    vec3 worldRoot = (cull.model * vec4(root, 1.0)).xyz;
+    vec3 cameraDelta = cull.cameraPosition.xyz - worldRoot;
+    bool vegetation = (slot == 0u || slot == 1u);
+    bool billboard = (slot == 1u);
+    float distanceWorld = (vegetation ? length(cameraDelta) : length(cameraDelta.xz)) / sceneScale;
+    vec4 fade = cull.lodFades[slot];
+    float fadeIn = billboard ? smoothstep(fade.x, fade.y, distanceWorld) : 1.0;
+    float fadeOut = 1.0 - smoothstep(fade.z, fade.w, distanceWorld);
+    float visibility = billboard ? fadeIn * cull.screenParams.w : fadeOut;
+    float dither = bladeDither(root.xz);
+    if (fadeOut <= 0.0 || visibility <= dither) return;
+
+    // 2. CrossCard (slot 1) screen coverage culling (matches shader_grass.vert)
+    if (billboard) {
+        float sourceHeight = inst.height * cull.screenParams.z;
+        vec3 viewPosition = (cull.view * vec4(worldRoot, 1.0)).xyz;
+        float viewDepth = max(-viewPosition.z, 1e-6);
+        float heightPixels = (sourceHeight * sceneScale) * cull.screenParams.x * (cull.screenParams.y * 0.5) / viewDepth;
+        float widthCoverage = smoothstep(0.30, 0.66, inst.width);
+        float screenCoverage = smoothstep(2.5, 6.0, heightPixels);
+        if (fadeOut * widthCoverage * screenCoverage <= 0.0) return;
+    }
+
+    // 3. Conservative terrain-space 6-plane frustum sphere culling
+    float heightScale = vegetation ? cull.screenParams.z : 1.0;
+    float boundH = max(inst.height * heightScale, 0.25);
+    vec3 center = root + normal * (boundH * 0.5);
+    float radius = boundH * 0.90 + max(inst.width, 0.35) + 0.85;
+    for (int p = 0; p < 6; ++p) {
+        vec4 plane = cull.frustumPlanes[p];
+        if (dot(plane.xyz, center) + plane.w < -radius) return;
+    }
+
+    // 4. Atomic stream compaction into the per-LOD slice
+    uint localIdx = atomicAdd(cmds[slot].instanceCount, 1u);
+    dstInstances[cull.lodRanges[slot].x + localIdx] = inst;
+}
