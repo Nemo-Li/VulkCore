@@ -50,6 +50,8 @@ public:
     static constexpr float kDefaultMoveSpeedMultiplier = 1.0f;
     static constexpr float kMinMoveSpeedMultiplier = 0.1f;
     static constexpr float kMaxMoveSpeedMultiplier = 5.0f;
+    static constexpr float kDashDurationSeconds = 0.25f;
+    static constexpr float kDashDistance = 4.0f;
 
     void clear();
     void reset(
@@ -100,6 +102,9 @@ public:
     bool grounded() const { return grounded_; }
     float facingYawRadians() const { return facingYawRadians_; }
     bool moving() const { return moving_; }
+    bool dashing() const { return dashing_; }
+    bool dashStarted() const { return dashStarted_; }
+    float dashAnimationTimeSeconds() const { return dashAnimationTimeSeconds_; }
     float runAnimationTimeSeconds() const { return runAnimationTimeSeconds_; }
     bool attacking() const { return activeSkill_ != PlayerSkill::None; }
     PlayerSkill activeSkill() const { return activeSkill_; }
@@ -127,6 +132,11 @@ private:
     bool grounded_ = true;
     bool moving_ = false;
     bool jumpWasDown_ = false;
+    bool dashWasDown_ = false;
+    bool dashing_ = false;
+    bool dashStarted_ = false;
+    glm::vec2 dashDirection_{0.0f};
+    float dashAnimationTimeSeconds_ = 0.0f;
     std::array<bool, kPlayerSkillCount> skillWasDown_{};
     PlayerSkill activeSkill_ = PlayerSkill::None;
     PlayerSkill triggeredSkill_ = PlayerSkill::None;

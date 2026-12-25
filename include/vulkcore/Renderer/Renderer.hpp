@@ -283,6 +283,9 @@ private:
     void loadPlacementLayout(const std::filesystem::path& path);
     void updateGrassCoverage();
     void updatePlayerController(float deltaSeconds, bool viewportHovered);
+    void capturePlayerAfterimage();
+    void updatePlayerAfterimages(float deltaSeconds);
+    void clearPlayerAfterimages();
     void updatePlayerCamera();
     void clearSceneData(bool rebuildResources = true);
     const SceneModelResource* sceneModelResourceForNode(const ModelNode& node) const;
@@ -630,6 +633,23 @@ private:
     float playerModelAutoScale_ = 1.0f;
     float playerModelGroundOffset_ = 0.0f;
     std::optional<std::uint32_t> playerRunAnimationClipIndex_;
+    std::optional<std::uint32_t> playerDashAnimationClipIndex_;
+    float playerDashClipDuration_ = 0.0f;
+    static constexpr float kDashAfterimageInterval = 0.07f;
+    static constexpr float kDashAfterimageFade = 0.30f;
+    struct PlayerAfterimage {
+        struct Part {
+            MeshIndexRange indices;
+            glm::mat4 transform;
+        };
+        float age = kDashAfterimageFade;
+        std::uint32_t firstVertex = 0;
+        std::vector<Vertex> vertices;
+        std::vector<Part> parts;
+    };
+    std::array<PlayerAfterimage, 8> playerAfterimages_;
+    std::array<std::unique_ptr<Buffer>, kMaxFramesInFlight> playerAfterimageBuffers_;
+    float nextPlayerAfterimageSample_ = PlayerController::kDashDurationSeconds;
     std::array<std::optional<std::uint32_t>, kPlayerSkillCount> playerSkillAnimationClips_;
     struct PlayerSkillEffect {
         std::uint32_t nodeId = 0;

@@ -486,6 +486,8 @@ EstimatedPlayerRunGait estimatePlayerRunGait(
 
 void Renderer::configurePlayerRunAnimation() {
     playerRunAnimationClipIndex_.reset();
+    playerDashAnimationClipIndex_.reset();
+    playerDashClipDuration_ = 0.0f;
     playerSkillAnimationClips_.fill(std::nullopt);
     SkeletalAnimationInstance* playerInstance = nullptr;
     for (SkeletalAnimationInstance& instance : meshData_.skeletalAnimationInstances) {
@@ -515,11 +517,21 @@ void Renderer::configurePlayerRunAnimation() {
         return;
     }
     int bestScore = -1;
+    int bestDashScore = 0;
     std::uint32_t bestClipIndex = 0;
     std::array<int, kPlayerSkillCount> bestSkillScores;
     bestSkillScores.fill(-1);
     for (std::uint32_t clipIndex = 0; clipIndex < playerInstance->animationCount; ++clipIndex) {
         const auto& clip = meshData_.skeletalAnimations[animationStart + clipIndex];
+        const std::string normalized = normalizedAnimationName(clip.name);
+        const int dashScore = normalized == "spell3" || normalized == "spell3model" ? 2
+            : (normalized == "dash" || normalized == "dashfront" ? 1 : 0);
+        if (dashScore > bestDashScore) {
+            bestDashScore = dashScore;
+            playerDashAnimationClipIndex_ = clipIndex;
+            const double ticksPerSecond = clip.ticksPerSecond > 0.0 ? clip.ticksPerSecond : 25.0;
+            playerDashClipDuration_ = static_cast<float>(clip.durationTicks / ticksPerSecond);
+        }
         const int runScore = playerRunClipScore(clip);
         if (runScore > bestScore) {
             bestScore = runScore;
@@ -1062,10 +1074,16 @@ void Renderer::updateSkeletalAnimations(float deltaSeconds) {
                 ? playerSkillAnimationClips_[static_cast<std::size_t>(playerController_.activeSkill())]
                 : std::nullopt;
             const bool hasSkillClip = skillClip && *skillClip < instance.animationCount;
-            instance.enabled = hasSkillClip || (hasRunClip && playerController_.moving());
+            const bool hasDashClip = playerController_.dashing() && playerDashAnimationClipIndex_ &&
+                *playerDashAnimationClipIndex_ < instance.animationCount;
+            instance.enabled = hasDashClip || hasSkillClip || (hasRunClip && playerController_.moving());
             instance.playing = false;
-            instance.looping = !attacking;
-            if (hasSkillClip) {
+            instance.looping = !attacking && !hasDashClip;
+            if (hasDashClip) {
+                // Fit the opening lunge into the dash without playing the recovery pose mid-dash.
+                instance.timeSeconds = std::min(playerDashClipDuration_, playerController_.dashAnimationTimeSeconds());
+                instance.activeClip = *playerDashAnimationClipIndex_;
+            } else if (hasSkillClip) {
                 instance.timeSeconds = playerController_.attackAnimationTimeSeconds();
                 instance.activeClip = *skillClip;
             } else if (hasRunClip) {
@@ -1091,6 +1109,80 @@ void Renderer::updateSkeletalAnimations(float deltaSeconds) {
             vertexBuffers_[currentFrame_]->upload(
                 meshData_.vertices.data() + start, sizeof(Vertex) * count, sizeof(Vertex) * start);
         }, configure);
+}
+
+void Renderer::capturePlayerAfterimage() {
+    const ModelNode* player = findSceneNodeById(meshData_, kPlayerSceneNodeId);
+    if (!player || !sceneNodeTransforms_.contains(kPlayerSceneNodeId)) return;
+
+    auto slot = std::max_element(playerAfterimages_.begin(), playerAfterimages_.end(),
+        [](const auto& a, const auto& b) { return a.age < b.age; });
+    slot->parts.clear();
+    std::uint32_t firstVertex = std::numeric_limits<std::uint32_t>::max();
+    std::uint32_t lastVertex = 0;
+    const auto collectParts = [&](const auto& self, const ModelNode& node) -> void {
+        if (!isSceneNodeRenderEnabled(node.nodeId)) return;
+        for (const auto partIndex : node.meshPartIndices) {
+            const auto& part = meshData_.parts[partIndex];
+            if (!part.indexCount) continue;
+            const auto begin = meshData_.indices.begin() + part.firstIndex;
+            const auto [minimum, maximum] = std::minmax_element(begin, begin + part.indexCount);
+            firstVertex = std::min(firstVertex, *minimum);
+            lastVertex = std::max(lastVertex, *maximum);
+            slot->parts.push_back({{part.firstIndex, part.indexCount}, transformForSceneNode(node.nodeId)});
+        }
+        for (const auto& child : node.children) self(self, child);
+    };
+    collectParts(collectParts, *player);
+    if (slot->parts.empty() || lastVertex >= meshData_.vertices.size() ||
+        firstVertex > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
+        slot->age = kDashAfterimageFade;
+        return;
+    }
+
+    // Snapshot the CPU-skinned pose while sharing the original immutable index buffer.
+    slot->vertices.assign(meshData_.vertices.begin() + firstVertex,
+        meshData_.vertices.begin() + (static_cast<std::size_t>(lastVertex) + 1));
+    slot->firstVertex = firstVertex;
+    slot->age = 0.0f;
+}
+
+void Renderer::updatePlayerAfterimages(float deltaSeconds) {
+    for (auto& ghost : playerAfterimages_) {
+        ghost.age = std::min(kDashAfterimageFade, ghost.age + deltaSeconds);
+    }
+    if (playerController_.dashing() && nextPlayerAfterimageSample_ < PlayerController::kDashDurationSeconds &&
+        playerController_.dashAnimationTimeSeconds() >= nextPlayerAfterimageSample_) {
+        capturePlayerAfterimage();
+        do {
+            nextPlayerAfterimageSample_ += kDashAfterimageInterval;
+        } while (nextPlayerAfterimageSample_ <= playerController_.dashAnimationTimeSeconds());
+    }
+
+    VkDeviceSize size = 0;
+    for (const auto& ghost : playerAfterimages_) {
+        if (ghost.age < kDashAfterimageFade) size += sizeof(Vertex) * ghost.vertices.size();
+    }
+    if (!size) return;
+
+    // The fence for currentFrame_ has already signaled before scene updates.
+    auto& buffer = playerAfterimageBuffers_[currentFrame_];
+    if (!buffer || buffer->size() < size) {
+        buffer = std::make_unique<Buffer>(*context_, size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    }
+    VkDeviceSize offset = 0;
+    for (const auto& ghost : playerAfterimages_) {
+        if (ghost.age >= kDashAfterimageFade) continue;
+        const VkDeviceSize bytes = sizeof(Vertex) * ghost.vertices.size();
+        buffer->upload(ghost.vertices.data(), bytes, offset);
+        offset += bytes;
+    }
+}
+
+void Renderer::clearPlayerAfterimages() {
+    for (auto& ghost : playerAfterimages_) ghost.age = kDashAfterimageFade;
+    nextPlayerAfterimageSample_ = PlayerController::kDashDurationSeconds;
 }
 
 bool Renderer::translateSceneNode(ModelNode& node, const glm::mat4& parentTransform, const glm::vec3& movement) {

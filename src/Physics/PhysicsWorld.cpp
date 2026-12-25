@@ -89,6 +89,8 @@ struct PhysicsWorld::Impl {
     bool playerReachedDestination = false;
     float playerFootContactStrength = 1.0f;
     std::optional<physx::PxVec3> playerDebugVelocity;
+    glm::vec2 playerDashVelocity{0.0f};
+    float playerDashRemaining = 0.0f;
 
     Impl() {
         try {
@@ -205,6 +207,7 @@ struct PhysicsWorld::Impl {
         playerReachedDestination = false;
         playerFootContactStrength = 1.0f;
         playerDebugVelocity.reset();
+        playerDashRemaining = 0.0f;
     }
 
     glm::vec3 rawPlayerFootPosition() const {
@@ -707,6 +710,7 @@ void PhysicsWorld::setPlayerFootTraction(
 }
 
 void PhysicsWorld::setPlayerDebugMovement(const glm::vec2& horizontalVelocity, float ascentSpeed) {
+    impl_->playerDashRemaining = 0.0f;
     impl_->playerDebugVelocity.emplace(
         std::isfinite(horizontalVelocity.x) ? horizontalVelocity.x : 0.0f,
         std::isfinite(ascentSpeed) ? std::max(0.0f, ascentSpeed) : 0.0f,
@@ -714,8 +718,24 @@ void PhysicsWorld::setPlayerDebugMovement(const glm::vec2& horizontalVelocity, f
     );
 }
 
+bool PhysicsWorld::startPlayerDash(const glm::vec2& horizontalVelocity, float duration) {
+    if (!impl_->playerActor || !impl_->grounded || playerDashing() ||
+        !std::isfinite(horizontalVelocity.x) || !std::isfinite(horizontalVelocity.y) ||
+        !std::isfinite(duration) || duration <= 0.0f) {
+        return false;
+    }
+    impl_->playerDebugVelocity.reset();
+    impl_->playerDashVelocity = horizontalVelocity;
+    impl_->playerDashRemaining = duration;
+    return true;
+}
+
+bool PhysicsWorld::playerDashing() const {
+    return impl_->playerDashRemaining > 0.0f;
+}
+
 bool PhysicsWorld::jump(float verticalSpeed) {
-    if (impl_->playerActor == nullptr || !impl_->grounded || verticalSpeed <= 0.0f) {
+    if (impl_->playerActor == nullptr || !impl_->grounded || playerDashing() || verticalSpeed <= 0.0f) {
         return false;
     }
     physx::PxVec3 linearVelocity = impl_->playerActor->getLinearVelocity();
@@ -735,7 +755,13 @@ void PhysicsWorld::simulate(float deltaSeconds) {
         kMaximumAccumulatedTime
     );
     while (impl_->accumulator >= kFixedTimeStep) {
-        if (impl_->playerDebugVelocity) {
+        const bool dashStep = playerDashing();
+        if (dashStep) {
+            const glm::vec2 horizontal = impl_->playerDashVelocity *
+                std::min(1.0f, impl_->playerDashRemaining / kFixedTimeStep);
+            const float vertical = impl_->playerActor->getLinearVelocity().y;
+            impl_->playerActor->setLinearVelocity({horizontal.x, vertical, horizontal.y}, true);
+        } else if (impl_->playerDebugVelocity) {
             impl_->applyPlayerDebugMovement(*impl_->playerDebugVelocity);
         } else {
             impl_->applyPlayerFootTraction();
@@ -746,6 +772,14 @@ void PhysicsWorld::simulate(float deltaSeconds) {
         impl_->scene->simulate(kFixedTimeStep);
         if (!impl_->scene->fetchResults(true)) {
             throw std::runtime_error("PhysX failed to fetch simulation results");
+        }
+        if (dashStep) {
+            impl_->playerDashRemaining = std::max(0.0f, impl_->playerDashRemaining - kFixedTimeStep);
+            if (impl_->playerDashRemaining <= 1e-6f) {
+                impl_->playerDashRemaining = 0.0f;
+                const float vertical = impl_->playerActor->getLinearVelocity().y;
+                impl_->playerActor->setLinearVelocity({0.0f, vertical, 0.0f}, true);
+            }
         }
         if (impl_->playerPoseInitialized) {
             impl_->currentPlayerFootPosition = impl_->rawPlayerFootPosition();

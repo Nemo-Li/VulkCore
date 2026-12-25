@@ -189,6 +189,9 @@ void PlayerController::clear() {
     grounded_ = true;
     moving_ = false;
     jumpWasDown_ = false;
+    dashWasDown_ = false;
+    dashing_ = dashStarted_ = false;
+    dashAnimationTimeSeconds_ = 0.0f;
     skillWasDown_.fill(false);
     activeSkill_ = PlayerSkill::None;
     triggeredSkill_ = PlayerSkill::None;
@@ -239,6 +242,9 @@ void PlayerController::reset(
     grounded_ = physics.playerGrounded();
     moving_ = false;
     jumpWasDown_ = false;
+    dashWasDown_ = false;
+    dashing_ = dashStarted_ = false;
+    dashAnimationTimeSeconds_ = 0.0f;
     skillWasDown_.fill(false);
     activeSkill_ = PlayerSkill::None;
     triggeredSkill_ = PlayerSkill::None;
@@ -287,6 +293,8 @@ bool PlayerController::teleport(
     velocity_ = physics.playerLinearVelocity();
     grounded_ = physics.playerGrounded();
     moving_ = false;
+    dashing_ = dashStarted_ = false;
+    dashAnimationTimeSeconds_ = 0.0f;
     activeSkill_ = PlayerSkill::None;
     triggeredSkill_ = PlayerSkill::None;
     attackAnimationTimeSeconds_ = 0.0f;
@@ -406,12 +414,14 @@ void PlayerController::update(
     }
     deltaSeconds = std::clamp(deltaSeconds, 0.0f, 0.1f);
     grounded_ = physics.playerGrounded();
+    dashStarted_ = false;
+    dashing_ = physics.playerDashing();
     triggeredSkill_ = PlayerSkill::None;
     constexpr std::array skillKeys{Key::SkillQ, Key::SkillW, Key::SkillE, Key::SkillR};
     static_assert(skillKeys.size() == kPlayerSkillCount);
     for (std::size_t index = 0; index < skillKeys.size(); ++index) {
         const bool down = keyPressed(window, skillKeys[index]) || gamepad.pressed(skillKeys[index]);
-        if (!keyboardCaptured && skillEnabled[index] && down && !skillWasDown_[index] &&
+        if (!dashing_ && !keyboardCaptured && skillEnabled[index] && down && !skillWasDown_[index] &&
             triggeredSkill_ == PlayerSkill::None) {
             triggeredSkill_ = static_cast<PlayerSkill>(index);
         }
@@ -464,13 +474,10 @@ void PlayerController::update(
             gamepad.lookUp * kGamepadLookSpeed * deltaSeconds);
     }
 
+    const bool dashDown = keyPressed(window, Key::Dash);
+    const bool wantsDash = !debugModeEnabled_ && !keyboardCaptured && dashDown && !dashWasDown_;
+    dashWasDown_ = dashDown;
     const bool jumpDown = keyPressed(window, Key::Jump) || gamepad.pressed(Key::Jump);
-    if (!debugModeEnabled_ && !keyboardCaptured && jumpDown && !jumpWasDown_ && grounded_) {
-        if (physics.jump(kJumpSpeed)) {
-            grounded_ = false;
-        }
-    }
-    jumpWasDown_ = jumpDown;
 
     glm::vec2 movementDirection2D(0.0f);
     float movementStrength = 1.0f;
@@ -479,7 +486,7 @@ void PlayerController::update(
     bool arrived = false;
     std::optional<glm::vec2> activeDestination;
     if (clickToMove_ && !stickMoving) {
-        if (moveDestination_ && !attacking() && !keyboardCaptured) {
+        if (moveDestination_ && (!attacking() || wantsDash) && !keyboardCaptured) {
             activeDestination = moveDestination_;
             const glm::vec3 position = physics.playerFootPosition();
             const glm::vec2 offset = *activeDestination - glm::vec2(position.x, position.z);
@@ -487,7 +494,7 @@ void PlayerController::update(
             arrived = destinationDistance <= PhysicsWorld::kPlayerArrivalRadius;
             if (!arrived) movementDirection2D = offset / destinationDistance;
         }
-    } else if (!attacking() && !keyboardCaptured && window != nullptr) {
+    } else if ((!attacking() || wantsDash) && !keyboardCaptured && window != nullptr) {
         MovementInput input = gamepad.movement;
         if (stickMoving) {
             movementStrength = std::min(1.0f, std::hypot(input.right, input.forward));
@@ -514,6 +521,31 @@ void PlayerController::update(
             movementDirection2D = glm::normalize(glm::vec2(inputDirection.x, inputDirection.z));
         }
     }
+    if (wantsDash && grounded_ && !dashing_) {
+        const glm::vec3 facing = forwardFromYaw(facingYawRadians_);
+        const glm::vec2 direction = movementDirection2D != glm::vec2(0.0f)
+            ? movementDirection2D : glm::vec2(facing.x, facing.z);
+        const float speed = kDashDistance / kDashDurationSeconds;
+        if (physics.startPlayerDash(direction * speed, kDashDurationSeconds)) {
+            dashDirection_ = direction;
+            dashAnimationTimeSeconds_ = 0.0f;
+            dashStarted_ = dashing_ = true;
+            facingYawRadians_ = std::atan2(direction.x, direction.y);
+            activeSkill_ = triggeredSkill_ = PlayerSkill::None;
+            cancelMove();
+        }
+    }
+    if (dashing_) {
+        movementDirection2D = dashDirection_;
+        activeDestination.reset();
+        dashAnimationTimeSeconds_ = std::min(kDashDurationSeconds, dashAnimationTimeSeconds_ + deltaSeconds);
+    }
+    if (!debugModeEnabled_ && !keyboardCaptured && jumpDown && !jumpWasDown_ && grounded_ &&
+        physics.jump(kJumpSpeed)) {
+        grounded_ = false;
+    }
+    jumpWasDown_ = jumpDown;
+
     moving_ = movementDirection2D != glm::vec2(0.0f);
     if (moving_) {
         if (!clickToMove_ && !lookDragging_ && !stickLooking && !stickMoving) cameraOrbitOverridden_ = false;
@@ -541,6 +573,8 @@ void PlayerController::update(
             movementDirection2D * speed,
             !keyboardCaptured && jumpDown ? kDebugAscentSpeed : 0.0f
         );
+    } else if (dashing_) {
+        physics.setPlayerFootTraction(glm::vec2(0.0f), 0.0f, 1.0f);
     } else {
         physics.setPlayerFootTraction(
             movementDirection2D,
@@ -550,6 +584,7 @@ void PlayerController::update(
         );
     }
     physics.simulate(deltaSeconds);
+    dashing_ = physics.playerDashing();
     if (activeDestination && (debugModeEnabled_ ? arrived : physics.playerReachedMoveDestination())) {
         cancelMove();
         moving_ = false;

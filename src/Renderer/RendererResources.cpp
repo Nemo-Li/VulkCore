@@ -431,6 +431,7 @@ void Renderer::removeSunMesh() {
 
 void Renderer::rebuildSceneGeometryResources() {
     context_->waitIdle();
+    clearPlayerAfterimages();
     vertexBuffers_.clear();
     indexBuffer_.reset();
     createVertexBuffer();

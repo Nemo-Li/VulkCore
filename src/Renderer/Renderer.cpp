@@ -126,6 +126,7 @@ Renderer::~Renderer() {
     for (auto& frame : grassFrameBuffers_) frame.instances.reset();
     for (auto& frame : roadFrameBuffers_) frame.buffer.reset();
     vertexBuffers_.clear();
+    for (auto& buffer : playerAfterimageBuffers_) buffer.reset();
     particleVertexBuffers_.clear();
     boundingBoxVertexBuffers_.clear();
 

@@ -262,6 +262,8 @@ void Renderer::initializeEmptyScene() {
     playerModelAutoScale_ = 1.0f;
     playerModelGroundOffset_ = 0.0f;
     playerRunAnimationClipIndex_.reset();
+    playerDashAnimationClipIndex_.reset();
+    clearPlayerAfterimages();
     playerSkillAnimationClips_.fill(std::nullopt);
     playerSkillEffects_.fill(std::nullopt);
     MaterialData defaultMaterial;

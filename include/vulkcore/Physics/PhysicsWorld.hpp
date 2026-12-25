@@ -67,6 +67,9 @@ public:
     // Applies the requested horizontal velocity on the ground and in the air.
     // A zero ascent speed leaves vertical motion to gravity and collisions.
     void setPlayerDebugMovement(const glm::vec2& horizontalVelocity, float ascentSpeed);
+    // Temporarily bypasses foot traction while retaining gravity, collisions and CCD.
+    bool startPlayerDash(const glm::vec2& horizontalVelocity, float duration);
+    bool playerDashing() const;
     bool jump(float verticalSpeed);
     void simulate(float deltaSeconds);
 

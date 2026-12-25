@@ -224,5 +224,20 @@ int main() {
         std::cerr << "removed gravity box was still present\n";
         return 16;
     }
+    // Verify the dash covers four metres in 15 fixed steps and stops on open ground.
+    physics.createPlayer(glm::vec3(-2.0f, 0.04f, 4.0f), 1.58f, 0.27f, false);
+    for (int step = 0; step < 30; ++step) physics.simulate(1.0f / 60.0f);
+    const glm::vec3 beforeDash = physics.playerFootPosition();
+    if (!physics.startPlayerDash(glm::vec2(0.0f, -16.0f), 0.25f) || physics.jump(6.2f)) {
+        std::cerr << "grounded dash was rejected or accepted a simultaneous jump\n";
+        return 20;
+    }
+    for (int step = 0; step < 15; ++step) physics.simulate(1.0f / 60.0f);
+    const glm::vec3 afterDash = physics.playerFootPosition();
+    if (physics.playerDashing() || std::abs(beforeDash.z - afterDash.z - 4.0f) > 0.15f ||
+        std::abs(physics.playerLinearVelocity().z) > 0.1f) {
+        std::cerr << "unexpected dash distance or remaining velocity: " << beforeDash.z - afterDash.z << '\n';
+        return 21;
+    }
     return 0;
 }

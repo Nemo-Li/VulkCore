@@ -2,16 +2,16 @@
 scene_placements "game.placements.yml"
 skybox 1 ""
 grass_settings 1 ""
-terrain_details 1
 grass_growth 5 32 0.409999996
-grass_blade_width 0.0399999991 0.0799999982
+grass_blade_width 0.0799999982 0.100000001
+terrain_details 1
 terrain_road_layout "../assets/road_layouts/game.yml"
 terrain_resource "../assets/terrain"
 player_present 1
 player_click_to_move 1
 player_move_speed_multiplier 1
-player_camera_follow_distance 12.0900002
-player_camera_height 5.71999979
+player_camera_follow_distance 8.52000046
+player_camera_height 3.4000001
 player_spawn_position -614.420532 191.213394 954.900024
 player_model_resource "../assets/models/yasuo/high_noon_yasuo.glb"
 water_resource "../assets/terrain/terrain_water"
@@ -19,16 +19,14 @@ forest_patch 714027 20 9 2750 10 145
 forest_species "../assets/models/local_sbfres/Obj_TreeBroadleaf_A.sbfres" "Obj_TreeBroadleaf_A_L" 0.629999995 0.899999976 5
 forest_species "../assets/models/local_sbfres/Obj_TreeBroadleaf_A.sbfres" "Obj_TreeBroadleaf_A_LL" 0.560000002 0.75 2
 forest_species "../assets/models/local_sbfres/Obj_TreeBroadleafLow_B.sbfres" "Obj_TreeBroadleafLow_B_02" 0.819999993 1.14999998 4
-distance_fog 150 2400 0.88 0.66 0.74 0.80 0.24 0.42 0.70
-environment_fog 380 4500 0.58 0.22 0.30 0.39 45 290 0.24 0.32 0.39 0.36
 floating_mist 0.340000004
 sun_present 0
-camera_position -0.158442304 -0.0566014908 0.208695337
-ambient_color 0.839999974 0.910000026 0.99000001
-ambient_intensity 0.939999998
+camera_position -0.128706053 -0.0631894767 0.181814298
+ambient_color 0.488994598 0.684000075 0.906862736
+ambient_intensity 0.828999996
 sun_light_direction 0.306750596 0.613501191 0.727681518
-sun_light_color 0.910000026 0.879999995 0.829999983
-sun_light_intensity 2.01300001
+sun_light_color 0.779411793 0.653330386 0.443194956
+sun_light_intensity 2.65199995
 shader_demo 0 1 0.25 0.5 0
 node_removed 4026531840
 realtime_effect 3489660928 "../assets/effects/player/lightning.vfx3d" 0 0 skill Q 2.1500001 0.0799999982 0

@@ -525,6 +525,49 @@ void Renderer::recordCommandBuffer(
 
     VkPipeline boundPipeline = VK_NULL_HANDLE;
     VkDescriptorSet boundSet = VK_NULL_HANDLE;
+    const auto drawPlayerAfterimages = [&](bool hdr) {
+        const auto& buffer = playerAfterimageBuffers_[currentFrame_];
+        if (!buffer || std::none_of(playerAfterimages_.begin(), playerAfterimages_.end(), [](const auto& ghost) {
+            return ghost.age < kDashAfterimageFade;
+        })) return;
+
+        static const MaterialData material = [] {
+            MaterialData result;
+            result.name = "Player dash afterimage";
+            result.blendMode = MaterialData::BlendMode::AlphaBlend;
+            result.depthWrite = false;
+            result.shaderConfiguration.shader(ShaderStage::Fragment) = "shader_player_afterimage.frag";
+            return result;
+        }();
+        const VkPipeline pipeline = graphicsPipelineForMaterial(material, hdr, VK_CULL_MODE_NONE);
+        if (pipeline == VK_NULL_HANDLE) return;
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        const VkDescriptorSet set = descriptorSets_[currentFrame_ * materialCount];
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+            pipelineLayout_, 0, 1, &set, 1, &uniformOffset);
+        const VkBuffer vertices = buffer->handle();
+        VkDeviceSize offset = 0;
+        for (const PlayerAfterimage& ghost : playerAfterimages_) {
+            if (ghost.age >= kDashAfterimageFade) continue;
+            vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vertices, &offset);
+            MaterialPushConstants constants{};
+            constants.baseColor = glm::vec4(0.0f, 1.25f, 1.25f, 50.0f / 255.0f);
+            const float remaining = 1.0f - ghost.age / kDashAfterimageFade;
+            constants.opacity = remaining * remaining;
+            const auto baseVertex = -static_cast<std::int32_t>(ghost.firstVertex);
+            for (const auto& part : ghost.parts) {
+                constants.nodeTransform = part.transform;
+                vkCmdPushConstants(commandBuffer, pipelineLayout_, kMaterialPushConstantStageFlags,
+                    0, sizeof(constants), &constants);
+                vkCmdDrawIndexed(commandBuffer, part.indices.indexCount, 1, part.indices.firstIndex, baseVertex, 0);
+            }
+            offset += sizeof(Vertex) * ghost.vertices.size();
+        }
+        vkCmdBindVertexBuffers(commandBuffer, 0, 1, buffers, offsets);
+        boundPipeline = VK_NULL_HANDLE;
+        boundSet = VK_NULL_HANDLE;
+    };
+
     const auto drawPart = [&](const DrawItem& item, bool hdr, int cascade = -1) {
         const MeshPart& part = *item.part;
         const bool shadow = cascade >= 0;
@@ -860,6 +903,7 @@ void Renderer::recordCommandBuffer(
         bindSceneViewport();
         drawOpaque(true);
         for (const DrawItem& item : transparent) drawPart(item, true);
+        drawPlayerAfterimages(true);
         drawParticles(true);
         drawRealtimeEffects(commandBuffer, true);
         vkCmdEndRenderPass(commandBuffer);
@@ -926,6 +970,7 @@ void Renderer::recordCommandBuffer(
         boundPipeline = VK_NULL_HANDLE;
         boundSet = VK_NULL_HANDLE;
         for (const DrawItem& item : transparent) drawPart(item, false);
+        drawPlayerAfterimages(false);
         drawParticles(false);
         drawRealtimeEffects(commandBuffer, false);
     }
@@ -1111,6 +1156,11 @@ bool Renderer::drawFrame() {
         }
 #endif
         updatePlayerController(particleDeltaSeconds, viewportHovered);
+        if (playerController_.dashStarted()) {
+            // The previous render still contains the pose at the start of the dash.
+            capturePlayerAfterimage();
+            nextPlayerAfterimageSample_ = kDashAfterimageInterval;
+        }
 #ifndef VULKCORE_OHOS
         updateTerrainEditorCamera(particleDeltaSeconds, viewportHovered);
 #endif
@@ -1121,6 +1171,7 @@ bool Renderer::drawFrame() {
         editMovement = updateGameEditorSelection(particleDeltaSeconds, viewportHovered);
 #endif
         updateSceneNodeTransforms(elapsedSeconds, particleDeltaSeconds, editMovement);
+        updatePlayerAfterimages(particleDeltaSeconds);
 #ifndef VULKCORE_OHOS
         if (resourcePreview_.draw) {
             updateSkeletalMesh(resourcePreview_.mesh, particleDeltaSeconds, kMaxFramesInFlight,
