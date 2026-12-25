@@ -174,13 +174,13 @@ void main() {
     float width = inNormalWidth.w;
     if (nearBlade) {
         float baseWidth = mix(ubo.grassBladeWidthRange.x, ubo.grassBladeWidthRange.y, width);
-        baseWidth = mix(baseWidth, min(baseWidth, mix(0.018, 0.036, width)), shortGrass);
+        baseWidth = mix(baseWidth, min(baseWidth, mix(0.016, 0.030, width)), shortGrass);
         if (inMapColor.a > 0.0) baseWidth *= min(1.0, sourceHeight / 0.70);
-        float bladeProfile = (1.0 - 0.58 * pow(heightWeight, 1.35)) *
-            (1.0 + 0.15 * sin(heightWeight * 3.14159265));
+        // Natural BOTW leaf silhouette: sturdy lower-mid body tapering gracefully to a crisp blade tip.
+        float bladeProfile = mix(1.0, 0.12, pow(heightWeight, 1.42));
         width = baseWidth * bladeProfile;
-        // Compensate thinning in the 30-40m LOD0 fade-out band to soften the LOD0->LOD1 handoff.
-        width *= 1.0 + (1.0 - fadeOut) * 0.55;
+        // Gently compensate distance thinning in the 30-40m LOD0 fade-out band.
+        width *= 1.0 + (1.0 - fadeOut) * 0.45;
     }
     float canopyBlend = 0.0;
     if (billboard) {
@@ -196,21 +196,21 @@ void main() {
         bladeHeight *= canopy;
         canopyBlend = 1.0 - canopy;
     }
-    float twist = nearBlade ? (inMotion.w - 0.5) * 0.58 * heightWeight : 0.0;
+    float twist = nearBlade ? (inMotion.w - 0.5) * 0.48 * heightWeight : 0.0;
     vec3 widthAxis = right * cos(twist) + forward * sin(twist);
     float tallBladeMask = smoothstep(0.14, 0.42, bladeHeight);
     if (nearBlade) {
-        // View-dependent edge-on thickening & subtle face-camera rotation to eliminate grazing-angle shimmer.
+        // Subtle edge-on stabilization without bloating slender blades into wide ribbons.
         vec2 viewXZ = normalize(localView.xz + vec2(1e-5, 0.0));
         vec2 axisXZ = normalize(widthAxis.xz + vec2(1e-5, 0.0));
         float edgeOn = abs(dot(axisXZ, viewXZ));
-        width *= (1.0 + edgeOn * (0.20 + 0.30 * tallBladeMask));
+        width *= (1.0 + edgeOn * (0.14 + 0.16 * tallBladeMask));
         vec3 billRight = cross(rootNormal, localView);
         float billLen2 = dot(billRight, billRight);
         if (billLen2 > 1e-6) {
             billRight *= inversesqrt(billLen2);
             if (dot(billRight, widthAxis) < 0.0) billRight = -billRight;
-            widthAxis = normalize(mix(widthAxis, billRight, edgeOn * 0.40));
+            widthAxis = normalize(mix(widthAxis, billRight, edgeOn * 0.34));
         }
     }
     float clumpTint = 0.5;
@@ -228,17 +228,19 @@ void main() {
     }
     vec3 growthOffset = rootNormal * heightWeight;
     if (nearBlade && material.waterSurface.z > 0.0) {
-        // 根坐标上的连续噪声决定草丛走向，叠加同团草叶微微外绽的径向趋势。
-        vec2 direction = growthNoise(root.xz * material.waterFlow.x) + right.xz * 0.40;
+        // Organic botanical tuft fanning: blades splay naturally in varied directions with only a subtle breeze bias.
+        const vec2 subtleBreeze = vec2(0.82, 0.57);
+        vec2 direction = growthNoise(root.xz * material.waterFlow.x) * 0.62 +
+            right.xz * 0.46 + subtleBreeze * 0.18;
         direction = dot(direction, direction) > 0.000001 ? normalize(direction) : right.xz;
         if (clumpRadialWeight > 0.0) {
-            direction = normalize(mix(direction, clumpRadialDir, 0.28 * clumpRadialWeight) + vec2(1e-5, 0.0));
+            direction = normalize(mix(direction, clumpRadialDir, 0.36 * clumpRadialWeight) + vec2(1e-5, 0.0));
         }
         vec3 tangentX = normalize(vec3(rootNormal.y, -rootNormal.x, 0.0));
         vec3 tangentZ = cross(tangentX, rootNormal);
         vec3 tiltDirection = direction.x * tangentX + direction.y * tangentZ;
         float tilt = mix(material.waterSurface.y, material.waterSurface.z, inMotion.y);
-        float leanWeight = mix(heightWeight, bendWeight, 0.72);
+        float leanWeight = mix(heightWeight, bendWeight, 0.74);
         growthOffset = rootNormal * (cos(tilt) * heightWeight)
             + tiltDirection * (sin(tilt) * leanWeight);
     }
@@ -297,11 +299,16 @@ void main() {
     mat3 normalMatrix = transpose(localFromScene);
     fragBladeUv = vec2(side * 0.5 + 0.5, heightWeight);
     if (nearBlade) {
+        // Combine terrain normal with radial clump dome and curved blade normal so every clump
+        // and blade exhibits distinct sunlit vs shaded hemispheres while keeping hillside continuity.
         vec3 clumpNormal = normalize(rootNormal +
             vec3(clumpRadialDir.x, 0.0, clumpRadialDir.y) * (0.44 * clumpRadialWeight));
-        fragNormal = normalize(normalMatrix * normalize(rootNormal * 0.60 + clumpNormal * 0.28 + forward * 0.12));
+        vec3 bladeCurveNormal = normalize(rootNormal * (1.0 - 0.35 * heightWeight) +
+            forward * (0.28 + 0.30 * heightWeight) + widthAxis * (side * 0.14));
+        fragNormal = normalize(normalMatrix *
+            normalize(rootNormal * 0.48 + clumpNormal * 0.32 + bladeCurveNormal * 0.20));
     } else {
-        fragNormal = normalize(normalMatrix * mix(forward, rootNormal, vegetation ? 0.88 : 0.68));
+        fragNormal = normalize(normalMatrix * mix(forward, rootNormal, vegetation ? 0.86 : 0.68));
     }
     fragLod = lod;
     fragVariation = inMotion.w;

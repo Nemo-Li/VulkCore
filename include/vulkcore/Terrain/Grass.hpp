@@ -88,11 +88,11 @@ struct GrassGrowthSettings {
     static constexpr float kMinBladeWidth = 0.005f;
     static constexpr float kMaxBladeWidth = 0.20f;
 
-    float minimumTilt = 5.0f; // Degrees from the ground normal.
-    float maximumTilt = 32.0f;
-    float noiseSize = 2.5f; // Terrain units per noise cell.
-    float minimumBladeWidth = 0.028f; // Terrain units at the blade base.
-    float maximumBladeWidth = 0.060f;
+    float minimumTilt = 6.0f; // Degrees from the ground normal.
+    float maximumTilt = 28.0f;
+    float noiseSize = 3.4f; // Terrain units per noise cell.
+    float minimumBladeWidth = 0.032f; // Terrain units at the blade base.
+    float maximumBladeWidth = 0.056f;
 };
 
 // Per-instance vertex stream shared by the curved blade and card templates.

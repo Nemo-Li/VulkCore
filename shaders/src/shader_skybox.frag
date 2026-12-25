@@ -41,6 +41,22 @@ void main() {
         float cameraHeight = daylightWorldPosition(ubo.cameraPosition.xyz).y;
         AtmosphereSample sky = integrateSkyAtmosphere(cameraHeight, ray, sun, sunlight);
         color = sky.inscatter + diskLight * (2.8 * disk) * sky.transmittance;
+
+        // BOTW midday multi-scattering sky dome lift: bright cerulean mid-sky grading
+        // cleanly into airy pale icy-cyan at the horizon while preserving sunset/night physics.
+        float daylightFactor = smoothstep(0.05, 0.35, sun.y) *
+            clamp(max(sunlight.r, max(sunlight.g, sunlight.b)) * 0.55, 0.0, 1.0);
+        if (daylightFactor > 0.0) {
+            float elev = clamp(ray.y, 0.0, 1.0);
+            vec3 botwHorizon = vec3(0.56, 0.85, 0.92);
+            vec3 botwMidSky  = vec3(0.36, 0.65, 0.84);
+            vec3 botwZenith  = vec3(0.20, 0.50, 0.80);
+            vec3 botwDome = mix(botwHorizon, botwMidSky, smoothstep(0.0, 0.15, elev));
+            botwDome = mix(botwDome, botwZenith, smoothstep(0.14, 0.68, elev));
+            float sunHalo = pow(max(sunCosine, 0.0), 6.0) * 0.10 + pow(max(sunCosine, 0.0), 28.0) * 0.16;
+            botwDome += vec3(1.0, 0.98, 0.92) * sunHalo;
+            color = mix(color, botwDome + diskLight * (2.2 * disk) * sky.transmittance, daylightFactor * 0.85);
+        }
     }
 
     color = compositeSkyClouds(color, ray, sun, sunlight);

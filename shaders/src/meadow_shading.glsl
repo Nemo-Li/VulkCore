@@ -1,7 +1,7 @@
-// Fitted to shaded #465E31 and sunlit #98C063 from the BOTW reference.
-// The gains act on scene lights in linear space, with direct light added after visibility.
-const vec3 kMeadowAmbientGain = vec3(8.254, 3.897, 11.726);
-const vec3 kMeadowSunGain = vec3(17.818, 8.555, 24.398);
+// Calibrated to the sunlit BOTW Hyrule Field reference: layered spring green with warm sunlit
+// crests, rich cool jade shaded sides, and luminous near-to-far pastel meadow progression.
+const vec3 kMeadowAmbientGain = vec3(6.60, 3.65, 14.50);
+const vec3 kMeadowSunGain = vec3(15.20, 7.25, 24.50);
 
 vec3 meadowAlbedo(vec3 linearTint) {
     // The source includes very dark tints for healthy grass. Narrow their luminance
@@ -12,10 +12,10 @@ vec3 meadowAlbedo(vec3 linearTint) {
 }
 
 float meadowDiffuse(float facing) {
-    float ramp = smoothstep(-0.22, 0.84, facing);
-    // Soft painterly cel-ramp: separates sunlit and shaded clump hemispheres without aliasing.
-    float painted = mix(ramp, smoothstep(0.18, 0.72, ramp), 0.35);
-    return mix(0.22, 0.86, painted);
+    float ramp = smoothstep(-0.30, 0.86, facing);
+    // Expressive BOTW painterly cel-ramp separating sunlit and shaded grass hemispheres clearly.
+    float painted = mix(ramp, smoothstep(0.14, 0.72, ramp), 0.38);
+    return mix(0.24, 0.96, painted);
 }
 
 float meadowHash21(vec2 p) {
@@ -42,12 +42,12 @@ float meadowValueNoise(vec2 p) {
 // shared across LOD0, LOD1, and ground canopy for seamless Ghibli hillside color variation.
 vec3 meadowMacroTint(vec2 worldXZ) {
     const mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-    float n1 = meadowValueNoise(worldXZ / 26.0);
-    float n2 = meadowValueNoise((rot * worldXZ) / 64.0 + vec2(13.7, -9.2));
-    float patchField = clamp(n1 * 0.55 + n2 * 0.45, 0.0, 1.0);
-    vec3 deepCool = vec3(0.83, 0.95, 1.07);
-    vec3 lushMid = vec3(0.98, 1.02, 0.98);
-    vec3 warmGold = vec3(1.11, 1.04, 0.84);
+    float n1 = meadowValueNoise(worldXZ / 18.0);
+    float n2 = meadowValueNoise((rot * worldXZ) / 48.0 + vec2(13.7, -9.2));
+    float patchField = clamp(n1 * 0.56 + n2 * 0.44, 0.0, 1.0);
+    vec3 deepCool = vec3(0.85, 0.97, 1.09);
+    vec3 lushMid = vec3(0.99, 1.01, 0.98);
+    vec3 warmGold = vec3(1.13, 1.05, 0.85);
     float lowT = smoothstep(0.18, 0.52, patchField);
     float highT = smoothstep(0.48, 0.84, patchField);
     return mix(mix(deepCool, lushMid, lowT), warmGold, highT);
@@ -62,20 +62,21 @@ vec3 meadowGroundBrushwork(vec2 worldXZ, float farBlend) {
     float fineStroke = meadowValueNoise(aligned * vec2(1.0 / 1.05, 1.0 / 0.48) + vec2(-11.3, 3.8));
     float fineWeight = 1.0 - smoothstep(0.05, 0.65, farBlend);
     float brush = mix(mediumStroke, mediumStroke * 0.62 + fineStroke * 0.38, fineWeight);
-    float contrast = mix(1.0, 0.68, clamp(farBlend, 0.0, 1.0));
+    float contrast = mix(0.88, 0.52, clamp(farBlend, 0.0, 1.0));
     float signedBrush = (brush - 0.5) * 2.0 * contrast;
-    return mix(vec3(0.87, 0.94, 1.02), vec3(1.12, 1.07, 0.92), 0.5 + 0.5 * signedBrush);
+    return mix(vec3(0.88, 0.95, 1.04), vec3(1.11, 1.06, 0.92), 0.5 + 0.5 * signedBrush);
 }
 
 vec3 meadowLighting(vec3 ambient, vec3 directSun, vec3 pointLight, float sunVis, float contactShadow) {
     // Shift ambient sky fill gently toward clear cool cyan-teal inside cast and cloud
     // shadows while keeping sunlit regions clean and vibrant.
     float shade = 1.0 - clamp(sunVis, 0.0, 1.0);
-    vec3 coolShadowTint = mix(vec3(1.0), vec3(0.72, 1.03, 1.40), shade);
-    // Ground ambient fill up to ~26% inside near contact shadows (tree roots, rocks, feet)
-    // while keeping shaded foliage crisp and cool-cyan instead of muddy gray.
-    vec3 contactTint = mix(vec3(1.0), vec3(0.68, 0.76, 0.84), clamp(contactShadow, 0.0, 1.0));
-    return ambient * kMeadowAmbientGain * coolShadowTint * contactTint + directSun * kMeadowSunGain + pointLight;
+    // Cool jade-cyan sky fill in shaded regions vs crisp warm spring sunlit highlight.
+    vec3 coolShadowTint = mix(vec3(0.94, 1.00, 1.06), vec3(0.62, 0.98, 1.40), shade);
+    vec3 contactTint = mix(vec3(1.0), vec3(0.64, 0.76, 0.80), clamp(contactShadow, 0.0, 1.0));
+    vec3 sunTint = vec3(1.02, 1.00, 0.96);
+    return ambient * kMeadowAmbientGain * coolShadowTint * contactTint +
+        directSun * kMeadowSunGain * sunTint + pointLight;
 }
 
 vec3 meadowLighting(vec3 ambient, vec3 directSun, vec3 pointLight, float sunVis) {
@@ -105,7 +106,20 @@ float meadowWindGust(vec2 worldXZ, float time) {
 
 vec3 meadowWindWaveTint(float windGust, float heightFactor, float sunVis) {
     float mask = clamp(heightFactor * sunVis, 0.0, 1.0);
-    // Deeper cool-emerald wind troughs vs warm golden-chartreuse sunlit gust crests.
-    vec3 waveTint = mix(vec3(0.86, 0.92, 1.01), vec3(1.38, 1.24, 0.84), clamp(windGust, 0.0, 1.0));
+    // Deeper cool-emerald wind troughs vs warm luminous pale-chartreuse sunlit gust crests.
+    vec3 waveTint = mix(vec3(0.88, 0.95, 1.05), vec3(1.16, 1.11, 1.02), clamp(windGust, 0.0, 1.0));
     return mix(vec3(1.0), waveTint, mask);
+}
+
+// Authentic BOTW near-to-far meadow depth progression:
+// vibrant layered spring green near -> soft pastel mid -> luminous pale cream-mint far meadow
+// while preserving cool sage-teal shading on back-lit / shadowed distant slopes.
+vec3 meadowPastelLift(vec3 color, float worldDistance, float sunVis) {
+    float midLift = smoothstep(8.0, 44.0, worldDistance) * 0.30;
+    float farLift = smoothstep(32.0, 115.0, worldDistance) * 0.38;
+    float totalLift = clamp(midLift + farLift, 0.0, 0.64);
+    vec3 sunlitPastel = vec3(0.50, 0.72, 0.34);
+    vec3 shadedPastel = vec3(0.24, 0.46, 0.44);
+    vec3 target = mix(shadedPastel, sunlitPastel, clamp(sunVis, 0.0, 1.0));
+    return mix(color, target, totalLift);
 }

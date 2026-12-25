@@ -260,12 +260,12 @@ GrassCoverage::Cell GrassCoverage::buildCell(
             const glm::vec3 root(point.x, *ground, point.y);
             const float yaw = hash01(seed + 5u) * 2.0f * kPi;
             if (bladeMesh) {
-                constexpr int blades = 14;
+                constexpr int blades = 24;
                 for (int blade = 0; blade < blades; ++blade) {
                     const auto bladeSeed = hashBits(seed + static_cast<std::uint32_t>(blade + 1));
                     const float angle = yaw + kGoldenAngle * static_cast<float>(blade);
-                    const float radius = 0.34f * std::sqrt(static_cast<float>(blade) / blades) *
-                        std::lerp(0.78f, 1.18f, hash01(bladeSeed + 6u));
+                    const float radius = 0.36f * std::sqrt(static_cast<float>(blade) / blades) *
+                        std::lerp(0.76f, 1.18f, hash01(bladeSeed + 6u));
                     const glm::vec2 offset = glm::vec2(std::cos(angle), std::sin(angle)) * radius;
                     const glm::vec2 bladePoint = point + offset;
                     if (terrain.roadContains(bladePoint) || !coverMask_.contains(bladePoint)) continue;
@@ -276,16 +276,17 @@ GrassCoverage::Cell GrassCoverage::buildCell(
                     const auto water = terrain.waterHeightAtWorld(bladePoint);
                     if (water && *water > *bladeGround + 0.02f) continue;
                     const float bladeHeight = bladeMap->height * kMappedGrassHeight * slopeScale;
-                    const float bladeYaw = angle + std::lerp(-0.85f, 0.85f, hash01(bladeSeed + 5u));
+                    const float bladeYaw = angle + std::lerp(-0.95f, 0.95f, hash01(bladeSeed + 5u));
                     const float variation = hash01(bladeSeed + 9u);
-                    const glm::ivec2 clumpCell(glm::floor(bladePoint / 1.8f));
-                    const float clumpHeightScale = std::lerp(0.88f, 1.14f,
+                    const glm::ivec2 clumpCell(glm::floor(bladePoint / 1.6f));
+                    const float clumpHeightScale = std::lerp(0.84f, 1.16f,
                         gridHash01(clumpCell.x, clumpCell.y, 0x3C6EF372u));
-                    float heightScale = std::lerp(0.90f, 1.10f, hash01(bladeSeed + 1u)) * clumpHeightScale;
+                    // Multi-tiered botanical height layering: shorter under-blades + medium body + arching tips.
+                    float heightScale = std::lerp(0.66f, 1.18f, hash01(bladeSeed + 1u)) * clumpHeightScale;
                     float widthSeed = hash01(bladeSeed + 2u);
-                    if (bladeMap->height >= 0.35f && hash01(bladeSeed + 10u) < 0.045f) {
-                        heightScale *= std::lerp(1.45f, 1.78f, hash01(bladeSeed + 11u));
-                        widthSeed *= 0.45f;
+                    if (bladeMap->height >= 0.35f && hash01(bladeSeed + 10u) < 0.05f) {
+                        heightScale *= std::lerp(1.20f, 1.42f, hash01(bladeSeed + 11u));
+                        widthSeed *= 0.62f;
                     }
                     append({bladePoint.x, *bladeGround, bladePoint.y}, normal,
                            bladeHeight * heightScale, widthSeed, bladeYaw,

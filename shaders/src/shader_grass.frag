@@ -43,9 +43,9 @@ float playerFootContactFactor(vec3 worldPos) {
     if (ubo.playerPosition.w <= 0.5) return 0.0;
     float sceneScale = max(abs(ubo.cameraPosition.w), 1e-8);
     vec3 deltaWorld = (worldPos - ubo.playerPosition.xyz) / sceneScale;
-    float radial = 1.0 - smoothstep(0.18, 0.88, length(deltaWorld.xz));
-    float vertical = 1.0 - smoothstep(0.35, 1.35, abs(deltaWorld.y));
-    return radial * vertical * 0.82;
+    float radial = 1.0 - smoothstep(0.18, 0.85, length(deltaWorld.xz));
+    float vertical = 1.0 - smoothstep(0.32, 1.25, abs(deltaWorld.y));
+    return radial * vertical * 0.58;
 }
 
 vec3 yellowFlower(vec2 uv) {
@@ -164,10 +164,13 @@ void main() {
         );
         sunlight *= sunVis * mix(1.0, 0.76, footContact);
         vec3 pointLight = effectPointLighting(fragWorldPosition, normal);
-        float diffuse = meadowDiffuse(facing) + rim * 0.28;
+        vec3 bladeNormal = nearBlade ? normalize(mix(normal, gl_FrontFacing ? normal : -normal, 0.42)) : normal;
+        float bladeFacing = dot(bladeNormal, lightDirection);
+        float sunFaceMask = smoothstep(-0.35, 0.55, bladeFacing) * sunVis;
+        float diffuse = meadowDiffuse(bladeFacing) + rim * 0.32;
         vec3 halfDirection = normalize(lightDirection + viewDirection);
         float specularMask = texture(grassSpecular, vec2(billboard ? 0.5 : uv.x, uv.y)).r;
-        float specular = specularMask * pow(max(dot(normal, halfDirection), 0.0), 28.0) * 0.052;
+        float specular = specularMask * pow(max(dot(bladeNormal, halfDirection), 0.0), 22.0) * 0.085 * smoothstep(0.25, 0.95, bladeHeight);
         vec3 color;
         if (fragMapColor.a > 0.0) {
             // The root uses the calibrated linear map tint. Texture contrast fades
@@ -176,29 +179,48 @@ void main() {
             const float billboardMeanLuminance = 0.06509;
             float referenceLuminance = billboard ? billboardMeanLuminance : bladeMeanLuminance;
             float relativeLuminance = dot(albedo, vec3(0.2126, 0.7152, 0.0722)) / referenceLuminance;
-            float textureContrast = 0.60 * smoothstep(0.0, 0.65, bladeHeight) * mix(0.45, 1.0, edgeStabilize);
+            float textureContrast = 0.34 * smoothstep(0.0, 0.65, bladeHeight) * mix(0.45, 1.0, edgeStabilize);
             vec3 macroTint = meadowMacroTint(daylightWorldPosition(fragWorldPosition).xz);
             vec3 rootAlbedo = meadowAlbedo(fragMapColor.rgb) * material.baseColor.rgb * macroTint;
             float verticalWeight = billboard ? (1.0 - fragCanopyBlend) : 1.0;
-            vec3 rootAo = mix(vec3(0.50, 0.64, 0.77), vec3(1.0), smoothstep(0.0, 0.48, bladeHeight));
-            vec3 tipTint = mix(vec3(1.0), vec3(1.11, 1.05, 0.84),
-                smoothstep(0.48, 1.0, bladeHeight) * (0.40 + 0.60 * sunVis));
-            vec3 clumpColor = mix(vec3(0.93, 0.99, 1.05), vec3(1.07, 1.02, 0.90), fragClumpTint);
-            float clumpWeight = billboard ? (0.45 * verticalWeight) : 1.0;
-            vec3 bladeColorMod = mix(vec3(1.0), rootAo * tipTint, verticalWeight) *
-                mix(vec3(1.0), clumpColor, clumpWeight);
-            float sssDir = pow(clamp(dot(viewDirection, -lightDirection + normal * 0.35), 0.0, 1.0), 3.0);
-            float sssMask = (sssDir * 0.70 + 0.10) * smoothstep(0.18, 1.0, bladeHeight) * sunVis * verticalWeight;
+
+            // Rich botanical root-to-tip gradient:
+            // deep cool emerald base -> vibrant spring mid -> warm sunlit chartreuse tips (or cool jade in shade).
+            vec3 rootGrad = mix(vec3(0.46, 0.66, 0.58), vec3(1.0), smoothstep(0.0, 0.56, bladeHeight));
+            vec3 sunlitTip = vec3(1.16, 1.09, 0.96);
+            vec3 shadedTip = vec3(0.90, 1.03, 1.18);
+            vec3 tipTint = mix(vec3(1.0), mix(shadedTip, sunlitTip, sunFaceMask),
+                smoothstep(0.28, 1.0, bladeHeight));
+
+            // Distinct sunlit-side vs shaded-side hue shift across each clump and blade.
+            vec3 faceHueTint = mix(vec3(0.74, 0.96, 1.18), vec3(1.05, 1.01, 0.96), sunFaceMask);
+            vec3 clumpColor = mix(vec3(0.88, 0.97, 1.08), vec3(1.09, 1.04, 0.91), fragClumpTint);
+            vec3 bladeVarTint = mix(vec3(0.94, 0.98, 1.03), vec3(1.06, 1.02, 0.95), variation);
+            float clumpWeight = billboard ? (0.48 * verticalWeight) : 0.92;
+            vec3 bladeColorMod = mix(vec3(1.0), rootGrad * tipTint * faceHueTint, verticalWeight) *
+                mix(vec3(1.0), clumpColor * bladeVarTint, clumpWeight);
+
+            // Warm yellow-green subsurface translucency when backlit or grazed by sunlight on upper tips.
+            float sssDir = pow(clamp(dot(viewDirection, -lightDirection + normal * 0.35), 0.0, 1.0), 2.5);
+            float backFaceBoost = gl_FrontFacing ? 1.0 : 1.45;
+            float sssMask = (sssDir * 0.82 + 0.16) * smoothstep(0.20, 1.0, bladeHeight) *
+                sunVis * verticalWeight * backFaceBoost;
             vec3 directSun = sunlight * (diffuse + specular) +
-                sunlight * vec3(1.28, 1.14, 0.55) * (sssMask * 0.22);
-            vec3 lighting = meadowLighting(ambient, directSun, pointLight, sunVis, contactShadow);
+                sunlight * vec3(1.16, 1.12, 0.86) * (sssMask * 0.24);
+            vec3 lighting = meadowLighting(ambient, directSun, pointLight, sunVis * mix(0.68, 1.0, sunFaceMask), contactShadow);
             float windHeight = smoothstep(0.14, 0.85, bladeHeight);
             color = rootAlbedo * bladeColorMod * mix(1.0, relativeLuminance, textureContrast) * lighting;
             color *= meadowWindWaveTint(fragWindGust, windHeight, sunVis);
+            float viewDistWorld = length(viewRay) / max(abs(ubo.cameraPosition.w), 1e-8);
+            color = meadowPastelLift(color, viewDistWorld, sunVis * mix(0.65, 1.0, sunFaceMask));
             if (billboard) {
-                float canopyDiffuse = meadowDiffuse(dot(groundFacingNormal, lightDirection));
-                vec3 canopyColor = rootAlbedo * meadowLighting(ambient, sunlight * canopyDiffuse, pointLight, sunVis, contactShadow);
+                float groundFacing = dot(groundFacingNormal, lightDirection);
+                float canopyDiffuse = meadowDiffuse(groundFacing);
+                float canopySunFace = smoothstep(-0.30, 0.60, groundFacing) * sunVis;
+                vec3 canopyColor = rootAlbedo * meadowLighting(ambient, sunlight * canopyDiffuse, pointLight,
+                    sunVis * mix(0.72, 1.0, canopySunFace), contactShadow);
                 canopyColor *= meadowWindWaveTint(fragWindGust, 0.72, sunVis);
+                canopyColor = meadowPastelLift(canopyColor, viewDistWorld, canopySunFace);
                 color = mix(color, canopyColor, fragCanopyBlend);
             }
         } else {
