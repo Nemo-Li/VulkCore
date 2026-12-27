@@ -14,6 +14,8 @@ class DesktopEditor : public EditorSession {
     friend class Renderer;
 public:
     DesktopEditor(Renderer& backend, SceneSession& session) : backend_(backend), session_(session) {}
+    void selectResource(const std::filesystem::path& path);
+    bool resourcePreviewVisible() const;
     void initializeResourceBrowser(const std::filesystem::path& root);
     void queueEditorDrop(std::vector<std::filesystem::path> paths, double x, double y);
     void queueSceneOpen(const std::filesystem::path& path);

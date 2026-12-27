@@ -401,8 +401,9 @@ void Renderer::recordCommandBuffer(
     VkCommandBuffer commandBuffer,
     uint32_t imageIndex,
     bool captureScreenshot,
-    const std::optional<glm::mat4>& clipFromScene
+    const RenderPacket& packet
 ) {
+    const auto& clipFromScene = packet.clipFromScene;
     VkCommandBufferBeginInfo beginInfo{};
     beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
@@ -410,7 +411,7 @@ void Renderer::recordCommandBuffer(
     }
 
     const VkExtent2D extent = swapChain_->extent();
-    if (sceneLoad_) {
+    if (packet.loading) {
         // The live scene can be between GPU rebuild steps. Draw only the
         // loading UI and reuse the usual attachment/layout transitions.
         std::array<VkClearValue, 2> clearValues{};
@@ -441,7 +442,7 @@ void Renderer::recordCommandBuffer(
     }
 
     std::uint32_t uniformOffset = 0;
-    const uint32_t materialCount = static_cast<uint32_t>(document_.mesh.materials.size());
+    const uint32_t materialCount = static_cast<uint32_t>(packet.materials.size());
 
     VkViewport viewport{};
     viewport.width = static_cast<float>(extent.width);
@@ -461,119 +462,13 @@ void Renderer::recordCommandBuffer(
         vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
     };
 
-    struct DrawItem {
-        const MeshPart* part;
-        std::uint32_t materialIndex;
-        std::optional<GrassLod> grassLod;
-        const ForestInstance* tree = nullptr;
-        std::size_t lod = 0;
-    };
-    std::vector<DrawItem> opaque;
-    std::vector<DrawItem> transparent;
-    std::vector<DrawItem> casters;
-    bool needsOpaqueSnapshot = realtimeNeedsOpaqueSnapshot();
-    const bool grassGroundCoverEnabled = terrainGrass_.groundCover && isSceneNodeRenderEnabled(kGrassSceneNodeId);
-    // Fade billboards from 45° to 60° below the horizon and skip their draw past the cutoff.
-    const float grassBillboardVisibility = 1.0f - glm::smoothstep(
-        glm::sin(glm::radians(45.0f)), glm::sin(glm::radians(60.0f)), -cameraForward_.y
-    );
-    std::array<bool, kGrassLodSlotCount> activeGrassLods{};
-    terrainDrawCandidates_ = 0;
-    terrainDrawCulled_ = 0;
-    for (const MeshPart& part : document_.mesh.parts) {
-        const auto grassLod = grassLodForLayer(part.nodeId - kGrassLodNodeBase);
-        if (grassLod == GrassLod::CrossCard && grassBillboardVisibility <= 0.0f) continue;
-        if ((!grassLod && part.indexCount == 0) || !isSceneNodeRenderEnabled(part.nodeId)) continue;
-        if (grassLod && (grassCoverage_.ranges().empty() || !grassIndexBuffer_ ||
-            !grassFrameBuffers_[currentFrame_].source ||
-            (isGrassVegetation(*grassLod) && !terrainGrass_.bladeAlbedo) ||
-            (*grassLod == GrassLod::TerrainDetail && !terrainGrass_.details))) continue;
-        const std::uint32_t index = materialIndexForPart(part);
-        if (index >= materialCount || index >= materialTextures_.size()) continue;
-        const MaterialData& material = document_.mesh.materials[index];
-        if (material.shaderConfiguration.shader(ShaderStage::Vertex).starts_with("shader_grass")
-            != grassLod.has_value()) continue;
-        if (part.nodeId == kTerrainRoadSceneNodeId) {
-#ifdef VULKCORE_DESKTOP_EDITOR
-            if (terrainScene_ && terrainScene_->hasRoadMesh()) continue;
-#endif
-        }
-        const bool waterShader = isWaterShaderConfiguration(material.shaderConfiguration);
-        if (!kWaterRenderingEnabled && waterShader) continue;
-        if (material.transitionOpacity && transitionSettings_.enabled &&
-            (transitionPlayer_.progress < material.transitionVisibleFrom ||
-             transitionPlayer_.progress > material.transitionVisibleUntil)) continue;
-        // The light sees off-camera geometry that can still occlude visible surfaces.
-        // Skip dense vegetation and decorative ground cards in the shadow cascades.
-        if (sunShadowsActive_ && part.nodeId != kSunSceneNodeId && part.nodeId != kTerrainRoadSceneNodeId &&
-            (!grassLod || (*grassLod != GrassLod::TerrainDetail && !isGrassVegetation(*grassLod)))) {
-            casters.push_back({&part, index, grassLod});
-        }
-        if (const auto& bounds = part.terrainBounds) {
-            ++terrainDrawCandidates_;
-            // The terrain shader applies the same transform as the CPU test.
-            // Other geometry stages may displace vertices beyond these bounds.
-            const auto& shaders = material.shaderConfiguration;
-            if (terrainFrustumCullingEnabled_ && clipFromScene &&
-                shaders.shader(ShaderStage::Vertex) == "shader_terrain.vert" &&
-                shaders.shader(ShaderStage::TessellationControl).empty() &&
-                shaders.shader(ShaderStage::TessellationEvaluation).empty() &&
-                shaders.shader(ShaderStage::Geometry).empty() &&
-                isOutsideVulkanFrustum(
-                    *clipFromScene * transformForSceneNode(part.nodeId),
-                    bounds->minimum,
-                    bounds->maximum
-                )) {
-                ++terrainDrawCulled_;
-                continue;
-            }
-        }
-        const bool readsOpaque = material.samplesOpaqueScene || waterShader;
-        needsOpaqueSnapshot |= readsOpaque;
-        auto& queue = readsOpaque || isTransparentMaterial(material) ? transparent : opaque;
-        queue.push_back({&part, index, grassLod});
-        if (grassLod && transformForSceneNode(part.nodeId) == glm::mat4(1.0f)) {
-            const auto slot = static_cast<std::size_t>(*grassLod);
-            if (slot < kGrassLodSlotCount) activeGrassLods[slot] = true;
-        }
-    }
-    if (!forestInstances_.empty() || !placementInstances_.empty()) {
-        const auto worldEye = cameraPosition_ / modelScale_ + modelCenter_;
-        std::array<unsigned, 3> forestLodCounts{};
-        std::array<unsigned, 3> placementLodCounts{};
-        const auto queueInstance = [&](const ForestInstance& tree, auto& lodCounts, bool placed) {
-            const auto& model = forestModels_[tree.modelIndex];
-            const bool visible = !clipFromScene || !isOutsideVulkanFrustum(*clipFromScene * tree.transform,
-                model.bounds.minimum, model.bounds.maximum);
-            const auto center = placed ? (model.bounds.minimum + model.bounds.maximum) * 0.5f : glm::vec3(0.0f);
-            const float distance = glm::distance(worldEye, glm::vec3(tree.transform * glm::vec4(center, 1.0f)));
-            const std::size_t lod = tree.fixedLod.value_or(
-                distance < kForestLod1Distance ? 0 : distance < kForestLod2Distance ? 1 : 2);
-            if (visible) ++lodCounts[lod];
-            for (const auto& part : model.parts) {
-                const auto materialIndex = part.materialIndex;
-                if (materialIndex >= materialCount || materialIndex >= materialTextures_.size()) continue;
-                const DrawItem item{&part, materialIndex, std::nullopt, &tree, lod};
-                if (visible) {
-                    auto& queue = isTransparentMaterial(document_.mesh.materials[materialIndex]) ? transparent : opaque;
-                    queue.push_back(item);
-                }
-                if (sunShadowsActive_) casters.push_back(item);
-            }
-        };
-        for (const auto& tree : forestInstances_) queueInstance(tree, forestLodCounts, false);
-        for (const auto& instance : placementInstances_) queueInstance(instance, placementLodCounts, true);
-        if (captureScreenshot && !fixedFrameOutput_.empty()) {
-            if (!forestInstances_.empty()) {
-                std::cerr << "Visible SBFRES trees by LOD: " << forestLodCounts[0] << ", "
-                          << forestLodCounts[1] << ", " << forestLodCounts[2] << '\n';
-            }
-            if (!placementInstances_.empty()) {
-                std::cerr << "Visible placed models by LOD: " << placementLodCounts[0] << ", "
-                          << placementLodCounts[1] << ", " << placementLodCounts[2] << '\n';
-            }
-        }
-    }
+    const auto& opaque = packet.opaque;
+    const auto& transparent = packet.transparent;
+    const auto& casters = packet.casters;
+    const bool needsOpaqueSnapshot = packet.needsOpaqueSnapshot;
+    const bool grassGroundCoverEnabled = packet.grassGroundCoverEnabled;
+    const float grassBillboardVisibility = packet.grassBillboardVisibility;
+    const auto& activeGrassLods = packet.activeGrassLods;
 
     auto& grassFrame = grassFrameBuffers_[currentFrame_];
     const bool hasGrassInstances = grassFrame.totalInstances > 0 && grassFrame.source != nullptr;
@@ -583,14 +478,14 @@ void Renderer::recordCommandBuffer(
     const bool grassComputeActive = grassComputeEnabled_ && hasGrassInstances &&
         grassFrame.compacted != nullptr && grassFrame.indirect != nullptr &&
         grassFrame.cullUniform != nullptr && grassFrame.cullDescriptorSet != VK_NULL_HANDLE &&
-        grassFrame.lodSpansContiguous && lastFrameCamera_.valid && anyActiveGrassLod;
+        grassFrame.lodSpansContiguous && clipFromScene.has_value() && anyActiveGrassLod;
     std::uint32_t grassIndirectDrawCalls = 0;
 
     VkPipeline boundPipeline = VK_NULL_HANDLE;
     VkDescriptorSet boundSet = VK_NULL_HANDLE;
     const auto drawPlayerAfterimages = [&](bool hdr) {
         const auto& buffer = playerAfterimageBuffers_[currentFrame_];
-        if (!buffer || std::none_of(playerAfterimages_.begin(), playerAfterimages_.end(), [](const auto& ghost) {
+        if (!buffer || std::none_of(packet.afterimages.begin(), packet.afterimages.end(), [](const auto& ghost) {
             return ghost.age < kDashAfterimageFade;
         })) return;
 
@@ -610,7 +505,7 @@ void Renderer::recordCommandBuffer(
             pipelineLayout_, 0, 1, &set, 1, &uniformOffset);
         const VkBuffer vertices = buffer->handle();
         VkDeviceSize offset = 0;
-        for (const PlayerAfterimage& ghost : playerAfterimages_) {
+        for (const PlayerAfterimage& ghost : packet.afterimages) {
             if (ghost.age >= kDashAfterimageFade) continue;
             vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vertices, &offset);
             MaterialPushConstants constants{};
@@ -632,23 +527,22 @@ void Renderer::recordCommandBuffer(
     };
 
     const auto drawPart = [&](const DrawItem& item, bool hdr, int cascade = -1) {
-        const MeshPart& part = *item.part;
         const bool shadow = cascade >= 0;
         const std::uint32_t materialIndex = item.materialIndex;
-        const MaterialData& material = document_.mesh.materials[materialIndex];
+        const MaterialData& material = packet.materials[materialIndex];
         const auto& shaders = material.shaderConfiguration;
-        const glm::mat4 nodeTransform = item.tree ? item.tree->transform : transformForSceneNode(part.nodeId);
+        const auto& nodeTransform = item.transform;
         if (shadow && item.tree) {
-            const auto& bounds = forestModels_[item.tree->modelIndex].bounds;
+            const auto& bounds = *item.bounds;
             if (isOutsideVulkanFrustum(sunShadowClipFromWorld_[cascade] * nodeTransform,
                 bounds.minimum, bounds.maximum)) return;
         }
-        if (shadow && part.terrainBounds && shaders.shader(ShaderStage::Vertex) == "shader_terrain.vert" &&
+        if (shadow && !item.tree && item.bounds && shaders.shader(ShaderStage::Vertex) == "shader_terrain.vert" &&
             shaders.shader(ShaderStage::TessellationControl).empty() &&
             shaders.shader(ShaderStage::TessellationEvaluation).empty() &&
             shaders.shader(ShaderStage::Geometry).empty() && isOutsideVulkanFrustum(
                 sunShadowClipFromWorld_[cascade] * nodeTransform,
-                part.terrainBounds->minimum, part.terrainBounds->maximum)) return;
+                item.bounds->minimum, item.bounds->maximum)) return;
         const VkDescriptorSet set = descriptorSets_[currentFrame_ * materialCount + materialIndex];
         if (set != boundSet) {
             vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -663,13 +557,13 @@ void Renderer::recordCommandBuffer(
             (materialTextures_[materialIndex] != nullptr ? 1u : 0u) |
             (normalTextures_[materialIndex] != nullptr ? 2u : 0u) |
             (specularTextures_[materialIndex] != nullptr ? 4u : 0u);
-        if (part.nodeId >= kWaterChunkNodeBase && part.nodeId < kGrassSceneNodeId) {
+        if (item.nodeId >= kWaterChunkNodeBase && item.nodeId < kGrassSceneNodeId) {
             materialPushConstants.textureFlags |= kTerrainWaterFlag;
         }
         materialPushConstants.metallic = material.metallic;
         materialPushConstants.roughness = material.roughness;
-        materialPushConstants.opacity = material.transitionOpacity && transitionSettings_.enabled
-            ? material.opacity * transitionPlayer_.progress : material.opacity;
+        materialPushConstants.opacity = material.transitionOpacity && packet.transitionEnabled
+            ? material.opacity * packet.transitionProgress : material.opacity;
         const WaterShaderSettings& waterSettings = material.waterShaderSettings;
         materialPushConstants.waterFlow = glm::vec4(
             waterSettings.flowDirection,
@@ -705,25 +599,25 @@ void Renderer::recordCommandBuffer(
             materialPushConstants.waterFlow = grassFadeDistances(GrassLod::CrossCard);
             materialPushConstants.waterSurface = glm::vec4(
                 grassGroundCoverEnabled ? 1.0f : 0.0f,
-                static_cast<float>(terrainRoadMaterialLayers_.x),
-                static_cast<float>(terrainRoadMaterialLayers_.y),
-                static_cast<float>(terrainRoadMaterialLayers_.z)
+                static_cast<float>(packet.roadLayers.x),
+                static_cast<float>(packet.roadLayers.y),
+                static_cast<float>(packet.roadLayers.z)
             );
-            materialPushConstants.metallic = ochreDirtRatio_;
+            materialPushConstants.metallic = packet.ochreDirtRatio;
         }
         if (item.grassLod) {
             materialPushConstants.waterFlow = grassFadeDistances(*item.grassLod);
-            materialPushConstants.metallic = ochreDirtRatio_;
-            materialPushConstants.waterSurface.x = isGrassVegetation(*item.grassLod) ? grassHeightScale_ : 1.0f;
+            materialPushConstants.metallic = packet.ochreDirtRatio;
+            materialPushConstants.waterSurface.x = isGrassVegetation(*item.grassLod) ? packet.grassHeightScale : 1.0f;
             materialPushConstants.waterSurface.w = static_cast<float>(*item.grassLod);
             if (*item.grassLod == GrassLod::CrossCard) {
                 materialPushConstants.waterSurface.y = kGrassCardMinWidth;
                 materialPushConstants.waterSurface.z = grassBillboardVisibility;
             } else if (*item.grassLod == GrassLod::NearMesh) {
                 // LOD0 has no fade-in, so reuse the first component for the growth noise frequency.
-                materialPushConstants.waterFlow.x = 1.0f / grassGrowth_.noiseSize;
-                materialPushConstants.waterSurface.y = glm::radians(grassGrowth_.minimumTilt);
-                materialPushConstants.waterSurface.z = glm::radians(grassGrowth_.maximumTilt);
+                materialPushConstants.waterFlow.x = 1.0f / packet.grassGrowth.noiseSize;
+                materialPushConstants.waterSurface.y = glm::radians(packet.grassGrowth.minimumTilt);
+                materialPushConstants.waterSurface.z = glm::radians(packet.grassGrowth.maximumTilt);
             }
         }
         if (shadow) {
@@ -752,7 +646,7 @@ void Renderer::recordCommandBuffer(
                 boundPipeline = pipeline;
             }
             if (!item.grassLod) {
-                const auto range = part.indexRange(item.lod);
+                const auto range = item.indices;
                 vkCmdDrawIndexed(commandBuffer, range.indexCount, 1, range.firstIndex, 0, 0);
                 return;
             }
@@ -784,11 +678,11 @@ void Renderer::recordCommandBuffer(
                     : (clipFromScene ? std::optional(*clipFromScene * nodeTransform) : std::nullopt);
                 const bool cullCrossCardInner = !shadow && *item.grassLod == GrassLod::CrossCard &&
                     nodeTransform == glm::mat4(1.0f);
-                const glm::vec3 worldEye = cameraPosition_ / std::max(std::abs(modelScale_), 1e-6f) + modelCenter_;
+                const auto worldEye = packet.worldEye;
                 const float innerCullRadiusSq = materialPushConstants.waterFlow.x * materialPushConstants.waterFlow.x;
                 std::uint32_t first = 0;
                 std::uint32_t count = 0;
-                for (const auto& range : grassCoverage_.ranges()) {
+                for (const auto& range : packet.grassRanges) {
                     if (range.lod != *item.grassLod) continue;
                     if (cullCrossCardInner) {
                         const glm::vec3 farthest = glm::max(
@@ -799,7 +693,7 @@ void Renderer::recordCommandBuffer(
                     }
                     // Larger blades can reach past the baked instance bounds.
                     const float expansion = isGrassVegetation(*item.grassLod)
-                        ? 3.0f * std::max(0.0f, grassHeightScale_ - 1.0f) : 0.0f;
+                        ? 3.0f * std::max(0.0f, packet.grassHeightScale - 1.0f) : 0.0f;
                     if (clipFromGrass && isOutsideVulkanFrustum(*clipFromGrass,
                         range.minimum - glm::vec3(expansion),
                         range.maximum + glm::vec3(expansion))) continue;
@@ -828,7 +722,7 @@ void Renderer::recordCommandBuffer(
     const bool drawDaylight = skyboxEnabled_ && currentFrame_ < skyboxDescriptorSets_.size();
     // Preserve the draw order when an opaque material deliberately skips depth writes.
     const bool skyBeforeOpaque = drawDaylight && std::any_of(opaque.begin(), opaque.end(),
-        [&](const DrawItem& item) { return !document_.mesh.materials[item.materialIndex].depthWrite; });
+        [&](const DrawItem& item) { return !packet.materials[item.materialIndex].depthWrite; });
     const auto drawSky = [&](bool hdr) {
         vkCmdBindPipeline(
             commandBuffer,
@@ -864,11 +758,11 @@ void Renderer::recordCommandBuffer(
     };
 
     const auto drawParticles = [&](bool hdr, bool shadow = false) {
-        if (!particleDrawRanges_.empty()) {
+        if (!packet.particles.empty()) {
             const VkBuffer particleBuffer = particleVertexBuffers_[currentFrame_]->handle();
             const VkDeviceSize particleOffset = 0;
             vkCmdBindVertexBuffers(commandBuffer, 0, 1, &particleBuffer, &particleOffset);
-            for (const ParticleDrawRange& range : particleDrawRanges_) {
+            for (const ParticleDrawRange& range : packet.particles) {
                 VkDescriptorSet particleDescriptorSet;
                 if (range.nodeId) {
                     const auto descriptorIt = particleDescriptorSets_.find(*range.nodeId);
@@ -943,16 +837,16 @@ void Renderer::recordCommandBuffer(
     if (grassComputeActive) {
         static_assert(kGrassCardMinWidth == 0.30f, "Keep shader_grass_cull.comp widthCoverage in sync with kGrassCardMinWidth");
         GrassCullUniforms cull{};
-        cull.model = lastFrameCamera_.model;
-        cull.view = lastFrameCamera_.view;
+        cull.model = packet.camera.model;
+        cull.view = packet.camera.view;
         cull.frustumPlanes = extractVulkanFrustumPlanes(
-            lastFrameCamera_.projection * lastFrameCamera_.view * lastFrameCamera_.model
+            packet.camera.projection * packet.camera.view * packet.camera.model
         );
-        cull.cameraPosition = lastFrameCamera_.cameraPosition;
+        cull.cameraPosition = packet.camera.cameraPosition;
         cull.screenParams = glm::vec4(
-            std::abs(lastFrameCamera_.projection[1][1]),
-            lastFrameCamera_.viewport.y,
-            grassHeightScale_,
+            std::abs(packet.camera.projection[1][1]),
+            packet.camera.viewport.y,
+            packet.grassHeightScale,
             grassBillboardVisibility
         );
         for (const auto lod : kGrassLods) {
@@ -1083,7 +977,7 @@ void Renderer::recordCommandBuffer(
         uniformOffset = 0;
     }
 #ifdef VULKCORE_DESKTOP_EDITOR
-    if (resourcePreview_.draw) recordResourcePreview(commandBuffer);
+    if (packet.preview) recordResourcePreview(commandBuffer, *packet.preview);
 #endif
     vkCmdBindVertexBuffers(commandBuffer, 0, 1, buffers, offsets);
     vkCmdBindIndexBuffer(commandBuffer, indexBuffer_->handle(), 0, VK_INDEX_TYPE_UINT32);
@@ -1095,22 +989,11 @@ void Renderer::recordCommandBuffer(
         ? 0u : postProcessEffect_;
     const bool directSdr = directSdrRenderPass_ && !needsOpaqueSnapshot && postProcessEffect == 0;
     if (!fixedFrameOutput_.empty()) {
-        std::cout << "Capture path=" << (hdr ? "hdr" : directSdr ? "direct-sdr" : "offscreen-sdr")
-                  << " snapshot=" << needsOpaqueSnapshot << " post=" << postProcessEffect
-                  << " nodes=" << simulation_.transforms.size() << " materials=" << materialCount
-                  << " warnings=" << sceneResourceWarnings_.size() << '\n';
-        for (const auto& [id, config] : document_.patrols) {
-            const auto state = simulation_.patrolStates.find(id);
-            const auto patrol = state == simulation_.patrolStates.end() ? PatrolState{} : state->second;
-            const auto transform = transformForSceneNode(id);
-            std::cout << "Patrol node=" << id << " distance=" << patrol.distance
-                      << " returning=" << patrol.returning << " matrix=";
-            for (int column = 0; column < 4; ++column)
-                for (int row = 0; row < 4; ++row) std::cout << ' ' << transform[column][row];
-            std::cout << '\n';
-        }
+        logCapture(hdr, directSdr, needsOpaqueSnapshot, postProcessEffect, materialCount);
+        std::cout << "Frame patches=" << packet.patches.size() << " particles=" << packet.particles.size()
+                  << " preview=" << (packet.preview ? packet.preview->draws.size() : 0) << '\n';
     }
-    const bool isTornadoPreview = document_.path.filename() == "tornado.scene";
+    const bool isTornadoPreview = packet.tornadoBackground;
     const glm::vec3 background = hdr ? hdrSettings.clearColor
         : (isTornadoPreview ? glm::vec3(0.0015f, 0.0025f, 0.0100f)
                             : glm::vec3(0.015f, 0.02f, 0.03f));
@@ -1233,8 +1116,7 @@ void Renderer::recordCommandBuffer(
         drawRealtimeEffects(commandBuffer, false);
     }
 
-    if (const auto* selection = !hdr && mode_ == Mode::ModelViewer ? selectedModelNode() : nullptr;
-        selection && selection->hasBounds) {
+    if (!hdr && !packet.boundingBox.empty()) {
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, boundingBoxPipeline_);
 
         const VkBuffer boundingBoxBuffer = boundingBoxVertexBuffers_[currentFrame_]->handle();
@@ -1261,7 +1143,7 @@ void Renderer::recordCommandBuffer(
             sizeof(MaterialPushConstants),
             &boundingBoxPushConstants
         );
-        vkCmdDraw(commandBuffer, static_cast<uint32_t>(boundingBoxVertices_.size()), 1, 0, 0);
+        vkCmdDraw(commandBuffer, static_cast<uint32_t>(packet.boundingBox.size()), 1, 0, 0);
     }
 
     ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), commandBuffer);
@@ -1340,6 +1222,10 @@ void Renderer::logGrassCullDiagnostics(std::uint32_t frameIndex) const {
 }
 
 void Renderer::captureTransitionFrame(float progress, float time, const std::filesystem::path& output) {
+    struct ResetCapture {
+        std::filesystem::path& output;
+        ~ResetCapture() { output.clear(); }
+    } reset{fixedFrameOutput_};
     fixedFrameOutput_ = output;
     ImGui::GetIO().IniFilename = nullptr;
     if (!swapChain_->supportsTransferSource()) {
@@ -1354,34 +1240,11 @@ void Renderer::captureTransitionFrame(float progress, float time, const std::fil
     }
 }
 
-bool Renderer::drawFrame() {
-#ifdef VULKCORE_DESKTOP_EDITOR
-    if (sceneLoad_) advanceSceneLoad();
-    else editor_.processCommands();
-#endif
-    if (auto request = sceneLoad_ ? std::nullopt : session_.takeRequest()) {
-        const auto& [action, path] = *request;
-        if (action == SceneChange::Close) {
-            clearSceneData();
-            toolUiVisible_ = true;
-            session_.markSaved();
-            editor_.sceneEditMode_ = false;
-            sceneStatus_.clear();
-            sceneStatusFailed_ = false;
-        }
-#ifdef VULKCORE_DESKTOP_EDITOR
-        else if (action == SceneChange::Open) {
-            loadingScenePath_ = path;
-            sceneLoad_ = std::make_unique<SceneLoadTask>(loadSceneSteps(path, true));
-        }
-#endif
-        else {
-            const auto before = document_.path;
-            const bool changed = action == SceneChange::Create ? createNewEmptyScene() : loadSceneResource(path);
-            if (changed || document_.path != before) session_.markSaved();
-        }
-    }
+std::optional<PresentStatus> Renderer::acquireFrame(FrameTicket& ticket) {
 #ifdef VULKCORE_OHOS
+    int width = 0, height = 0;
+    framebufferSize(context_->window(), &width, &height);
+    if (width <= 0 || height <= 0) return PresentStatus::Suspended;
     // Update the swapchain, scene targets and projection before drawing into a
     // changed XComponent, rather than presenting one frame at the old ratio.
     if (framebufferResized_) {
@@ -1399,24 +1262,26 @@ bool Renderer::drawFrame() {
         throw std::runtime_error("failed to wait for in-flight frame!");
     }
 
-    uint32_t imageIndex = 0;
     const VkResult acquireResult = vkAcquireNextImageKHR(
         context_->device(),
         swapChain_->handle(),
         UINT64_MAX,
         imageAvailableSemaphores_[currentFrame_],
         VK_NULL_HANDLE,
-        &imageIndex
+        &ticket.imageIndex
     );
 
     if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR) {
         recreateSwapChain();
-        return false;
+        return PresentStatus::OutOfDate;
     }
     if (acquireResult != VK_SUCCESS && acquireResult != VK_SUBOPTIMAL_KHR) {
         throw std::runtime_error("failed to acquire swap chain image!");
     }
+    return std::nullopt;
+}
 
+bool Renderer::prepareCapture() {
     const bool screenshotPressed = keyPressed(context_->window(), Key::Screenshot);
     const bool screenshotRequested = !fixedFrameOutput_.empty() ||
         std::exchange(screenshotFromToolbar_, false) || (screenshotPressed && !screenshotKeyDown_);
@@ -1437,94 +1302,67 @@ bool Renderer::drawFrame() {
             );
         }
     }
+    return captureScreenshot;
+}
 
-    std::optional<glm::mat4> clipFromScene;
-    if (sceneLoad_) {
-        buildSceneLoadingFrame();
-    } else {
-        const bool viewportHovered = buildImGuiFrame();
-        const auto now = std::chrono::steady_clock::now();
-        const float elapsedSeconds = std::chrono::duration<float>(now - startTime_).count();
-        // Loading duration must not move the player camera on the single capture frame.
-        const float particleDeltaSeconds = fixedFrameOutput_.empty()
-            ? std::clamp(elapsedSeconds - lastFrameElapsedSeconds_, 0.0f, 0.1f)
-            : std::min(transitionPlayer_.flowTime, 1.0f / 60.0f);
+void Renderer::uploadFrame(const RenderPacket& packet) {
+    uploadRoadIndex(packet);
+    uploadGrass(packet);
+    if (packet.clipFromScene) uniformBuffers_[currentFrame_]->upload(&packet.camera, sizeof(packet.camera));
 #ifdef VULKCORE_DESKTOP_EDITOR
-        if ((playerController_.active() || transitionSettings_.enabled) &&
-            (!toolUiVisible() || terrainEditorActive())) {
-            restoreSceneCamera();
-        }
-#endif
-        updatePlayerController(particleDeltaSeconds, viewportHovered);
-        if (playerController_.dashStarted()) {
-            // The previous render still contains the pose at the start of the dash.
-            capturePlayerAfterimage();
-            nextPlayerAfterimageSample_ = kDashAfterimageInterval;
-        }
-#ifdef VULKCORE_DESKTOP_EDITOR
-        editor_.updateTerrainEditorCamera(particleDeltaSeconds, viewportHovered);
-#endif
-        updateTransition(std::max(0.0f, elapsedSeconds - lastFrameElapsedSeconds_));
-        updateCameraBasis();
-        glm::vec3 editMovement(0.0f);
-#ifdef VULKCORE_DESKTOP_EDITOR
-        editMovement = editor_.updateGameEditorSelection(particleDeltaSeconds, viewportHovered);
-#endif
-        if (!fixedFrameOutput_.empty()) {
-            const float targetTime = std::clamp(transitionPlayer_.flowTime, 0.0f, 3600.0f);
-            if (targetTime > 0.0f) {
-                constexpr float kFixedStep = 1.0f / 30.0f;
-                const int stepCount = std::max(1, static_cast<int>(std::ceil(targetTime / kFixedStep)));
-                const float step = targetTime / static_cast<float>(stepCount);
-                for (int i = 1; i <= stepCount; ++i) {
-                    updateSceneNodeTransforms(step * static_cast<float>(i), step, editMovement, false);
-                }
-                updateSkeletalAnimations(targetTime);
-            } else {
-                updateSceneNodeTransforms(0.0f, 0.0f, editMovement, true);
-            }
-        } else {
-            updateSceneNodeTransforms(elapsedSeconds, particleDeltaSeconds, editMovement);
-        }
-        updatePlayerAfterimages(particleDeltaSeconds);
-#ifdef VULKCORE_DESKTOP_EDITOR
-        if (resourcePreview_.draw) {
-            for (const auto& [start, count] : updateSkeletalMesh(
-                resourcePreview_.mesh, particleDeltaSeconds, kMaxFramesInFlight)) {
-                resourcePreview_.vertices[currentFrame_]->upload(resourcePreview_.mesh.vertices.data() + start,
-                    sizeof(Vertex) * count, sizeof(Vertex) * start);
-            }
-        }
-#endif
-        lastFrameElapsedSeconds_ = elapsedSeconds;
-        updateRealtimeEffects(particleDeltaSeconds);
-        if (mode_ == Mode::ModelViewer) updateBoundingBoxVertices();
-
-        clipFromScene = updateUniformBuffer();
-#ifdef VULKCORE_DESKTOP_EDITOR
-        if (clipFromScene && mode_ == Mode::ModelViewer) editor_.drawViewerPoints(*clipFromScene);
-        if (clipFromScene) {
-            if (terrainEditorActive()) editor_.updateTerrainEditorTool(*clipFromScene, viewportHovered);
-            else {
-                updatePlayerMoveClick(*clipFromScene, viewportHovered);
-                editor_.drawGameSelectionOutline(*clipFromScene);
-            }
-        }
-#endif
-        updateParticleSystems(particleDeltaSeconds, cameraRight_, cameraUp_);
-        updateRoadIndex();
-        updateGrassCoverage();
-        updateParticleBuffer();
-        if (mode_ == Mode::ModelViewer) updateBoundingBoxBuffer();
+    if (packet.preview) {
+        const auto& camera = packet.preview->camera;
+        resourcePreview_.uniforms[currentFrame_]->upload(&camera, sizeof(camera));
     }
+#endif
+    for (const auto& patch : packet.patches) {
+        Buffer* buffer = nullptr;
+        if (patch.target == VertexTarget::Scene) buffer = vertexBuffers_.at(currentFrame_).get();
+#ifdef VULKCORE_DESKTOP_EDITOR
+        else if (packet.preview) buffer = resourcePreview_.vertices[currentFrame_].get();
+#endif
+        if (!buffer) throw std::logic_error("Missing vertex patch target");
+        buffer->upload(patch.vertices.data(), patch.vertices.size_bytes(), patch.firstVertex * sizeof(Vertex));
+    }
+    if (!packet.particleVertices.empty() && currentFrame_ < particleVertexBuffers_.size()) {
+        particleVertexBuffers_[currentFrame_]->upload(packet.particleVertices.data(), packet.particleVertices.size_bytes());
+    }
+    if (!packet.boundingBox.empty() && currentFrame_ < boundingBoxVertexBuffers_.size()) {
+        boundingBoxVertexBuffers_[currentFrame_]->upload(packet.boundingBox.data(), packet.boundingBox.size_bytes());
+    }
+    VkDeviceSize size = 0;
+    for (const auto& ghost : packet.afterimages) {
+        if (ghost.age < kDashAfterimageFade) size += sizeof(Vertex) * ghost.vertices.size();
+    }
+    if (!size) return;
+
+    // The fence for currentFrame_ has already signaled before scene updates.
+    auto& buffer = playerAfterimageBuffers_[currentFrame_];
+    if (!buffer || buffer->size() < size) {
+        buffer = std::make_unique<Buffer>(*context_, size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    }
+    VkDeviceSize offset = 0;
+    for (const auto& ghost : packet.afterimages) {
+        if (ghost.age >= kDashAfterimageFade) continue;
+        const VkDeviceSize bytes = sizeof(Vertex) * ghost.vertices.size();
+        buffer->upload(ghost.vertices.data(), bytes, offset);
+        offset += bytes;
+    }
+}
+
+PresentStatus Renderer::submitFrame(FrameTicket&& ticket, const RenderPacket& packet) {
+    const auto imageIndex = ticket.imageIndex;
+    const bool captureScreenshot = ticket.capture;
     ImGui::Render();
-    if (vkResetFences(context_->device(), 1, &inFlightFences_[currentFrame_]) != VK_SUCCESS) {
-        throw std::runtime_error("failed to reset in-flight frame fence!");
-    }
+    if (!packet.loading) uploadFrame(packet);
     if (vkResetCommandBuffer(commandBuffers_[currentFrame_], 0) != VK_SUCCESS) {
         throw std::runtime_error("failed to reset command buffer!");
     }
-    recordCommandBuffer(commandBuffers_[currentFrame_], imageIndex, captureScreenshot, clipFromScene);
+    recordCommandBuffer(commandBuffers_[currentFrame_], imageIndex, captureScreenshot, packet);
+    if (vkResetFences(context_->device(), 1, &inFlightFences_[currentFrame_]) != VK_SUCCESS) {
+        throw std::runtime_error("failed to reset in-flight frame fence!");
+    }
 
     VkSubmitInfo submitInfo{};
     submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -1587,7 +1425,8 @@ bool Renderer::drawFrame() {
     }
 
     currentFrame_ = (currentFrame_ + 1) % kMaxFramesInFlight;
-    return presented;
+    if (!presented) return PresentStatus::OutOfDate;
+    return presentResult == VK_SUCCESS ? PresentStatus::Presented : PresentStatus::Suboptimal;
 }
 
 void Renderer::recreateSwapChain() {

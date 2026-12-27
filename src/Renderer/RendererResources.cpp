@@ -498,16 +498,18 @@ void Renderer::updateGrassCoverage() {
     if (grassCoverage_.update(*terrainScene_, {center.x, center.z})) {
         ++grassRevision_;
     }
+}
 
-    const auto& instances = grassCoverage_.instances();
+void Renderer::uploadGrass(const RenderPacket& packet) {
+    const auto instances = packet.grassInstances;
     auto& frame = grassFrameBuffers_[currentFrame_];
     if (instances.empty()) {
         frame.totalInstances = 0;
         frame.pendingUploadBytes = 0;
         frame.lodSpans = {};
         frame.lodSpansContiguous = false;
-        frame.stagedRevision = grassRevision_;
-        frame.uploadedRevision = grassRevision_;
+        frame.stagedRevision = packet.grassRevision;
+        frame.uploadedRevision = packet.grassRevision;
         return;
     }
 
@@ -528,14 +530,14 @@ void Renderer::updateGrassCoverage() {
         context_->copyBuffer(indexStaging.handle(), grassIndexBuffer_->handle(), indexBytes);
     }
 
-    if (frame.stagedRevision == grassRevision_) return;
+    if (frame.stagedRevision == packet.grassRevision) return;
 
     const VkDeviceSize size = sizeof(GrassInstance) * instances.size();
     const VkDeviceSize allocSize = size + size / 4;
 
     std::array<GrassLodSpan, kGrassLodSlotCount> spans{};
     bool spansContiguous = true;
-    for (const auto& range : grassCoverage_.ranges()) {
+    for (const auto& range : packet.grassRanges) {
         const auto slot = static_cast<std::size_t>(range.lod);
         if (slot >= kGrassLodSlotCount) {
             spansContiguous = false;
@@ -591,7 +593,7 @@ void Renderer::updateGrassCoverage() {
         updateGrassCullDescriptorSet(currentFrame_);
     }
 
-    frame.stagedRevision = grassRevision_;
+    frame.stagedRevision = packet.grassRevision;
     frame.pendingUploadBytes = size;
 }
 
@@ -608,16 +610,6 @@ void Renderer::createParticleBuffer() {
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
         );
     }
-}
-
-void Renderer::updateParticleBuffer() {
-    if (currentFrame_ >= particleVertexBuffers_.size() || particleVertices_.empty()) {
-        return;
-    }
-    particleVertexBuffers_[currentFrame_]->upload(
-        particleVertices_.data(),
-        sizeof(ParticleVertex) * particleVertices_.size()
-    );
 }
 
 void Renderer::updateParticleSystems(
@@ -1581,7 +1573,7 @@ void Renderer::createDescriptorSets() {
                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
             roadFrame.buffer->upload(emptyIndex.data(), sizeof(emptyIndex));
         }
-        bindRoadIndex(i);
+        bindRoadIndex(i, document_.mesh.materials.size());
         for (uint32_t materialIndex = 0; materialIndex < materialCount; ++materialIndex) {
             const std::size_t descriptorSetIndex =
                 static_cast<std::size_t>(i) * materialCount + materialIndex;
@@ -1987,12 +1979,10 @@ void Renderer::updateCameraBasis() {
     cameraUp_ = glm::normalize(glm::cross(cameraRight_, cameraForward_));
 }
 
-std::optional<glm::mat4> Renderer::updateUniformBuffer() {
-    lastFrameCamera_.valid = false;
+std::optional<glm::mat4> Renderer::buildCamera(UniformBufferObject& ubo) {
     const auto now = std::chrono::steady_clock::now();
     const float elapsedSeconds = std::chrono::duration<float>(now - startTime_).count();
 
-    UniformBufferObject ubo{};
     // Keep the imported scene centered and normalized. Per-node transforms
     // are supplied through the draw push constants, after an object has been
     // selected in the hierarchy.
@@ -2125,26 +2115,10 @@ std::optional<glm::mat4> Renderer::updateUniformBuffer() {
     }
     updateSunShadowUniforms(ubo);
     prepareRealtimeEffects(ubo);
-    uniformBuffers_[currentFrame_]->upload(&ubo, sizeof(ubo));
-    lastFrameCamera_.model = ubo.model;
-    lastFrameCamera_.view = ubo.view;
-    lastFrameCamera_.projection = ubo.projection;
-    lastFrameCamera_.viewport = ubo.viewport;
-    lastFrameCamera_.cameraPosition = ubo.cameraPosition;
-    lastFrameCamera_.valid = true;
     return clipFromWorld;
 }
 
-void Renderer::updateBoundingBoxBuffer() {
-    if (currentFrame_ >= boundingBoxVertexBuffers_.size()) {
-        return;
-    }
 
-    boundingBoxVertexBuffers_[currentFrame_]->upload(
-        boundingBoxVertices_.data(),
-        sizeof(boundingBoxVertices_)
-    );
-}
 
 void Renderer::createCommandBuffers() {
     commandBuffers_.resize(kMaxFramesInFlight);

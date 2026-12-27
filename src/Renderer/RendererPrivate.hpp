@@ -1,4 +1,5 @@
 #pragma once
+#include "vulkcore/Render/RenderExtract.hpp"
 
 #include <algorithm>
 #include <array>
@@ -172,8 +173,6 @@ inline std::string pathUtf8(const std::filesystem::path& path) {
 }
 bool pathsEqual(const std::filesystem::path& left, const std::filesystem::path& right);
 std::filesystem::path locateAssetsDirectory();
-bool isWaterShaderConfiguration(const ShaderConfiguration& configuration);
-bool isTransparentMaterial(const MaterialData& material);
 const char* materialBlendModeLabel(MaterialData::BlendMode mode);
 bool findInheritedMaterialOverride(
     const ModelNode& node,

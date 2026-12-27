@@ -1,3 +1,4 @@
+#include "vulkcore/Platform/WindowBindings.hpp"
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 
@@ -88,22 +89,9 @@ void Application::run() {
     renderer_->setTerrainFrustumCullingEnabled(terrainFrustumCullingEnabled_);
     if (!startupScene_.empty()) renderer_->queueStartupScene(startupScene_);
     renderer_->initializeResourceBrowser(executablePath().parent_path() / "resource");
-    glfwSetDropCallback(window_, [](GLFWwindow* window, int count, const char** paths) {
-        auto* renderer = static_cast<Renderer*>(glfwGetWindowUserPointer(window));
-        if (!renderer || count <= 0) return;
-        std::vector<std::filesystem::path> files;
-        files.reserve(count);
-        for (int i = 0; i < count; ++i) {
-            const std::string_view path(paths[i]);
-            files.emplace_back(std::u8string(path.begin(), path.end()));
-        }
-        double x = 0.0, y = 0.0;
-        glfwGetCursorPos(window, &x, &y);
-        renderer->queueEditorDrop(std::move(files), x, y);
-    });
+    WindowBindings bindings(window_, *renderer_, WindowBindings::Drop::Editor);
     mainLoop();
     glfwHideWindow(window_);
-    glfwSetDropCallback(window_, nullptr);
 }
 
 void Application::captureFrame(float progress, float time, int width, int height,
@@ -111,6 +99,7 @@ void Application::captureFrame(float progress, float time, int width, int height
     initWindow(width, height, true);
     renderer_ = std::make_unique<Renderer>(window_, startupScene_, true);
     renderer_->setTerrainFrustumCullingEnabled(terrainFrustumCullingEnabled_);
+    WindowBindings bindings(window_, *renderer_);
     renderer_->captureTransitionFrame(progress, time, output);
 }
 

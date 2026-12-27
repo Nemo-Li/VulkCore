@@ -323,21 +323,13 @@ void Renderer::destroyResourcePreviewTargets() {
     }
 }
 
-void Renderer::recordResourcePreview(VkCommandBuffer commandBuffer) {
+PreviewView Renderer::previewView() const {
+    return {resourcePreview_.mesh, resourcePreview_.modelIndex, resourcePreview_.camera, kFov, kAspect};
+}
+
+void Renderer::recordResourcePreview(VkCommandBuffer commandBuffer, const PreviewPacket& packet) {
     auto& preview = resourcePreview_;
     const auto& target = preview.targets[currentFrame_];
-    const auto& model = preview.mesh.hierarchy.children[preview.modelIndex];
-    const auto center = model.boundsMinimum * 0.5f + model.boundsMaximum * 0.5f;
-    const auto scale = static_cast<float>(1.0 / std::max(1e-9, modelBoundsRadius(model)));
-    UniformBufferObject uniform;
-    uniform.model = glm::scale(glm::mat4(1.0f), glm::vec3(scale)) * glm::translate(glm::mat4(1.0f), -center);
-    uniform.view = glm::lookAt(preview.camera, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-    uniform.projection = glm::perspectiveRH_ZO(glm::radians(kFov), kAspect, 0.03f, 100.0f);
-    uniform.projection[1][1] *= -1.0f;
-    uniform.ambientLight = glm::vec4(0.45f, 0.47f, 0.48f, 1.0f);
-    uniform.cameraPosition = glm::vec4(preview.camera, scale);
-    preview.uniforms[currentFrame_]->upload(&uniform, sizeof(uniform));
-
     const std::array<VkClearValue, 2> clear{{{{{0.028f, 0.036f, 0.051f, 1.0f}}}, {{{1.0f, 0}}}}};
     VkRenderPassBeginInfo pass{};
     pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
@@ -354,36 +346,32 @@ void Renderer::recordResourcePreview(VkCommandBuffer commandBuffer) {
     const VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vertexBuffer, &offset);
     vkCmdBindIndexBuffer(commandBuffer, preview.indices->handle(), 0, VK_INDEX_TYPE_UINT32);
-    const auto drawNode = [&](const auto& self, const ModelNode& node) -> void {
-        for (const auto partIndex : node.meshPartIndices) {
-            const auto& part = preview.mesh.parts[partIndex];
-            const auto& material = preview.mesh.materials[part.materialIndex];
-            const auto& textures = preview.textures[part.materialIndex];
-            const auto pipeline = graphicsPipelineForMaterial(material, false,
-                material.doubleSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
-            if (!pipeline) continue;
-            vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-            const auto set = preview.descriptorSets[currentFrame_ * preview.mesh.materials.size() + part.materialIndex];
-            const std::uint32_t uniformOffset = 0;
-            vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                pipelineLayout_, 0, 1, &set, 1, &uniformOffset);
-            MaterialPushConstants params{};
-            params.baseColor = material.baseColor;
-            params.metallic = material.metallic;
-            params.roughness = material.roughness;
-            params.opacity = material.opacity;
-            params.waterSurface = glm::vec4(material.emissionColor, material.emissionStrength);
-            params.textureFlags = (textures[0] ? 1u : 0u) | (textures[1] ? 2u : 0u) | (textures[2] ? 4u : 0u);
-            if (material.alphaCutoff >= 0.0f) {
-                params.textureFlags |= kAlphaTestFlag;
-                params.waterFlow.x = material.alphaCutoff;
-            }
-            vkCmdPushConstants(commandBuffer, pipelineLayout_, kMaterialPushConstantStageFlags, 0, sizeof(params), &params);
-            vkCmdDrawIndexed(commandBuffer, part.indexCount, 1, part.firstIndex, 0, 0);
+    for (const auto* draw : packet.draws) {
+        const auto& part = *draw;
+        const auto& material = packet.materials[part.materialIndex];
+        const auto& textures = preview.textures[part.materialIndex];
+        const auto pipeline = graphicsPipelineForMaterial(material, false,
+            material.doubleSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
+        if (!pipeline) continue;
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        const auto set = preview.descriptorSets[currentFrame_ * packet.materials.size() + part.materialIndex];
+        const std::uint32_t uniformOffset = 0;
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+            pipelineLayout_, 0, 1, &set, 1, &uniformOffset);
+        MaterialPushConstants params{};
+        params.baseColor = material.baseColor;
+        params.metallic = material.metallic;
+        params.roughness = material.roughness;
+        params.opacity = material.opacity;
+        params.waterSurface = glm::vec4(material.emissionColor, material.emissionStrength);
+        params.textureFlags = (textures[0] ? 1u : 0u) | (textures[1] ? 2u : 0u) | (textures[2] ? 4u : 0u);
+        if (material.alphaCutoff >= 0.0f) {
+            params.textureFlags |= kAlphaTestFlag;
+            params.waterFlow.x = material.alphaCutoff;
         }
-        for (const auto& child : node.children) self(self, child);
-    };
-    drawNode(drawNode, model);
+        vkCmdPushConstants(commandBuffer, pipelineLayout_, kMaterialPushConstantStageFlags, 0, sizeof(params), &params);
+        vkCmdDrawIndexed(commandBuffer, part.indexCount, 1, part.firstIndex, 0, 0);
+    }
     vkCmdEndRenderPass(commandBuffer);
 
     // The presentation pass samples this frame's preview through ImGui.

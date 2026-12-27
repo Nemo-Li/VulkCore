@@ -89,6 +89,17 @@ void DesktopEditor::processSceneModelDrop() {
     backend_.sceneStatus_ = "Added " + utf8(path.filename()) + " to the scene.";
 }
 
+void DesktopEditor::selectResource(const std::filesystem::path& path) {
+    if (resourceBrowser_.selected == path) return;
+    resourceBrowser_.selected = path;
+    backend_.resourcePreview_.reload = true;
+    backend_.resourcePreview_.requestedModel.clear();
+}
+
+bool DesktopEditor::resourcePreviewVisible() const {
+    return backend_.resourcePreview_.draw;
+}
+
 void DesktopEditor::drawResourceBrowser() {
     auto& browser = resourceBrowser_;
     if (ImGui::Button(browser.open ? "Resource Manager  [-]" : "Resource Manager  [+]")) {
@@ -198,11 +209,7 @@ void DesktopEditor::drawResourceBrowser() {
                     if (model) ImGui::TextDisabled("Drop in the scene or Outliner to add");
                     ImGui::EndDragDropSource();
                 }
-                if (picked && browser.selected != entry.path) {
-                    browser.selected = entry.path;
-                    backend_.resourcePreview_.reload = true;
-                    backend_.resourcePreview_.requestedModel.clear();
-                }
+                if (picked) selectResource(entry.path);
                 ImGui::SetItemTooltip("%s", name.c_str());
             }
             ImGui::PopID();

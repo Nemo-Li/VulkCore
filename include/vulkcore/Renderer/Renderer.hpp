@@ -1,5 +1,8 @@
 #pragma once
 
+#include "vulkcore/Runtime/FrameCoordinator.hpp"
+#include "vulkcore/Render/RenderExtract.hpp"
+
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -74,6 +77,7 @@ public:
 
     // Returns true once the presentation queue accepts the frame.
     bool drawFrame();
+    void notifyResize() { framebufferResized_ = true; }
     bool saveSceneResource(const std::filesystem::path& path);
     void setFullscreen(bool enabled) {
         fullscreen_ = enabled;
@@ -92,6 +96,22 @@ public:
     void captureTransitionFrame(float progress, float time, const std::filesystem::path& output);
 
 private:
+    friend class FrameCoordinator;
+    FrameCoordinator coordinator_;
+    bool frameFailed_ = false;
+    void beforeFrame();
+    std::optional<PresentStatus> acquireFrame(FrameTicket& ticket);
+    bool prepareCapture();
+    bool loadingFrame() const { return sceneLoad_ != nullptr; }
+    FrameTiming frameTiming() const;
+    void simulateFrame(const FrameTiming&, bool hovered, FrameStorage&);
+    RenderPacket extractFrame(const FrameTiming&, bool hovered, FrameStorage&);
+    void uploadFrame(const RenderPacket&);
+    PresentStatus submitFrame(FrameTicket&&, const RenderPacket&);
+    void abandonFrame() { frameFailed_ = true; }
+    void logCapture(bool hdr, bool directSdr, bool needsOpaqueSnapshot,
+        std::uint32_t postProcessEffect, std::uint32_t materialCount) const;
+
     bool toolUiVisible() const {
 #ifndef VULKCORE_DESKTOP_EDITOR
         return false;
@@ -157,7 +177,8 @@ private:
     void destroyResourcePreviewBuffers();
     void createResourcePreviewTargets();
     void destroyResourcePreviewTargets();
-    void recordResourcePreview(VkCommandBuffer commandBuffer);
+    void recordResourcePreview(VkCommandBuffer commandBuffer, const PreviewPacket&);
+    PreviewView previewView() const;
     void applySkyboxTexture(const std::filesystem::path& path);
     struct TerrainMaterialImages {
         DecodedTexturePixels albedo;
@@ -203,6 +224,7 @@ private:
     void refreshPlacementInstances();
     void loadPlacementLayout(const std::filesystem::path& path);
     void updateGrassCoverage();
+    void uploadGrass(const RenderPacket&);
     void updatePlayerController(float deltaSeconds, bool viewportHovered);
     void capturePlayerAfterimage();
     void updatePlayerAfterimages(float deltaSeconds);
@@ -253,9 +275,7 @@ private:
     void restoreSceneCamera();
     void createBoundingBoxBuffers();
     void updateBoundingBoxVertices();
-    void updateBoundingBoxBuffer();
     void createParticleBuffer();
-    void updateParticleBuffer();
     void addRealtimeEffect(std::uint32_t id, const std::filesystem::path& path);
     void loadRealtimeEffect(std::uint32_t id, const std::filesystem::path& path, bool autoPlay, bool loop);
     bool realtimeNeedsOpaqueSnapshot() const;
@@ -282,11 +302,10 @@ private:
     void createTornadoPreview();
     void updatePlayerSkillEffects();
     bool removeSceneNodeById(std::uint32_t nodeId, bool authored = false);
-    void updateSceneNodeTransforms(float elapsedSeconds, float deltaSeconds, const glm::vec3& editMovement,
-        bool updateSkinning = true);
+    void updateSceneNodeTransforms(float elapsedSeconds, float deltaSeconds, const glm::vec3& editMovement);
     SkeletalAnimationInstance* sceneAnimation(std::uint32_t rootNodeId);
     void configurePlayerRunAnimation();
-    void updateSkeletalAnimations(float deltaSeconds);
+    void updateSkeletalAnimations(float deltaSeconds, FrameStorage& storage);
     glm::mat4 transformForSceneNode(std::uint32_t nodeId) const;
     bool isSceneNodeRenderEnabled(std::uint32_t nodeId) const;
     glm::mat4 particleObjectTransform(const ModelNode& node) const;
@@ -321,15 +340,16 @@ private:
     void createUniformBuffers();
     void createDescriptorPool();
     void createDescriptorSets();
-    void bindRoadIndex(std::uint32_t frame);
+    void bindRoadIndex(std::uint32_t frame, std::size_t materialCount);
     void updateRoadIndex();
+    void uploadRoadIndex(const RenderPacket&);
     bool terrainEditorActive() const;
     void updateSceneTextureDescriptors();
     void createCommandBuffers();
     void createSyncObjects();
     void recreatePresentSemaphores();
     void updateCameraBasis();
-    std::optional<glm::mat4> updateUniformBuffer();
+    std::optional<glm::mat4> buildCamera(UniformBufferObject& ubo);
     bool importModelResource(
         const std::filesystem::path& path,
         std::optional<std::uint32_t> preferredRootNodeId = std::nullopt,
@@ -362,7 +382,7 @@ private:
         VkCommandBuffer commandBuffer,
         uint32_t imageIndex,
         bool captureScreenshot,
-        const std::optional<glm::mat4>& clipFromScene
+        const RenderPacket& packet
     );
     void ensureScreenshotBuffer();
     void recordScreenshotCopy(VkCommandBuffer commandBuffer, uint32_t imageIndex);
@@ -371,7 +391,6 @@ private:
 
     VkShaderModule createShaderModule(const std::vector<char>& code) const;
 
-    static void framebufferResizeCallback(Window* window, int width, int height);
 
     Window* window_ = nullptr;
     Mode mode_ = Mode::Scene;
@@ -441,17 +460,6 @@ private:
 #else
     EditorSession editor_;
 #endif
-    struct ForestModel {
-        TerrainChunkBounds bounds;
-        std::vector<MeshPart> parts;
-    };
-    struct ForestInstance {
-        std::size_t modelIndex;
-        glm::mat4 transform;
-        std::optional<std::size_t> fixedLod;
-    };
-    static constexpr float kForestLod1Distance = 42.0f;
-    static constexpr float kForestLod2Distance = 115.0f;
     std::optional<ForestPatch> forestPatch_;
     std::vector<ForestSpecies> forestSpecies_;
     std::vector<ForestModel> forestModels_;
@@ -469,7 +477,6 @@ private:
     std::array<RoadFrameBuffer, kMaxFramesInFlight> roadFrameBuffers_;
     GrassCoverage grassCoverage_;
     std::uint64_t grassRevision_ = 0;
-    static constexpr std::size_t kGrassLodSlotCount = 6;
     struct GrassLodSpan {
         std::uint32_t firstInstance = 0;
         std::uint32_t instanceCount = 0;
@@ -511,17 +518,6 @@ private:
     VkPipelineLayout grassCullPipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline grassCullPipeline_ = VK_NULL_HANDLE;
     bool grassComputeEnabled_ = false;
-    struct FrameCameraMatrices {
-        glm::mat4 model{1.0f};
-        glm::mat4 view{1.0f};
-        glm::mat4 projection{1.0f};
-        glm::vec4 viewport{0.0f};
-        glm::vec4 cameraPosition{0.0f};
-        bool valid = false;
-    };
-    FrameCameraMatrices lastFrameCamera_;
-    static constexpr std::uint32_t kGrassSceneNodeId = 0xE5000000u;
-    static constexpr std::uint32_t kGrassLodNodeBase = 0xE5100000u;
     bool terrainFrustumCullingEnabled_ = true;
     std::size_t terrainDrawCandidates_ = 0;
     std::size_t terrainDrawCulled_ = 0;
@@ -545,17 +541,6 @@ private:
     float playerModelAutoScale_ = 1.0f;
     float playerModelGroundOffset_ = 0.0f;
     static constexpr float kDashAfterimageInterval = 0.07f;
-    static constexpr float kDashAfterimageFade = 0.30f;
-    struct PlayerAfterimage {
-        struct Part {
-            MeshIndexRange indices;
-            glm::mat4 transform;
-        };
-        float age = kDashAfterimageFade;
-        std::uint32_t firstVertex = 0;
-        std::vector<Vertex> vertices;
-        std::vector<Part> parts;
-    };
     std::array<PlayerAfterimage, 8> playerAfterimages_;
     std::array<std::unique_ptr<Buffer>, kMaxFramesInFlight> playerAfterimageBuffers_;
     float nextPlayerAfterimageSample_ = PlayerController::kDashDurationSeconds;
@@ -566,13 +551,6 @@ private:
     std::unique_ptr<Buffer> indexBuffer_;
     std::vector<std::unique_ptr<Buffer>> particleVertexBuffers_;
     std::vector<ParticleVertex> particleVertices_;
-    struct ParticleDrawRange {
-        std::optional<std::uint32_t> nodeId; // No node for the transient ground marker.
-        std::uint32_t firstVertex = 0;
-        std::uint32_t vertexCount = 0;
-        ParticleSystemSettings::BlendMode blendMode =
-            ParticleSystemSettings::BlendMode::Additive;
-    };
     std::vector<ParticleDrawRange> particleDrawRanges_;
     std::vector<std::unique_ptr<Buffer>> boundingBoxVertexBuffers_;
     std::vector<std::unique_ptr<Texture>> materialTextures_;

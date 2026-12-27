@@ -1,0 +1,52 @@
+#pragma once
+
+#include <functional>
+#include "vulkcore/Render/RenderPacket.hpp"
+
+namespace VulkCore {
+
+struct ForestModel {
+    TerrainChunkBounds bounds;
+    std::vector<MeshPart> parts;
+};
+struct ForestInstance {
+    std::size_t modelIndex;
+    glm::mat4 transform;
+    std::optional<std::size_t> fixedLod;
+};
+inline constexpr float kForestLod1Distance = 42.0f;
+inline constexpr float kForestLod2Distance = 115.0f;
+
+struct PreviewView {
+    const MeshData& mesh;
+    std::size_t modelIndex;
+    glm::vec3 camera;
+    float fov, aspect;
+};
+
+struct RenderWorldView {
+    std::span<const MeshPart> parts;
+    std::span<const MaterialData> materials;
+    std::size_t materialSlots = SIZE_MAX;
+    std::function<glm::mat4(std::uint32_t)> transform = [](auto) { return glm::mat4(1); };
+    std::function<bool(std::uint32_t)> visible = [](auto) { return true; };
+    std::function<std::uint32_t(const MeshPart&)> material = [](const auto& p) { return p.materialIndex; };
+    std::span<const ForestModel> models;
+    std::span<const ForestInstance> forest, placements;
+    std::uint32_t roadNode = UINT32_MAX, sunNode = UINT32_MAX;
+    bool separateRoad = false, shadows = false, cullTerrain = true, water = true;
+    bool grassReady = false, bladeAlbedo = false, details = false;
+    float forwardY = 0;
+    std::optional<PreviewView> preview;
+};
+
+bool isWaterShaderConfiguration(const ShaderConfiguration& configuration);
+bool isTransparentMaterial(const MaterialData& material);
+
+class RenderExtract {
+public:
+    // Complete the frame inputs with ordered draw lists and visibility statistics.
+    static RenderPacket extract(const RenderWorldView& world, FrameStorage& storage, RenderPacket inputs = {});
+};
+
+} // namespace VulkCore

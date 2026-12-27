@@ -26,7 +26,10 @@ try {
                            'include/vulkcore/Scene/SceneSerializer.hpp',
                            'src/Simulation/TransformSystem.cpp','src/Simulation/AnimationSystem.cpp',
                            'include/vulkcore/Simulation/SimulationWorld.hpp','src/Session/SceneSession.cpp',
-                           'include/vulkcore/Session/SceneSession.hpp','include/vulkcore/Editor/EditorSession.hpp','CMakeLists.txt') {
+                           'src/Render/RenderExtract.cpp','src/Renderer/RendererFrameAdapter.cpp',
+                           'src/Platform/WindowBindings.cpp','include/vulkcore/Platform/WindowBindings.hpp',
+                           'include/vulkcore/Runtime/FrameCoordinator.hpp','include/vulkcore/Render/RenderPacket.hpp',
+                           'include/vulkcore/Render/RenderExtract.hpp','include/vulkcore/Session/SceneSession.hpp','include/vulkcore/Editor/EditorSession.hpp','CMakeLists.txt') {
             if ((Get-FileHash "$project/engine/$file").Hash -ne (Get-FileHash $file).Hash) {
                 throw "Exported source mismatch for $file"
             }

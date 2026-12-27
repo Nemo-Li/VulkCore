@@ -32,8 +32,6 @@ Renderer::Renderer(
         throw std::invalid_argument("Renderer requires a valid platform window!");
     }
 
-    setWindowUserPointer(window, this);
-    setResizeCallback(window, framebufferResizeCallback);
 
     physicsWorld_ = std::make_unique<PhysicsWorld>();
     context_ = std::make_unique<VulkanContext>(window);
@@ -198,15 +196,6 @@ Renderer::~Renderer() {
     swapChain_.reset();
     context_.reset();
     physicsWorld_.reset();
-}
-
-void Renderer::framebufferResizeCallback(Window* window, int width, int height) {
-    (void)width;
-    (void)height;
-    auto* renderer = static_cast<Renderer*>(windowUserPointer(window));
-    if (renderer != nullptr) {
-        renderer->framebufferResized_ = true;
-    }
 }
 
 } // namespace VulkCore

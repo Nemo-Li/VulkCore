@@ -77,7 +77,7 @@ glm::mat4 Renderer::playerVisualTransform() const {
         );
 }
 
-void Renderer::updateSkeletalAnimations(float deltaSeconds) {
+void Renderer::updateSkeletalAnimations(float deltaSeconds, FrameStorage& storage) {
     if (currentFrame_ >= vertexBuffers_.size()) return;
     const auto* selection = editor_.sceneEditMode_ ? selectedModelNode() : nullptr;
     const auto* preview = selection ? sceneModelResourceForNode(*selection) : nullptr;
@@ -85,8 +85,8 @@ void Renderer::updateSkeletalAnimations(float deltaSeconds) {
         static_cast<std::uint32_t>(vertexBuffers_.size()), playerController_,
         preview ? std::optional{preview->rootNodeId} : std::nullopt);
     for (const auto& [start, count] : ranges) {
-        vertexBuffers_[currentFrame_]->upload(
-            document_.mesh.vertices.data() + start, sizeof(Vertex) * count, sizeof(Vertex) * start);
+        storage.patches.push_back({VertexTarget::Scene, start,
+            std::span<const Vertex>(document_.mesh.vertices).subspan(start, count)});
     }
 }
 
@@ -138,25 +138,6 @@ void Renderer::updatePlayerAfterimages(float deltaSeconds) {
         } while (nextPlayerAfterimageSample_ <= playerController_.dashAnimationTimeSeconds());
     }
 
-    VkDeviceSize size = 0;
-    for (const auto& ghost : playerAfterimages_) {
-        if (ghost.age < kDashAfterimageFade) size += sizeof(Vertex) * ghost.vertices.size();
-    }
-    if (!size) return;
-
-    // The fence for currentFrame_ has already signaled before scene updates.
-    auto& buffer = playerAfterimageBuffers_[currentFrame_];
-    if (!buffer || buffer->size() < size) {
-        buffer = std::make_unique<Buffer>(*context_, size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    }
-    VkDeviceSize offset = 0;
-    for (const auto& ghost : playerAfterimages_) {
-        if (ghost.age >= kDashAfterimageFade) continue;
-        const VkDeviceSize bytes = sizeof(Vertex) * ghost.vertices.size();
-        buffer->upload(ghost.vertices.data(), bytes, offset);
-        offset += bytes;
-    }
 }
 
 void Renderer::clearPlayerAfterimages() {
@@ -164,8 +145,7 @@ void Renderer::clearPlayerAfterimages() {
     nextPlayerAfterimageSample_ = PlayerController::kDashDurationSeconds;
 }
 
-void Renderer::updateSceneNodeTransforms(float elapsedSeconds, float deltaSeconds, const glm::vec3& editMovement,
-    bool updateSkinning) {
+void Renderer::updateSceneNodeTransforms(float elapsedSeconds, float deltaSeconds, const glm::vec3& editMovement) {
     TransformInput input;
     input.elapsedSeconds = elapsedSeconds;
     input.deltaSeconds = deltaSeconds;
@@ -182,7 +162,6 @@ void Renderer::updateSceneNodeTransforms(float elapsedSeconds, float deltaSecond
         input.physics = physicsWorld_.get();
     }
     session_.changed(simulation_.updateTransforms(document_, input));
-    if (updateSkinning) updateSkeletalAnimations(deltaSeconds);
 }
 
 glm::mat4 Renderer::transformForSceneNode(std::uint32_t nodeId) const {

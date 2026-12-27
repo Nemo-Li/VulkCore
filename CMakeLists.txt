@@ -364,6 +364,13 @@ if(MSVC)
     target_compile_options(vulkcore_simulation PRIVATE /W4 /permissive- /utf-8)
 endif()
 
+add_library(vulkcore_render_data STATIC src/Render/RenderExtract.cpp)
+target_include_directories(vulkcore_render_data PUBLIC include)
+target_link_libraries(vulkcore_render_data PUBLIC ${VULKCORE_GLM_TARGET})
+if(VULKCORE_OHOS)
+    target_compile_definitions(vulkcore_render_data PUBLIC VULKCORE_OHOS)
+endif()
+
 add_library(vulkcore_session STATIC src/Session/SceneSession.cpp)
 target_link_libraries(vulkcore_session PUBLIC vulkcore_simulation)
 
@@ -371,6 +378,8 @@ set(VULKCORE_RUNTIME_SOURCES
     src/Renderer/Buffer.cpp
     src/Renderer/ParticleSystem.cpp
     src/Renderer/Renderer.cpp
+    src/Platform/WindowBindings.cpp
+    src/Renderer/RendererFrameAdapter.cpp
     src/Renderer/RendererFrame.cpp
     src/Renderer/RendererForest.cpp
     src/Renderer/RendererPlacement.cpp
@@ -525,7 +534,7 @@ endif()
 
 target_link_libraries(${VULKCORE_RUNTIME_TARGET}
     PUBLIC
-        vulkcore_session
+        vulkcore_session vulkcore_render_data
         Vulkan::Vulkan
         ${VULKCORE_GLFW_TARGET}
         ${VULKCORE_GLM_TARGET}
@@ -563,7 +572,7 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
         ${VULKCORE_RUNTIME_SOURCES} src/Platform/DesktopWindow.cpp)
     target_include_directories(vulkcore_player_runtime PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb)
     target_link_libraries(vulkcore_player_runtime
-        PUBLIC vulkcore_session Vulkan::Vulkan ${VULKCORE_GLFW_TARGET}
+        PUBLIC vulkcore_session vulkcore_render_data Vulkan::Vulkan ${VULKCORE_GLFW_TARGET}
         PRIVATE ${VULKCORE_ASSIMP_TARGET} yaml-cpp::yaml-cpp vulkcore_placement vulkcore_imgui vulkcore_physics Threads::Threads)
     target_compile_definitions(vulkcore_player_runtime PUBLIC ${VULKCORE_RUNTIME_PATHS})
     if(MSVC)
@@ -577,6 +586,10 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     target_link_libraries(vulkcore_renderer_baseline PRIVATE vulkcore_runtime)
     add_executable(vulkcore_scene_runtime_smoke EXCLUDE_FROM_ALL tests/SceneRuntimeSmoke.cpp)
     target_link_libraries(vulkcore_scene_runtime_smoke PRIVATE vulkcore_runtime)
+    add_executable(vulkcore_frame_protocol tests/FrameProtocol.cpp)
+    target_link_libraries(vulkcore_frame_protocol PRIVATE vulkcore_render_data)
+    add_test(NAME vulkcore_frame_protocol COMMAND vulkcore_frame_protocol)
+
     add_executable(vulkcore_session_commands tests/SessionCommands.cpp)
     target_link_libraries(vulkcore_session_commands PRIVATE vulkcore_session vulkcore_browser vulkcore_placement)
     add_test(NAME vulkcore_session_commands COMMAND vulkcore_session_commands)
@@ -594,7 +607,8 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     target_include_directories(vulkcore_cpu_headers PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(vulkcore_cpu_headers PRIVATE ${VULKCORE_GLM_TARGET})
     foreach(header Geometry/Vertex Geometry/ParticleVertex Gameplay/Player Terrain/Terrain
-                   Renderer/Mesh Renderer/ParticleSystem Platform/WindowInput)
+                   Renderer/Mesh Renderer/ParticleSystem Platform/WindowInput
+                   Render/RenderPacket Render/RenderExtract Runtime/FrameCoordinator)
         set(unit "${CMAKE_CURRENT_BINARY_DIR}/cpu_headers/${header}.cpp")
         file(GENERATE OUTPUT "${unit}" CONTENT
             "#include \"vulkcore/${header}.hpp\"\n#if defined(VK_VERSION_1_0) || defined(IMGUI_VERSION)\n#error CPU header includes Vulkan or ImGui\n#endif\n")

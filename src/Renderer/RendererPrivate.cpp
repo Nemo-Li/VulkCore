@@ -160,15 +160,6 @@ std::filesystem::path locateAssetsDirectory() {
     return std::filesystem::current_path() / "assets";
 }
 
-bool isWaterShaderConfiguration(const ShaderConfiguration& configuration) {
-    const std::string& fragmentShader = configuration.shader(ShaderStage::Fragment);
-    return fragmentShader == "shader_water.frag" || fragmentShader.starts_with("shader_water_");
-}
-
-bool isTransparentMaterial(const MaterialData& material) {
-    return material.blendMode != MaterialData::BlendMode::Opaque;
-}
-
 const char* materialBlendModeLabel(MaterialData::BlendMode mode) {
     switch (mode) {
     case MaterialData::BlendMode::Opaque:

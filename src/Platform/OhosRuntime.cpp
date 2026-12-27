@@ -1,3 +1,4 @@
+#include "vulkcore/Platform/WindowBindings.hpp"
 #include "vulkcore/Platform/OhosWindow.hpp"
 #include "vulkcore/Renderer/Renderer.hpp"
 
@@ -80,6 +81,7 @@ struct Runtime {
                 VulkCore::Renderer renderer(&window, startup, true, [this] {
                     loadingProgress = kLoadingScene;
                 });
+                VulkCore::WindowBindings bindings(&window, renderer);
                 loadingProgress = kWaitingForFrame;
                 while (running) {
                     if (paused || window.width <= 0 || window.height <= 0) {
@@ -102,8 +104,6 @@ struct Runtime {
                 fail(exception.what());
             }
             running = false;
-            window.userPointer = nullptr;
-            window.resizeCallback = nullptr;
         });
     }
 };

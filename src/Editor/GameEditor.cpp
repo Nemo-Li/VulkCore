@@ -375,7 +375,7 @@ glm::vec3 DesktopEditor::updateGameEditorSelection(float deltaSeconds, bool view
     auto& node = *selection();
     const auto id = node.nodeId;
     const bool terrain = id >= kTerrainSceneNodeId && id < kPlayerSceneNodeId;
-    const bool grass = id == Renderer::kGrassSceneNodeId || grassLodForLayer(id - Renderer::kGrassLodNodeBase).has_value();
+    const bool grass = id == kGrassSceneNodeId || grassLodForLayer(id - kGrassLodNodeBase).has_value();
     if (terrain || grass || id == kTerrainRoadSceneNodeId || id == kTornadoPreviewNodeId ||
         (&node == &session_.document().mesh.hierarchy && node.name == "Scene")) {
         return glm::vec3(0.0f);
@@ -553,7 +553,7 @@ void DesktopEditor::drawGameOutliner() {
                 root.objectType != SceneObjectType::RealtimeEffect)) return;
         ImGui::PushID(static_cast<int>(root.nodeId));
         const bool sceneRoot = &root == &session_.document().mesh.hierarchy && root.name == "Scene";
-        const bool grass = root.nodeId == Renderer::kGrassSceneNodeId;
+        const bool grass = root.nodeId == kGrassSceneNodeId;
         const bool expand = grass || !root.children.empty() || !root.meshPartIndices.empty();
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow;
         if (!expand) flags |= ImGuiTreeNodeFlags_Leaf;
@@ -967,7 +967,7 @@ void DesktopEditor::drawGameInspector() {
                 drawParticleSystemControls(node.nodeId, modified, &node);
                 return modified;
             }
-            if (node.nodeId == Renderer::kGrassSceneNodeId) {
+            if (node.nodeId == kGrassSceneNodeId) {
                 ImGui::SeparatorText("Grass / LOD0");
                 drawGrassGrowth();
                 if (!node.children.empty()) drawFirstMaterial(node.children.front(), "grass");
@@ -975,7 +975,7 @@ void DesktopEditor::drawGameInspector() {
                 drawGrassGround();
                 return modified;
             }
-            if (const auto lod = grassLodForLayer(node.nodeId - Renderer::kGrassLodNodeBase)) {
+            if (const auto lod = grassLodForLayer(node.nodeId - kGrassLodNodeBase)) {
                 if (*lod == GrassLod::NearMesh) {
                     drawGrassGrowth();
                 }
@@ -992,7 +992,7 @@ void DesktopEditor::drawGameInspector() {
                 drawFirstMaterial(node, "road");
                 return modified;
             }
-            if (node.nodeId >= kWaterSceneNodeId && node.nodeId < Renderer::kGrassSceneNodeId) {
+            if (node.nodeId >= kWaterSceneNodeId && node.nodeId < kGrassSceneNodeId) {
                 drawFirstMaterial(node, "water");
                 return modified;
             }

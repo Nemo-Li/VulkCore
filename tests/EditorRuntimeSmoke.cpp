@@ -1,3 +1,4 @@
+#include "vulkcore/Platform/WindowBindings.hpp"
 #include "vulkcore/Renderer/Renderer.hpp"
 #include "vulkcore/Scene/SceneSerializer.hpp"
 
@@ -17,6 +18,29 @@ void check(bool ok, const char* what) {
     if (!ok) throw std::runtime_error(what);
 }
 
+// Reuse only resident geometry and material slots. Supply independent visibility,
+// camera, transform and dynamic vertices without ticking the scene simulation.
+struct SyntheticWorld {
+    std::vector<MaterialData> materials;
+    MeshPart triangle;
+    Vertex vertex;
+    FrameTiming frameTiming() const { return FrameTiming::sample(0, 0, {}); }
+    void simulateFrame(FrameTiming, bool, FrameStorage& storage) {
+        storage.patches.push_back({VertexTarget::Scene, 0, {&vertex, 1}});
+    }
+    RenderPacket extractFrame(FrameTiming, bool, FrameStorage& storage) {
+        RenderWorldView world;
+        world.parts = {&triangle, 1};
+        world.materials = materials;
+        RenderPacket inputs;
+        inputs.clipFromScene = glm::mat4(1);
+        inputs.camera.viewport = {1280, 720, 1.0f / 1280, 1.0f / 720};
+        const auto packet = RenderExtract::extract(world, storage, inputs);
+        check(packet.opaque.size() + packet.transparent.size() == 1, "Synthetic draw missing");
+        return packet;
+    }
+};
+
 void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, const fs::path& model) {
     using Tool = DesktopEditor::SceneEditTool;
     check(fs::create_directories(out), "Choose a new output directory");
@@ -29,6 +53,7 @@ void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, 
     std::ofstream(mesh) << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
     {
         Renderer renderer(window, scene);
+        WindowBindings bindings(window, renderer, WindowBindings::Drop::Editor);
         const auto resources = out / "resources";
         const auto textures = resources / "tex";
         fs::create_directories(textures);
@@ -36,6 +61,8 @@ void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, 
             fs::copy_file(terrain.parent_path() / "textures/smaa/search.png",
                 textures / (std::string("DefaultMaterial-") + slot + ".png"));
         }
+        const auto preview = resources / model.filename();
+        fs::copy_file(model, preview);
         renderer.initializeResourceBrowser(resources);
         auto& editor = renderer.desktopEditor();
         const auto& session = editor.scene();
@@ -44,6 +71,13 @@ void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, 
             check(renderer.drawFrame(), "Failed to present an editor frame");
         };
         frame();
+        editor.selectResource(preview);
+        frame();
+        check(editor.resourcePreviewVisible(), "Resource preview missing");
+        renderer.captureTransitionFrame(0.5f, 1, out / "preview.png");
+        editor.selectResource({});
+        frame();
+        check(!editor.resourcePreviewVisible(), "Stale resource preview");
         editor.activateTool(Tool::SelectTransform);
         frame();
         renderer.queueEditorDrop({mesh}, 110, 590); // Resource files child at 1280 x 720.
@@ -94,10 +128,24 @@ void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, 
     }
     {
         Renderer viewer(window, {}, false, {}, Renderer::Mode::ModelViewer);
-        viewer.queueModelViewerDrop({model});
+        check(glfwGetWindowUserPointer(window) == nullptr, "Stale window binding");
+        WindowBindings bindings(window, viewer, WindowBindings::Drop::Viewer);
+        const auto drop = glfwSetDropCallback(window, nullptr);
+        check(drop != nullptr, "Missing viewer drop callback");
+        glfwSetDropCallback(window, drop);
+        const auto utf8 = model.u8string();
+        const char* filename = reinterpret_cast<const char*>(utf8.c_str());
+        drop(window, 1, &filename);
         check(viewer.drawFrame() && !viewer.desktopEditor().scene().document().mesh.hierarchy.children.empty(),
             "Viewer import failed");
         viewer.captureTransitionFrame(0.5f, 1, out / "viewer.png");
+        const auto& resident = viewer.desktopEditor().scene().document().mesh;
+        SyntheticWorld source{resident.materials, resident.parts.at(0), resident.vertices.at(0)};
+        check(source.triangle.indexCount >= 3, "Missing resident triangle");
+        source.triangle.indexCount = 3;
+        FrameCoordinator coordinator;
+        check(wasPresented(coordinator.run(viewer, source)), "Synthetic world presentation failed");
+        std::cout << "Resource preview, viewer drop and synthetic Vulkan frame passed\n";
     }
 }
 } // namespace

@@ -1,3 +1,4 @@
+#include "vulkcore/Platform/WindowBindings.hpp"
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 
@@ -33,11 +34,6 @@ void queueOpenFiles(VulkCore::Renderer& renderer, int count, const char* const* 
     renderer.queueModelViewerDrop(std::move(paths));
 }
 
-void onDrop(GLFWwindow* window, int count, const char** filenames) {
-    auto* renderer = static_cast<VulkCore::Renderer*>(glfwGetWindowUserPointer(window));
-    queueOpenFiles(*renderer, count, filenames);
-}
-
 void printUsage(std::ostream& out) {
     out << "Usage: sbfres_viewer [model.sbfres [model.Tex.sbfres [model_Animation.sbfres]]]\n"
         << "       sbfres_viewer textures.Tex.sbfres\n"
@@ -65,13 +61,12 @@ int main(int argc, char** argv) {
         glfwSetWindowSizeLimits(window.get(), 420, 300, GLFW_DONT_CARE, GLFW_DONT_CARE);
 
         VulkCore::Renderer renderer(window.get(), {}, false, {}, VulkCore::Renderer::Mode::ModelViewer);
-        glfwSetDropCallback(window.get(), onDrop);
+        VulkCore::WindowBindings bindings(window.get(), renderer, VulkCore::WindowBindings::Drop::Viewer);
         if (argc > 1) queueOpenFiles(renderer, argc - 1, argv + 1);
         while (!glfwWindowShouldClose(window.get())) {
             glfwPollEvents();
             if (!glfwWindowShouldClose(window.get())) renderer.drawFrame();
         }
-        glfwSetDropCallback(window.get(), nullptr);
         return EXIT_SUCCESS;
     } catch (const std::exception& error) {
         std::cerr << "sbfres_viewer: " << error.what() << '\n';
