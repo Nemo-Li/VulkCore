@@ -223,38 +223,6 @@ bool findInheritedRenderEnabled(
     return false;
 }
 
-void collectModelNodeIds(const ModelNode& node, std::vector<std::uint32_t>& nodeIds) {
-    nodeIds.push_back(node.nodeId);
-    for (const ModelNode& child : node.children) {
-        collectModelNodeIds(child, nodeIds);
-    }
-}
-
-bool removeModelNodeFromChildren(
-    ModelNode& parent,
-    std::uint32_t nodeId,
-    std::vector<std::uint32_t>& removedNodeIds
-) {
-    const auto childIt = std::find_if(
-        parent.children.begin(),
-        parent.children.end(),
-        [nodeId](const ModelNode& child) {
-            return child.nodeId == nodeId;
-        }
-    );
-    if (childIt != parent.children.end()) {
-        collectModelNodeIds(*childIt, removedNodeIds);
-        parent.children.erase(childIt);
-        return true;
-    }
-
-    for (ModelNode& child : parent.children) {
-        if (removeModelNodeFromChildren(child, nodeId, removedNodeIds)) {
-            return true;
-        }
-    }
-    return false;
-}
 
 std::size_t countModelNodes(const ModelNode& node) {
     std::size_t count = 1;

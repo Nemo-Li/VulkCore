@@ -20,7 +20,11 @@
 #include <vulkan/vulkan.h>
 
 #include "vulkcore/Scene/SceneDocument.hpp"
-#include "vulkcore/Simulation/SimulationWorld.hpp"
+#include "vulkcore/Session/SceneSession.hpp"
+#include "vulkcore/Editor/EditorSession.hpp"
+#ifdef VULKCORE_DESKTOP_EDITOR
+#include "vulkcore/Editor/DesktopEditor.hpp"
+#endif
 #include "vulkcore/Core/Config.hpp"
 #include "vulkcore/Gameplay/Player.hpp"
 #include "vulkcore/Renderer/Mesh.hpp"
@@ -73,19 +77,28 @@ public:
     bool saveSceneResource(const std::filesystem::path& path);
     void setFullscreen(bool enabled) {
         fullscreen_ = enabled;
-        if (enabled) sceneEditMode_ = false;
+        if (enabled) editor_.sceneEditMode_ = false;
     }
-    bool hasPendingSceneClose() const { return pendingSceneChange_ == EditorSceneChange::Close; }
+    bool hasPendingSceneClose() const { return session_.pending() == SceneChange::Close; }
     void setTerrainFrustumCullingEnabled(bool enabled) { terrainFrustumCullingEnabled_ = enabled; }
+    void queueStartupScene(const std::filesystem::path& path);
+#ifdef VULKCORE_DESKTOP_EDITOR
+    DesktopEditor& desktopEditor() { return editor_; }
     void initializeResourceBrowser(const std::filesystem::path& root);
     void queueEditorDrop(std::vector<std::filesystem::path> paths, double x, double y);
     void queueSceneOpen(const std::filesystem::path& path);
-    void queueStartupScene(const std::filesystem::path& path);
     void queueModelViewerDrop(std::vector<std::filesystem::path> paths);
+#endif
     void captureTransitionFrame(float progress, float time, const std::filesystem::path& output);
 
 private:
-    bool toolUiVisible() const { return !fullscreen_ && (toolUiVisible_ || hasPendingSceneClose()); }
+    bool toolUiVisible() const {
+#ifndef VULKCORE_DESKTOP_EDITOR
+        return false;
+#else
+        return !fullscreen_ && (toolUiVisible_ || hasPendingSceneClose());
+#endif
+    }
 
     struct SceneRenderTarget {
         VkImage colorImage = VK_NULL_HANDLE;
@@ -99,32 +112,6 @@ private:
         VkFramebuffer framebuffer = VK_NULL_HANDLE;
     };
 
-    struct ResourceBrowser {
-        struct Entry {
-            std::filesystem::path path;
-            bool directory = false;
-        };
-        struct DropZone {
-            std::filesystem::path directory;
-            float left, top, right, bottom;
-            bool contains(double x, double y) const {
-                return x >= left && x < right && y >= top && y < bottom;
-            }
-        };
-        struct Transfer {
-            std::filesystem::path source, directory;
-            bool move = false;
-        };
-        std::filesystem::path root, directory, selected, dragged;
-        std::filesystem::path pendingModelImport, pendingTrash;
-        std::vector<Entry> entries;
-        std::vector<DropZone> dropZones;
-        std::vector<Transfer> transfers;
-        std::chrono::steady_clock::time_point nextScan{};
-        std::array<char, 256> folderName{};
-        std::string status;
-        bool open = true;
-    };
     struct ResourcePreview {
         MeshData mesh;
         std::unique_ptr<Buffer> indices;
@@ -156,46 +143,13 @@ private:
     void shutdownImGui();
     bool buildImGuiFrame();
     void buildSceneLoadingFrame();
-    bool drawModelViewerUi();
-    void loadModelViewerDrop();
-    void selectViewerModel(std::size_t index);
-    void selectViewerShape(std::optional<std::size_t> shape);
-    void fitViewerModel();
-    void drawViewerPoints(const glm::mat4& clipFromScene);
-    void drawViewerTextures();
-    void updateViewerTexture();
-    void destroyViewerTexture();
-    bool drawGameEditor();
-    void queueSceneClose();
-    void setSceneEditMode(bool enabled);
-    void drawRoadBrushControls();
-    void drawTerrainEditorViewControl();
-    void updateTerrainEditorCamera(float deltaSeconds, bool viewportHovered);
-    void updateTerrainEditorTool(const glm::mat4& clipFromScene, bool viewportHovered);
-    bool movePlayerSpawn(const glm::vec2& position);
     std::optional<glm::vec3> terrainHitAtMouse(const glm::mat4& clipFromScene) const;
     std::optional<glm::vec3> terrainHitAtScreen(const glm::mat4& clipFromScene, glm::vec2 screen) const;
-    void drawPlacementControls();
-    void updatePlacementTool(const glm::mat4& clipFromScene, bool overScene);
-    void processPlacementImports();
-    void selectPlacement(std::size_t index);
-    void applyPlacement(glm::vec2 center, bool reroll);
-    std::vector<PlacementFootprint> placementObstacles(std::optional<std::size_t> exclude);
-    glm::vec3 updateGameEditorSelection(float deltaSeconds, bool viewportHovered);
-    void drawGameSelectionOutline(const glm::mat4& clipFromScene);
     bool drawMiniMap(const glm::vec2& viewportOrigin, const glm::vec2& viewportSize);
     bool canIssuePlayerMove() const;
     void issuePlayerMove(const glm::vec3& destination);
     void updatePlayerMoveClick(const glm::mat4& clipFromScene, bool viewportHovered);
     void appendPlayerMoveMarker(float deltaSeconds);
-    void drawResourceBrowser();
-    void scanResourceDirectory();
-    void processResourceTransfers();
-    void processResourceTrash();
-    bool editorDeletePressed() const;
-    void acceptSceneModelDrop();
-    void processSceneModelDrop();
-    void drawResourcePreview();
     void importRealtimeEffect(const std::filesystem::path& path);
     void frameRealtimeEffect(const ModelNode& node);
     void loadResourcePreview();
@@ -204,20 +158,6 @@ private:
     void createResourcePreviewTargets();
     void destroyResourcePreviewTargets();
     void recordResourcePreview(VkCommandBuffer commandBuffer);
-    void drawGameInspector();
-    void changeEditorMaterialTexture(std::uint32_t index, const std::filesystem::path& path);
-    void drawGameOutliner();
-    void openEditorFilePicker(const char* title, EditorFileType type, const std::filesystem::path& directory,
-                              std::function<void(const std::filesystem::path&)> accept);
-    void drawEditorFilePicker();
-    void drawEditorTexture(const char* label, const std::filesystem::path& path,
-                           const std::filesystem::path& defaultPath,
-                           std::function<void(const std::filesystem::path&)> accept);
-    void drawEditorMaterial(std::uint32_t index, std::string_view family);
-    void drawEditorShader(ShaderStage stage, const std::string& name, std::string_view family,
-                          std::optional<std::uint32_t> material = std::nullopt);
-    void drawEditorShaderDialog();
-    void applyEditorShader();
     void applySkyboxTexture(const std::filesystem::path& path);
     struct TerrainMaterialImages {
         DecodedTexturePixels albedo;
@@ -341,11 +281,9 @@ private:
     );
     void createTornadoPreview();
     void updatePlayerSkillEffects();
-    bool removeSceneNodeById(std::uint32_t nodeId);
-    void selectModelNode(ModelNode& node);
+    bool removeSceneNodeById(std::uint32_t nodeId, bool authored = false);
     void updateSceneNodeTransforms(float elapsedSeconds, float deltaSeconds, const glm::vec3& editMovement,
         bool updateSkinning = true);
-    void drawEnemyPatrol(const ModelNode& modelRoot);
     SkeletalAnimationInstance* sceneAnimation(std::uint32_t rootNodeId);
     void configurePlayerRunAnimation();
     void updateSkeletalAnimations(float deltaSeconds);
@@ -392,12 +330,6 @@ private:
     void recreatePresentSemaphores();
     void updateCameraBasis();
     std::optional<glm::mat4> updateUniformBuffer();
-    void drawMaterialControls(
-        MaterialData& material,
-        std::int32_t materialKey,
-        bool& shouldSaveSettings,
-        const std::filesystem::path* modelResourcePath = nullptr
-    );
     bool importModelResource(
         const std::filesystem::path& path,
         std::optional<std::uint32_t> preferredRootNodeId = std::nullopt,
@@ -425,8 +357,6 @@ private:
     ) const;
     std::uint32_t materialIndexForPart(const MeshPart& part) const;
     std::int32_t inheritedMaterialOverrideForSceneNode(std::uint32_t nodeId) const;
-    void drawSkeletalAnimationControls(ModelNode& node, bool& shouldSaveSettings);
-    void drawParticleSystemControls(std::uint32_t nodeId, bool& shouldSaveSettings, ModelNode* node = nullptr);
     void recordLegacySceneTransfer(VkCommandBuffer commandBuffer, uint32_t imageIndex);
     void recordCommandBuffer(
         VkCommandBuffer commandBuffer,
@@ -445,30 +375,6 @@ private:
 
     Window* window_ = nullptr;
     Mode mode_ = Mode::Scene;
-    std::vector<std::filesystem::path> viewerDropPaths_;
-    std::string viewerFilename_;
-    std::string viewerAnimationFilename_;
-    std::string viewerError_;
-    std::size_t viewerModelIndex_ = 0;
-    std::optional<std::size_t> viewerShapeIndex_;
-    bool viewerHasSurface_ = false;
-    struct ViewerPoint {
-        std::uint32_t nodeId;
-        std::uint32_t vertexIndex;
-    };
-    std::vector<ViewerPoint> viewerPoints_;
-    bool viewerShowingTextures_ = false;
-    struct ViewerTextures {
-        SbfresTextureArchive archive;
-        std::string filename;
-        std::string error;
-        std::size_t index = 0;
-        std::uint32_t layer = 0;
-        bool showAlpha = false;
-        bool reload = false;
-        std::unique_ptr<Texture> image;
-        VkDescriptorSet descriptor = VK_NULL_HANDLE;
-    } viewerTextures_;
     std::chrono::steady_clock::time_point startTime_;
     std::unique_ptr<VulkanContext> context_;
     std::unique_ptr<SwapChain> swapChain_;
@@ -523,7 +429,18 @@ private:
     std::uint32_t sunShadowTileSize_ = 0;
     std::uint32_t uniformSliceStride_ = 0;
     bool sunShadowsActive_ = false;
-    SceneDocument document_;
+    SceneSession session_;
+    // Temporary backend views used by the existing scene loader and draw path.
+    SceneDocument& document_ = session_.document_;
+    SimulationWorld& simulation_ = session_.simulation_;
+    RoadPaint& roadPaint_ = session_.roadPaint_;
+    std::vector<PlacedBatch>& placementBatches_ = session_.placementBatches_;
+#ifdef VULKCORE_DESKTOP_EDITOR
+    friend class DesktopEditor;
+    DesktopEditor editor_{*this, session_};
+#else
+    EditorSession editor_;
+#endif
     struct ForestModel {
         TerrainChunkBounds bounds;
         std::vector<MeshPart> parts;
@@ -539,15 +456,9 @@ private:
     std::vector<ForestSpecies> forestSpecies_;
     std::vector<ForestModel> forestModels_;
     std::vector<ForestInstance> forestInstances_;
-    struct PlacedBatch {
-        PlacementBatch layout;
-        std::optional<std::size_t> modelIndex;
-    };
-    std::vector<PlacedBatch> placementBatches_;
     std::map<std::filesystem::path, std::size_t> placementModels_;
     std::vector<ForestInstance> placementInstances_;
     std::unique_ptr<TerrainScene> terrainScene_;
-    RoadPaint roadPaint_;
     float ochreDirtRatio_ = kDefaultOchreDirtRatio;
     std::uint64_t roadIndexRevision_ = 0;
     std::vector<std::uint32_t> roadIndex_;
@@ -615,7 +526,6 @@ private:
     std::size_t terrainDrawCandidates_ = 0;
     std::size_t terrainDrawCulled_ = 0;
     std::unique_ptr<PhysicsWorld> physicsWorld_;
-    SimulationWorld simulation_;
     std::filesystem::path terrainResourcePath_;
     std::filesystem::path roadLayoutPath_;
     std::size_t inlineRoadPathCount_ = 0;
@@ -715,7 +625,6 @@ private:
     bool imguiInitialized_ = false;
     bool toolUiVisible_ = true;
     bool fullscreen_ = false;
-    bool sceneEditMode_ = false;
     bool miniMapVisible_ = true;
     bool screenshotFromToolbar_ = false;
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
@@ -723,76 +632,13 @@ private:
     bool selectSceneWorkspace_ = false;
     std::unique_ptr<EffectEditorView> effectEditorView_;
 #endif
-#ifndef VULKCORE_OHOS
-    enum class SceneEditTool { LocatePlayer, RoadBrush, SelectTransform, PlaceModels };
-    enum class PlacementClick { Select, SetCenter, MoveInstance };
-    PlacementClick placementClick_ = PlacementClick::Select;
-    std::optional<std::size_t> selectedPlacement_;
-    int placementInstanceIndex_ = 1;
-    int placementCount_ = 1;
-    float placementRadius_ = 25.0f;
-    float placementScale_ = 1.0f;
-    glm::vec2 placementCenter_{0.0f};
-    struct PendingPlacementImport {
-        std::filesystem::path path;
-        glm::vec2 screen;
-        std::optional<glm::vec2> point;
-    };
-    std::vector<PendingPlacementImport> placementImports_;
-    std::string placementStatus_;
-    SceneEditTool sceneEditTool_ = SceneEditTool::LocatePlayer;
-    struct TerrainEditorCamera {
-        glm::vec3 originalPosition;
-        glm::vec3 originalTarget;
-        float yaw;
-        float pitch;
-        float distance;
-        bool dragging = false;
-        bool panning = false;
-    };
-    std::optional<TerrainEditorCamera> terrainEditorCamera_;
-    bool terrainEditorTopDown_ = false;
-    bool roadBrushDragging_ = false;
-    bool terrainViewportOwnsInput_ = false;
-    bool roadStrokeHasPoint_ = false;
-    RoadSurface roadBrushSurface_ = RoadSurface::Mud;
-    float roadBrushRadius_ = RoadPaint::kDefaultRadius;
-    glm::vec4 sceneEditorViewport_{0.0f}; // left, top, right, bottom in ImGui coordinates
-    ResourceBrowser resourceBrowser_;
+#ifdef VULKCORE_DESKTOP_EDITOR
     ResourcePreview resourcePreview_;
-    std::optional<NodeRef> pendingSceneNodeRemoval_;
 #endif
-    enum class EditorSceneChange { None, Open, Create, Close };
-    EditorSceneChange pendingSceneChange_ = EditorSceneChange::None;
-    std::filesystem::path pendingSceneOpen_;
     std::unique_ptr<SceneLoadTask> sceneLoad_;
     std::filesystem::path loadingScenePath_;
     std::atomic<bool> sceneLoadCancelled_{false};
     bool sceneLoadApplying_ = false;
-    bool editorDirty_ = false;
-    bool editorSceneChangeConfirmed_ = false;
-    enum class EditorSelection { None, Node, Skybox, Environment, GrassGround, PlayerSettings };
-    EditorSelection editorSelection_ = EditorSelection::None;
-    std::optional<std::uint32_t> editorPart_;
-    struct EditorFilePicker {
-        std::string title;
-        EditorFileType type{};
-        std::filesystem::path directory;
-        std::array<char, 2048> path{};
-        std::function<void(const std::filesystem::path&)> accept;
-    } editorFilePicker_;
-    struct EditorShaderDialog {
-        ShaderStage stage = ShaderStage::Vertex;
-        std::string family;
-        std::string chosen;
-        std::optional<std::uint32_t> material;
-        std::string source;
-        std::string original;
-        std::string status;
-        std::vector<std::string> candidates;
-    } editorShader_;
-    bool editorShaderRequested_ = false;
-    bool editorShaderApplyRequested_ = false;
     glm::vec3 cameraPosition_{0.0f, 0.0f, 4.0f};
     glm::vec3 cameraForward_{0.0f, 0.0f, -1.0f};
     glm::vec3 cameraRight_{1.0f, 0.0f, 0.0f};
@@ -822,22 +668,12 @@ private:
     std::uint32_t sunVertexStart_ = 0;
     std::uint32_t sunIndexStart_ = 0;
     bool sunPresent_ = false;
-    std::optional<NodeRef> selectedNode_;
     ModelNode* selectedModelNode() {
-        return selectedNode_ ? document_.resolve(*selectedNode_) : nullptr;
+        return editor_.selectedNode_ ? document_.resolve(*editor_.selectedNode_) : nullptr;
     }
     const ModelNode* selectedModelNode() const {
-        return selectedNode_ ? document_.resolve(*selectedNode_) : nullptr;
+        return editor_.selectedNode_ ? document_.resolve(*editor_.selectedNode_) : nullptr;
     }
-    std::array<char, 128> materialNameBuffer_{};
-    std::int32_t materialNameMaterialIndex_ = -1;
-    std::array<char, 512> materialTexturePathBuffer_{};
-    std::int32_t materialTexturePathMaterialIndex_ = -1;
-    std::array<char, 512> materialNormalTexturePathBuffer_{};
-    std::int32_t materialNormalTexturePathMaterialIndex_ = -1;
-    std::array<char, 512> materialSpecularTexturePathBuffer_{};
-    std::int32_t materialSpecularTexturePathMaterialIndex_ = -1;
-    std::string materialEditorContext_;
     enum class ResourceSelectionType : std::uint8_t {
         Model = 0,
         Material,

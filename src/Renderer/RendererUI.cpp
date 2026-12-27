@@ -67,204 +67,15 @@ void Renderer::shutdownImGui() {
         return;
     }
 
-    destroyViewerTexture();
+#ifdef VULKCORE_DESKTOP_EDITOR
+    editor_.destroyViewerTexture();
+#endif
     ImGui_ImplVulkan_Shutdown();
     shutdownWindowImGui();
     ImGui::DestroyContext();
     imguiInitialized_ = false;
 }
 
-void Renderer::drawParticleSystemControls(std::uint32_t nodeId, bool& shouldSaveSettings, ModelNode* node) {
-    const auto systemIt = particleSystems_.find(nodeId);
-    if (systemIt == particleSystems_.end()) {
-        ImGui::TextWrapped("Particle component is not available for this object.");
-        return;
-    }
-    ParticleSystem& particleSystem = systemIt->second;
-    ParticleSystemSettings& settings = particleSystem.settings();
-    bool settingsChanged = false;
-    if (particleTexturePathNodeId_ != nodeId) {
-        particleTexturePathNodeId_ = nodeId;
-        particleTexturePathBuffer_.fill('\0');
-        const std::string path = settings.texturePath.string();
-        const std::size_t copyCount = std::min(
-            path.size(),
-            particleTexturePathBuffer_.size() - 1
-        );
-        std::copy_n(path.data(), copyCount, particleTexturePathBuffer_.data());
-    }
-
-    if (node) {
-        ImGui::SeparatorText("GameObject Transform");
-        ImGui::DragFloat3(
-            "Object position",
-            &node->transformTranslation.x,
-            0.01f,
-            -2.0f,
-            2.0f,
-            "%.2f"
-        );
-        shouldSaveSettings |= ImGui::IsItemDeactivatedAfterEdit();
-        ImGui::DragFloat3(
-            "Object rotation",
-            &node->transformRotationDegrees.x,
-            1.0f,
-            -360.0f,
-            360.0f,
-            "%.1f deg"
-        );
-        shouldSaveSettings |= ImGui::IsItemDeactivatedAfterEdit();
-        ImGui::SliderFloat(
-            "Object scale",
-            &node->transformScaleFactor,
-            kMinimumModelScaleFactor,
-            kMaximumModelScaleFactor,
-            "%.2fx"
-        );
-        shouldSaveSettings |= ImGui::IsItemDeactivatedAfterEdit();
-    }
-
-    bool enabled = settings.enabled;
-    if (ImGui::Checkbox("Enabled", &enabled)) {
-        particleSystem.setEnabled(enabled);
-        shouldSaveSettings = true;
-    }
-    ImGui::SameLine();
-    ImGui::Text("Alive: %zu", particleSystem.aliveCount());
-    if (node && ImGui::Checkbox("Play on awake", &settings.playOnAwake)) {
-        shouldSaveSettings = true;
-    }
-    bool looping = settings.looping;
-    if (ImGui::Checkbox("Looping", &looping)) {
-        settings.looping = looping;
-        settingsChanged = true;
-    }
-    if (ImGui::Button("Play")) {
-        particleSystem.play();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Stop")) {
-        particleSystem.stop();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Restart")) {
-        particleSystem.restart();
-    }
-
-    int maxParticles = static_cast<int>(settings.maxParticles);
-    if (ImGui::SliderInt("Max particles", &maxParticles, 1, static_cast<int>(
-            ParticleSystem::kMaximumSupportedParticles))) {
-        settings.maxParticles = static_cast<std::uint32_t>(maxParticles);
-        settingsChanged = true;
-    }
-    ImGui::SliderFloat("Duration", &settings.duration, 0.05f, 60.0f, "%.2f s");
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::SliderFloat("Emission rate", &settings.emissionRate, 0.0f, 1000.0f, "%.1f /s");
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-
-    ImGui::SeparatorText("Main Module");
-    ImGui::SliderFloat("Start lifetime", &settings.startLifetime, 0.02f, 20.0f, "%.2f s");
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::SliderFloat("Lifetime randomness", &settings.lifetimeRandomness, 0.0f, 1.0f, "%.2f");
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::SliderFloat("Start speed", &settings.startSpeed, 0.0f, 8.0f, "%.2f");
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::SliderFloat("Speed randomness", &settings.speedRandomness, 0.0f, 1.0f, "%.2f");
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::SliderFloat("Gravity", &settings.gravityModifier, -4.0f, 4.0f, "%.2f");
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-    if (node) {
-        ImGui::DragFloat3(
-            "Position",
-            &settings.position.x,
-            0.01f,
-            -2.0f,
-            2.0f,
-            "%.2f"
-        );
-        settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-    }
-
-    ImGui::SeparatorText("Shape");
-    const char* shapeLabels[] = {"Point", "Sphere", "Cone", "Tornado", "Ring"};
-    int shape = static_cast<int>(settings.shape);
-    if (ImGui::Combo("Emitter shape", &shape, shapeLabels, IM_ARRAYSIZE(shapeLabels))) {
-        settings.shape = static_cast<ParticleSystemSettings::Shape>(shape);
-        settingsChanged = true;
-    }
-    ImGui::SliderFloat("Spread", &settings.spreadDegrees, 0.0f, 89.0f, "%.1f deg");
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::DragFloat3(
-        "Direction",
-        &settings.emissionDirection.x,
-        0.01f,
-        -1.0f,
-        1.0f,
-        "%.2f"
-    );
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::SliderFloat("Shape radius", &settings.shapeRadius, 0.0f, 1.0f, "%.2f");
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-
-    ImGui::SeparatorText("Over Lifetime");
-    ImGui::SliderFloat("Start size", &settings.startSize, 0.001f, 0.5f, "%.3f");
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::SliderFloat("End size", &settings.endSize, 0.001f, 0.5f, "%.3f");
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::SliderFloat(
-        "Rotation speed",
-        &settings.rotationSpeedDegrees,
-        -360.0f,
-        360.0f,
-        "%.1f deg/s"
-    );
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::ColorEdit4("Start color", &settings.startColor.x);
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::ColorEdit4("End color", &settings.endColor.x);
-    settingsChanged |= ImGui::IsItemDeactivatedAfterEdit();
-
-    const char* blendLabels[] = {"Alpha", "Additive"};
-    int blendMode = static_cast<int>(settings.blendMode);
-    if (ImGui::Combo("Blend mode", &blendMode, blendLabels, IM_ARRAYSIZE(blendLabels))) {
-        settings.blendMode = static_cast<ParticleSystemSettings::BlendMode>(blendMode);
-        settingsChanged = true;
-    }
-
-    ImGui::SeparatorText("Renderer");
-    ImGui::InputText(
-        "Particle texture",
-        particleTexturePathBuffer_.data(),
-        particleTexturePathBuffer_.size()
-    );
-    if (ImGui::Button("Load particle texture")) {
-        settings.texturePath = particleTexturePathBuffer_.data();
-        loadParticleTexture(nodeId);
-        shouldSaveSettings = true;
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Clear particle texture")) {
-        settings.texturePath.clear();
-        particleTexturePathBuffer_.fill('\0');
-        loadParticleTexture(nodeId);
-        shouldSaveSettings = true;
-    }
-    if (particleTextures_.contains(nodeId)) {
-        ImGui::TextWrapped("Texture loaded; RGBA is multiplied by particle color.");
-    } else {
-        ImGui::TextWrapped("No valid texture; using the soft-circle fallback.");
-    }
-    if (node && ImGui::Button("Reset particle settings")) {
-        particleSystem.setSettings(ParticleSystemSettings{});
-        particleTexturePathBuffer_.fill('\0');
-        loadParticleTexture(nodeId);
-        shouldSaveSettings = true;
-    }
-    if (settingsChanged) {
-        particleSystem.setSettings(ParticleSystem::sanitizeSettings(settings));
-        shouldSaveSettings = true;
-    }
-}
 
 void Renderer::updateTransition(float seconds) {
     if (!transitionSettings_.enabled || !fixedFrameOutput_.empty()) return;
@@ -295,7 +106,7 @@ void Renderer::updateCameraOrbit(bool viewportHovered) {
         return;
     }
 
-    if (effectCamera_ && mode_ == Mode::Scene && viewportHovered && !sceneEditMode_ &&
+    if (effectCamera_ && mode_ == Mode::Scene && viewportHovered && !editor_.sceneEditMode_ &&
         !ImGui::IsAnyItemActive() && ImGui::GetIO().MouseWheel != 0.0f) {
         const auto offset = cameraPosition_ - cameraTarget_;
         const float radius = glm::length(offset);
@@ -303,7 +114,7 @@ void Renderer::updateCameraOrbit(bool viewportHovered) {
             const float zoom = std::clamp(std::exp(-0.12f * ImGui::GetIO().MouseWheel), 0.5f, 2.0f);
             const float distance = std::clamp(radius * zoom, 0.1f * modelScale_, 10000.0f * modelScale_);
             cameraPosition_ = cameraTarget_ + offset * (distance / radius);
-            if (!playerController_.active() && !transitionSettings_.enabled) editorDirty_ = true;
+            if (!playerController_.active() && !transitionSettings_.enabled) session_.changed();
         }
     }
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -343,7 +154,7 @@ void Renderer::updateCameraOrbit(bool viewportHovered) {
     const glm::vec3 direction(yaw * glm::vec4(glm::normalize(horizontal), 0.0f));
     cameraPosition_ = cameraTarget_ + radius * (direction * std::cos(pitch) + up * std::sin(pitch));
     cameraBasisInitialized_ = false;
-    if (effectCamera_ && !playerController_.active() && !transitionSettings_.enabled) editorDirty_ = true;
+    if (effectCamera_ && !playerController_.active() && !transitionSettings_.enabled) session_.changed();
 }
 
 bool Renderer::drawMiniMap(const glm::vec2& viewportOrigin, const glm::vec2& viewportSize) {
@@ -390,14 +201,14 @@ bool Renderer::drawMiniMap(const glm::vec2& viewportOrigin, const glm::vec2& vie
     const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
 
     ImGui::TextUnformatted("Mini Map");
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
     if (canvasSide >= 90.0f) {
         ImGui::SameLine();
         ImGui::TextDisabled("[M]");
     }
 #endif
     const ImVec2 canvasMinimum = ImGui::GetCursorScreenPos();
-    const bool clickToMove = playerController_.clickToMoveEnabled() && !sceneEditMode_;
+    const bool clickToMove = playerController_.clickToMoveEnabled() && !editor_.sceneEditMode_;
     ImGui::InvisibleButton("##MiniMapCanvas", ImVec2(canvasSide, canvasSide),
         clickToMove ? ImGuiButtonFlags_MouseButtonRight : ImGuiButtonFlags_MouseButtonLeft);
     const bool mapHovered = ImGui::IsItemHovered();
@@ -527,14 +338,14 @@ bool Renderer::buildImGuiFrame() {
     newWindowImGuiFrame(context_->window(), swapChain_->extent());
     ImGui::NewFrame();
 
-    if (mode_ == Mode::ModelViewer) {
-        return drawModelViewerUi();
-    }
+#ifdef VULKCORE_DESKTOP_EDITOR
+    if (mode_ == Mode::ModelViewer) return editor_.drawModelViewerUi();
+#endif
 
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
     if (!fullscreen_ && ImGui::IsKeyPressed(ImGuiKey_F3, false)) {
         toolUiVisible_ = !toolUiVisible_;
-        if (!toolUiVisible_) sceneEditMode_ = false;
+        if (!toolUiVisible_) editor_.sceneEditMode_ = false;
     }
 #endif
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
@@ -543,13 +354,13 @@ bool Renderer::buildImGuiFrame() {
     const auto& io = ImGui::GetIO();
     const bool sceneShortcuts = io.KeyMods == 0 && !io.WantTextInput &&
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
     if (sceneShortcuts && !ImGui::IsAnyItemActive() && !ImGui::GetDragDropPayload() &&
         ImGui::IsKeyPressed(ImGuiKey_X, false)) {
-        queueSceneClose();
+        editor_.queueSceneClose();
     }
     if (!fullscreen_ && sceneShortcuts && fixedFrameOutput_.empty() && ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
-        setSceneEditMode(!sceneEditMode_);
+        editor_.setSceneEditMode(!editor_.sceneEditMode_);
     }
 #endif
     if (playerController_.active() && ImGui::IsKeyPressed(ImGuiKey_F2, false)) {
@@ -559,12 +370,12 @@ bool Renderer::buildImGuiFrame() {
         if (ImGui::IsKeyPressed(ImGuiKey_M, false)) {
             miniMapVisible_ = !miniMapVisible_;
         }
-        if (!sceneEditMode_ && !effectCamera_ && ImGui::IsKeyPressed(ImGuiKey_T, false)) {
+        if (!editor_.sceneEditMode_ && !effectCamera_ && ImGui::IsKeyPressed(ImGuiKey_T, false)) {
             playerController_.recenterFollowCamera();
         }
     }
     if (transitionSettings_.enabled) {
-        const bool held = !sceneEditMode_ && !playerController_.debugModeEnabled() &&
+        const bool held = !editor_.sceneEditMode_ && !playerController_.debugModeEnabled() &&
             ImGui::IsKeyDown(ImGuiKey_Space) &&
             (cameraOrbitDragging_ || !ImGui::IsAnyItemActive());
         if (held != transitionHeld_) {
@@ -574,9 +385,9 @@ bool Renderer::buildImGuiFrame() {
         }
     }
     bool viewportHovered = !io.WantCaptureMouse;
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
     if (toolUiVisible()) {
-        viewportHovered = drawGameEditor();
+        viewportHovered = editor_.drawGameEditor();
     } else
 #endif
     {

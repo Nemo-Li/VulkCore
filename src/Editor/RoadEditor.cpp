@@ -1,0 +1,230 @@
+#include "../Renderer/RendererImplementation.hpp"
+
+#ifndef VULKCORE_OHOS
+#include "vulkcore/Terrain/Terrain.hpp"
+#endif
+
+namespace VulkCore {
+
+namespace {
+
+bool terrainInputAvailable(bool viewportOwnsInput) {
+    const auto& io = ImGui::GetIO();
+    return !io.AppFocusLost && !io.WantTextInput && (viewportOwnsInput || !ImGui::IsAnyItemActive()) &&
+        !ImGui::GetDragDropPayload() &&
+        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+}
+
+bool insideTerrainViewport(const glm::vec4& viewport, ImVec2 point) {
+    return point.x >= viewport.x && point.x < viewport.z &&
+        point.y >= viewport.y && point.y < viewport.w;
+}
+
+} // namespace
+
+bool DesktopEditor::paintRoad(glm::vec2 point, bool continuing) {
+    if (!backend_.terrainEditorActive() || backend_.terrainScene_->hasRoadMesh() || backend_.sceneLoad_ ||
+        sceneEditTool_ != SceneEditTool::RoadBrush || session_.pending() != SceneChange::None) return false;
+    return session_.paintRoad(roadBrushSurface_, roadBrushRadius_, point, continuing);
+}
+
+void DesktopEditor::drawRoadBrushControls() {
+    ImGui::SeparatorText("Road Brush");
+    constexpr const char* surfaces[] = {"Erase", "Ochre dirt", "Gravel", "Stone paving"};
+    int surface = static_cast<int>(roadBrushSurface_);
+    if (ImGui::Combo("Surface", &surface, surfaces, IM_ARRAYSIZE(surfaces))) {
+        roadBrushSurface_ = static_cast<RoadSurface>(surface);
+    }
+    ImGui::SliderFloat("Radius", &roadBrushRadius_, RoadPaint::kMinimumRadius,
+        RoadPaint::kMaximumRadius, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
+    if (roadBrushSurface_ == RoadSurface::Mud) {
+        ImGui::TextDisabled("Width varies along the stroke");
+        int dirtPercent = static_cast<int>(std::lround(backend_.ochreDirtRatio_ * 100.0f));
+        if (ImGui::SliderInt("Ochre dirt mix", &dirtPercent, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+            backend_.ochreDirtRatio_ = static_cast<float>(dirtPercent) / 100.0f;
+            session_.changed();
+        }
+    }
+    drawTerrainEditorViewControl();
+    ImGui::TextWrapped("Left drag: paint\nRight drag: look\nWASD: move\nWheel: zoom");
+    if (session_.roads().full()) ImGui::TextWrapped("This scene has reached its road stroke limit.");
+}
+
+void DesktopEditor::drawTerrainEditorViewControl() {
+    constexpr const char* views[] = {"Perspective", "Top-down"};
+    int view = terrainEditorTopDown_ ? 1 : 0;
+    if (ImGui::Combo("View", &view, views, IM_ARRAYSIZE(views))) terrainEditorTopDown_ = view == 1;
+}
+
+void DesktopEditor::updateTerrainEditorCamera(float deltaSeconds, bool viewportHovered) {
+    const bool active = backend_.terrainEditorActive();
+    if (!active || sceneEditTool_ != SceneEditTool::RoadBrush) {
+        roadBrushDragging_ = false;
+        roadStrokeHasPoint_ = false;
+    }
+    if (!active) {
+        if (terrainEditorCamera_) {
+            if (!backend_.playerController_.active()) {
+                backend_.cameraPosition_ = terrainEditorCamera_->originalPosition;
+                backend_.cameraTarget_ = terrainEditorCamera_->originalTarget;
+                backend_.cameraBasisInitialized_ = false;
+            }
+            terrainEditorCamera_.reset();
+        }
+        return;
+    }
+
+    const auto& terrain = *backend_.terrainScene_;
+    const auto toRenderUnits = [&](const glm::vec3& point) { return (point - backend_.modelCenter_) * backend_.modelScale_; };
+    const auto toTerrainUnits = [&](const glm::vec3& point) { return point / backend_.modelScale_ + backend_.modelCenter_; };
+    const bool hasPlayer = backend_.playerController_.active();
+    const auto& boundsMin = terrain.boundsMinimum();
+    const auto& boundsMax = terrain.boundsMaximum();
+    const float maxDistance = std::max(60.0f, glm::length(boundsMax - boundsMin));
+    if (!terrainEditorCamera_) {
+        const glm::vec3 offset = backend_.cameraPosition_ - backend_.cameraTarget_;
+        const float distance = glm::length(offset);
+        const float yaw = std::atan2(offset.x, offset.z);
+        const float pitch = distance > 0.0f ? std::asin(std::clamp(offset.y / distance, -1.0f, 1.0f)) : 0.0f;
+        terrainEditorCamera_ = TerrainEditorCamera{backend_.cameraPosition_, backend_.cameraTarget_, yaw,
+            std::clamp(pitch, glm::radians(38.0f), glm::radians(85.0f)),
+            hasPlayer ? 24.0f : std::clamp(distance / backend_.modelScale_, 12.0f, maxDistance)};
+        if (hasPlayer) backend_.cameraTarget_ = toRenderUnits(backend_.playerController_.position());
+    }
+
+    auto& camera = *terrainEditorCamera_;
+    const auto& io = ImGui::GetIO();
+    const bool available = terrainInputAvailable(terrainViewportOwnsInput_) && session_.pending() == SceneChange::None;
+    const bool overScene = available && viewportHovered && insideTerrainViewport(sceneEditorViewport_, io.MousePos);
+    const bool placement = sceneEditTool_ == SceneEditTool::PlaceModels;
+    const bool panPressed = ImGui::IsMouseClicked(ImGuiMouseButton_Middle) ||
+        (io.KeyShift && ImGui::IsMouseClicked(ImGuiMouseButton_Left));
+    const bool panHeld = ImGui::IsMouseDown(ImGuiMouseButton_Middle) ||
+        (io.KeyShift && ImGui::IsMouseDown(ImGuiMouseButton_Left));
+    if (panPressed) camera.panning = placement && overScene;
+    if (!available || !placement || !panHeld) camera.panning = false;
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) camera.dragging = overScene;
+    if (!available || !ImGui::IsMouseDown(ImGuiMouseButton_Right)) camera.dragging = false;
+    if (camera.dragging && !ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        constexpr float radiansPerPixel = 0.005f;
+        camera.yaw = std::remainder(camera.yaw - io.MouseDelta.x * radiansPerPixel, glm::two_pi<float>());
+        if (!terrainEditorTopDown_) {
+            camera.pitch = std::clamp(camera.pitch + io.MouseDelta.y * radiansPerPixel,
+                glm::radians(-45.0f), glm::radians(85.0f));
+        }
+    }
+    if (overScene && !roadBrushDragging_ && io.MouseWheel != 0.0f) {
+        camera.distance = std::clamp(camera.distance * std::exp(-0.14f * io.MouseWheel), 4.0f, maxDistance);
+    }
+
+    const glm::vec3 back(std::sin(camera.yaw), 0.0f, std::cos(camera.yaw));
+    const glm::vec3 right(back.z, 0.0f, -back.x);
+    const auto pan = [&](const glm::vec3& movement) {
+        glm::vec3 pivot = toTerrainUnits(backend_.cameraTarget_) + movement;
+        pivot.x = std::clamp(pivot.x, boundsMin.x, boundsMax.x);
+        pivot.z = std::clamp(pivot.z, boundsMin.z, boundsMax.z);
+        if (const auto height = terrain.renderedHeightAtWorld({pivot.x, pivot.z})) pivot.y = *height;
+        backend_.cameraTarget_ = toRenderUnits(pivot);
+    };
+    if (camera.panning && !panPressed) {
+        const float metersPerPixel = 1.3f * camera.distance / std::max(1.0f, io.DisplaySize.y);
+        pan(metersPerPixel * (-io.MouseDelta.x * right - io.MouseDelta.y * back));
+    }
+    if ((overScene || camera.dragging) && io.KeyMods == 0) {
+        const auto axis = [](ImGuiKey positive, ImGuiKey negative) {
+            return static_cast<float>(ImGui::IsKeyDown(positive)) - static_cast<float>(ImGui::IsKeyDown(negative));
+        };
+        const glm::vec3 movement = axis(ImGuiKey_D, ImGuiKey_A) * right - axis(ImGuiKey_W, ImGuiKey_S) * back;
+        if (movement != glm::vec3(0.0f)) {
+            pan(glm::normalize(movement) * (camera.distance * 0.85f * deltaSeconds));
+        }
+    }
+
+    if (terrainEditorTopDown_) {
+        const float height = std::max(boundsMax.y + 10.0f, toTerrainUnits(backend_.cameraTarget_).y + camera.distance);
+        backend_.cameraPosition_ = {backend_.cameraTarget_.x, (height - backend_.modelCenter_.y) * backend_.modelScale_, backend_.cameraTarget_.z};
+        backend_.cameraUp_ = -back;
+    } else {
+        const glm::vec3 offset = camera.distance *
+            (std::cos(camera.pitch) * back + glm::vec3(0.0f, std::sin(camera.pitch), 0.0f));
+        glm::vec3 position = toTerrainUnits(backend_.cameraTarget_) + offset;
+        if (const auto ground = terrain.renderedHeightAtWorld({position.x, position.z})) {
+            position.y = std::max(position.y, *ground + 0.5f);
+        }
+        backend_.cameraPosition_ = toRenderUnits(position);
+        backend_.cameraUp_ = glm::vec3(0.0f, 1.0f, 0.0f);
+    }
+    backend_.cameraBasisInitialized_ = true;
+}
+
+void DesktopEditor::updateTerrainEditorTool(const glm::mat4& clipFromScene, bool viewportHovered) {
+    const auto& io = ImGui::GetIO();
+    const bool available = terrainInputAvailable(terrainViewportOwnsInput_) && session_.pending() == SceneChange::None &&
+        !terrainEditorCamera_->dragging && !terrainEditorCamera_->panning &&
+        !ImGui::IsMouseDown(ImGuiMouseButton_Right) && io.KeyMods == 0;
+    const bool overScene = available && viewportHovered && insideTerrainViewport(sceneEditorViewport_, io.MousePos);
+    if (sceneEditTool_ == SceneEditTool::PlaceModels) {
+        updatePlacementTool(clipFromScene, overScene);
+        return;
+    }
+    if (sceneEditTool_ == SceneEditTool::LocatePlayer) {
+        if (overScene && backend_.playerController_.active() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            if (const auto hit = backend_.terrainHitAtMouse(clipFromScene)) movePlayerSpawn({hit->x, hit->z});
+        }
+        return;
+    }
+
+    if (backend_.terrainScene_->hasRoadMesh()) return;
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        roadBrushDragging_ = overScene;
+        roadStrokeHasPoint_ = false;
+    }
+    if (!available || !ImGui::IsMouseDown(ImGuiMouseButton_Left)) roadBrushDragging_ = false;
+    if (!overScene) {
+        roadStrokeHasPoint_ = false;
+        return;
+    }
+
+    const auto hit = backend_.terrainHitAtMouse(clipFromScene);
+    if (!hit) {
+        roadStrokeHasPoint_ = false;
+        return;
+    }
+    const glm::vec2 point(hit->x, hit->z);
+    if (roadBrushDragging_ && paintRoad(point, roadStrokeHasPoint_)) {
+        roadStrokeHasPoint_ = true;
+    }
+
+    const auto* viewport = ImGui::GetMainViewport();
+    auto* draw = ImGui::GetBackgroundDrawList();
+    draw->PushClipRect({sceneEditorViewport_.x, sceneEditorViewport_.y},
+        {sceneEditorViewport_.z, sceneEditorViewport_.w}, true);
+    constexpr int segments = 48;
+    const float previewRadius = RoadPaint::radiusAt(roadBrushSurface_, roadBrushRadius_, point);
+    std::optional<ImVec2> start;
+    for (int i = 0; i <= segments; ++i) {
+        const float angle = glm::two_pi<float>() * i / segments;
+        const glm::vec2 edge = point + glm::vec2(std::cos(angle), std::sin(angle)) * previewRadius;
+        const auto height = backend_.terrainScene_->renderedHeightAtWorld(edge);
+        if (!height) {
+            start.reset();
+            continue;
+        }
+        const glm::vec4 clip = clipFromScene * glm::vec4(edge.x, *height + 0.03f, edge.y, 1.0f);
+        if (clip.w <= 0.0f || clip.z < 0.0f || clip.z > clip.w) {
+            start.reset();
+            continue;
+        }
+        const ImVec2 end(viewport->Pos.x + (0.5f * clip.x / clip.w + 0.5f) * viewport->Size.x,
+            viewport->Pos.y + (0.5f * clip.y / clip.w + 0.5f) * viewport->Size.y);
+        if (start) {
+            const ImU32 color = roadBrushSurface_ == RoadSurface::Erase ? IM_COL32(255, 125, 96, 255)
+                : IM_COL32(255, 235, 166, 255);
+            draw->AddLine(*start, end, IM_COL32(28, 23, 16, 220), 3.0f);
+            draw->AddLine(*start, end, color, 1.4f);
+        }
+        start = end;
+    }
+    draw->PopClipRect();
+}
+} // namespace VulkCore

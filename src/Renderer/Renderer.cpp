@@ -93,7 +93,7 @@ Renderer::~Renderer() {
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
     effectEditorView_.reset();
 #endif
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
     destroyResourcePreviewTargets();
     destroyResourcePreviewBuffers();
 #endif

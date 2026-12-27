@@ -577,7 +577,7 @@ VkPipeline Renderer::createMaterialGraphicsPipeline(
         VkPipelineShaderStageCreateInfo stageInfo{};
         stageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stageInfo.stage = vkShaderStage(stage);
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
         if (shaderName == "shader_terrain.frag" && !usesRoadMesh) {
             shaderName = "legacy/shader_terrain.frag";
         }

@@ -1,5 +1,5 @@
-#include "RendererImplementation.hpp"
-#include "HdrComposition.hpp"
+#include "../Renderer/RendererImplementation.hpp"
+#include "../Renderer/HdrComposition.hpp"
 
 #include <misc/cpp/imgui_stdlib.h>
 
@@ -130,7 +130,7 @@ void compileShader(const std::filesystem::path& source, const std::filesystem::p
 
 } // namespace
 
-void Renderer::drawEditorShader(ShaderStage stage, const std::string& name, std::string_view family,
+void DesktopEditor::drawEditorShader(ShaderStage stage, const std::string& name, std::string_view family,
                                 std::optional<std::uint32_t> material) {
     if (name.empty()) return;
     ImGui::PushID(static_cast<int>(stage));
@@ -165,14 +165,14 @@ void Renderer::drawEditorShader(ShaderStage stage, const std::string& name, std:
     ImGui::PopID();
 }
 
-void Renderer::drawEditorShaderDialog() {
+void DesktopEditor::drawEditorShaderDialog() {
     if (editorShaderRequested_) {
         editorShaderRequested_ = false;
         ImGui::OpenPopup("Shader Editor");
     }
     if (!ImGui::IsPopupOpen("Shader Editor")) return;
 
-    const auto format = swapChain_->imageFormat();
+    const auto format = backend_.swapChain_->imageFormat();
     const bool srgb = format == VK_FORMAT_B8G8R8A8_SRGB || format == VK_FORMAT_R8G8B8A8_SRGB;
     // ImGui vertex colors are written as linear values to an sRGB attachment.
     const auto channel = [srgb](int value) {
@@ -246,12 +246,12 @@ void Renderer::drawEditorShaderDialog() {
     ImGui::EndPopup();
 }
 
-void Renderer::applyEditorShader() {
+void DesktopEditor::applyEditorShader() {
     auto& dialog = editorShader_;
-    const auto device = context_->device();
+    const auto device = backend_.context_->device();
     std::vector<std::pair<VkPipeline*, VkPipeline>> fixedPipelines;
     std::unordered_map<std::string, VkPipeline> materialPipelines;
-    auto& stageBinaries = availableShaders_[static_cast<std::size_t>(dialog.stage)];
+    auto& stageBinaries = backend_.availableShaders_[static_cast<std::size_t>(dialog.stage)];
     const auto& name = dialog.chosen;
     VkShaderModule oldModule = VK_NULL_HANDLE;
     VkShaderModule candidateModule = VK_NULL_HANDLE;
@@ -273,14 +273,14 @@ void Renderer::applyEditorShader() {
             if (std::filesystem::is_regular_file(binaryDirectory / (casterName + ".spv"))) {
                 casterBinary = temporary.path / (casterName + ".spv");
                 compileShader(source, casterBinary, temporary.path / "glslc-shadow.log", true);
-                candidateCasterModule = createShaderModule(readBinaryFile(casterBinary));
-                oldCasterModule = shaderModules_[casterName];
-                shaderModules_[casterName] = candidateCasterModule;
+                candidateCasterModule = backend_.createShaderModule(readBinaryFile(casterBinary));
+                oldCasterModule = backend_.shaderModules_[casterName];
+                backend_.shaderModules_[casterName] = candidateCasterModule;
             }
         }
-        candidateModule = createShaderModule(readBinaryFile(binary));
-        oldModule = shaderModules_[name];
-        shaderModules_[name] = candidateModule;
+        candidateModule = backend_.createShaderModule(readBinaryFile(binary));
+        oldModule = backend_.shaderModules_[name];
+        backend_.shaderModules_[name] = candidateModule;
         if (dialog.material && std::find(stageBinaries.begin(), stageBinaries.end(), name) == stageBinaries.end()) {
             stageBinaries.push_back(name);
             registered = true;
@@ -288,38 +288,38 @@ void Renderer::applyEditorShader() {
 
         fixedPipelines.reserve(5);
         if (dialog.family == "skybox") {
-            fixedPipelines.emplace_back(&skyboxPipeline_, createSkyboxPipeline(sceneRenderPass_));
-            if (hdrComposition_) fixedPipelines.emplace_back(&hdrSkyboxPipeline_,
-                createSkyboxPipeline(hdrComposition_->geometryPass()));
+            fixedPipelines.emplace_back(&backend_.skyboxPipeline_, backend_.createSkyboxPipeline(backend_.sceneRenderPass_));
+            if (backend_.hdrComposition_) fixedPipelines.emplace_back(&backend_.hdrSkyboxPipeline_,
+                backend_.createSkyboxPipeline(backend_.hdrComposition_->geometryPass()));
         } else if (dialog.family == "particle") {
-            fixedPipelines.emplace_back(&particleAlphaPipeline_, createParticlePipeline(false, renderPass_));
-            fixedPipelines.emplace_back(&particleAdditivePipeline_, createParticlePipeline(true, renderPass_));
-            if (sunShadowRenderPass_) {
-                fixedPipelines.emplace_back(&sunShadowParticlePipeline_, createParticlePipeline(false, sunShadowRenderPass_));
+            fixedPipelines.emplace_back(&backend_.particleAlphaPipeline_, backend_.createParticlePipeline(false, backend_.renderPass_));
+            fixedPipelines.emplace_back(&backend_.particleAdditivePipeline_, backend_.createParticlePipeline(true, backend_.renderPass_));
+            if (backend_.sunShadowRenderPass_) {
+                fixedPipelines.emplace_back(&backend_.sunShadowParticlePipeline_, backend_.createParticlePipeline(false, backend_.sunShadowRenderPass_));
             }
-            if (hdrComposition_) {
-                fixedPipelines.emplace_back(&hdrParticleAlphaPipeline_,
-                    createParticlePipeline(false, hdrComposition_->geometryPass()));
-                fixedPipelines.emplace_back(&hdrParticleAdditivePipeline_,
-                    createParticlePipeline(true, hdrComposition_->geometryPass()));
+            if (backend_.hdrComposition_) {
+                fixedPipelines.emplace_back(&backend_.hdrParticleAlphaPipeline_,
+                    backend_.createParticlePipeline(false, backend_.hdrComposition_->geometryPass()));
+                fixedPipelines.emplace_back(&backend_.hdrParticleAdditivePipeline_,
+                    backend_.createParticlePipeline(true, backend_.hdrComposition_->geometryPass()));
             }
         } else if (dialog.material) {
-            selectedConfiguration = document_.mesh.materials.at(*dialog.material).shaderConfiguration;
+            selectedConfiguration = session_.document().mesh.materials.at(*dialog.material).shaderConfiguration;
             selectedConfiguration.shader(dialog.stage) = name;
             if (name == defaultShaderForStage(dialog.stage)) {
-                fixedPipelines.emplace_back(&graphicsPipeline_,
-                    createMaterialGraphicsPipeline({}, {}, renderPass_, VK_CULL_MODE_BACK_BIT));
+                fixedPipelines.emplace_back(&backend_.graphicsPipeline_,
+                    backend_.createMaterialGraphicsPipeline({}, {}, backend_.renderPass_, VK_CULL_MODE_BACK_BIT));
             }
-            for (std::size_t i = 0; i < document_.mesh.materials.size(); ++i) {
-                const auto& material = document_.mesh.materials[i];
+            for (std::size_t i = 0; i < session_.document().mesh.materials.size(); ++i) {
+                const auto& material = session_.document().mesh.materials[i];
                 const auto& configuration = i == *dialog.material ? selectedConfiguration : material.shaderConfiguration;
                 const auto& configuredName = configuration.shader(dialog.stage);
                 if ((configuredName.empty() ? defaultShaderForStage(dialog.stage) : configuredName) != name) continue;
                 const auto buildPipeline = [&](bool hdr, VkCullModeFlags cullMode) {
-                    auto key = graphicsPipelineKey(configuration, material, hdr, cullMode);
+                    auto key = backend_.graphicsPipelineKey(configuration, material, hdr, cullMode);
                     if (materialPipelines.contains(key)) return;
-                    const VkRenderPass pass = hdr ? hdrComposition_->geometryPass() : renderPass_;
-                    const auto pipeline = createMaterialGraphicsPipeline(configuration, material, pass, cullMode);
+                    const VkRenderPass pass = hdr ? backend_.hdrComposition_->geometryPass() : backend_.renderPass_;
+                    const auto pipeline = backend_.createMaterialGraphicsPipeline(configuration, material, pass, cullMode);
                     materialPipelines.emplace(std::move(key), pipeline);
                 };
                 const auto buildCullModes = [&](bool hdr) {
@@ -331,7 +331,7 @@ void Renderer::applyEditorShader() {
                     }
                 };
                 buildCullModes(false);
-                if (hdrComposition_) buildCullModes(true);
+                if (backend_.hdrComposition_) buildCullModes(true);
             }
         }
         if (!casterBinary.empty()) {
@@ -345,13 +345,13 @@ void Renderer::applyEditorShader() {
         for (const auto& [target, pipeline] : fixedPipelines) vkDestroyPipeline(device, pipeline, nullptr);
         for (const auto& [key, pipeline] : materialPipelines) vkDestroyPipeline(device, pipeline, nullptr);
         if (candidateModule) {
-            if (oldModule) shaderModules_[name] = oldModule;
-            else shaderModules_.erase(name);
+            if (oldModule) backend_.shaderModules_[name] = oldModule;
+            else backend_.shaderModules_.erase(name);
             vkDestroyShaderModule(device, candidateModule, nullptr);
         }
         if (candidateCasterModule) {
-            if (oldCasterModule) shaderModules_[casterName] = oldCasterModule;
-            else shaderModules_.erase(casterName);
+            if (oldCasterModule) backend_.shaderModules_[casterName] = oldCasterModule;
+            else backend_.shaderModules_.erase(casterName);
             vkDestroyShaderModule(device, candidateCasterModule, nullptr);
         }
         if (registered) std::erase(stageBinaries, name);
@@ -359,38 +359,38 @@ void Renderer::applyEditorShader() {
         return;
     }
 
-    context_->waitIdle();
+    backend_.context_->waitIdle();
     for (auto& [target, pipeline] : fixedPipelines) {
         if (*target) vkDestroyPipeline(device, *target, nullptr);
         *target = pipeline;
     }
     for (auto& [key, pipeline] : materialPipelines) {
-        if (const auto old = nodeGraphicsPipelines_.find(key); old != nodeGraphicsPipelines_.end()) {
+        if (const auto old = backend_.nodeGraphicsPipelines_.find(key); old != backend_.nodeGraphicsPipelines_.end()) {
             vkDestroyPipeline(device, old->second, nullptr);
             old->second = pipeline;
         } else {
-            nodeGraphicsPipelines_.emplace(key, pipeline);
+            backend_.nodeGraphicsPipelines_.emplace(key, pipeline);
         }
-        failedNodeGraphicsPipelineKeys_.erase(key);
+        backend_.failedNodeGraphicsPipelineKeys_.erase(key);
     }
     if (dialog.material) {
-        auto& material = document_.mesh.materials[*dialog.material];
-        if (material.shaderConfiguration.shaderNames != selectedConfiguration.shaderNames) {
+        session_.editMaterial(*dialog.material, [&](MaterialData& material) {
+            if (material.shaderConfiguration.shaderNames == selectedConfiguration.shaderNames) return false;
             material.shaderConfiguration = std::move(selectedConfiguration);
             material.userModified = true;
-            editorDirty_ = true;
-        }
+            return true;
+        });
     }
     if (oldModule) vkDestroyShaderModule(device, oldModule, nullptr);
     if (oldCasterModule) vkDestroyShaderModule(device, oldCasterModule, nullptr);
     if (dialog.material) {
         // Rebuild cached depth pipelines with the updated deformation and coverage shaders.
-        std::erase_if(nodeGraphicsPipelines_, [device](const auto& entry) {
+        std::erase_if(backend_.nodeGraphicsPipelines_, [device](const auto& entry) {
             if (entry.first.find(";sunCaster;") == std::string::npos) return false;
             vkDestroyPipeline(device, entry.second, nullptr);
             return true;
         });
-        std::erase_if(failedNodeGraphicsPipelineKeys_, [](const std::string& key) {
+        std::erase_if(backend_.failedNodeGraphicsPipelineKeys_, [](const std::string& key) {
             return key.find(";sunCaster;") != std::string::npos;
         });
     }

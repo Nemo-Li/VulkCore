@@ -66,9 +66,7 @@ constexpr float kMaximumRealtimeEffectScale = 100.0f;
 // it independent from imported and particle node allocation makes scene
 // files portable across model switches.
 constexpr std::uint32_t kSunSceneNodeId = 0xF0000000u;
-constexpr std::uint32_t kTerrainSceneNodeId = 0xE0000000u;
 constexpr std::uint32_t kTerrainChunkNodeBase = 0xE1000000u;
-constexpr std::uint32_t kTerrainRoadSceneNodeId = 0xE2000000u;
 constexpr std::uint32_t kWaterSceneNodeId = 0xE3000000u;
 constexpr std::uint32_t kWaterChunkNodeBase = 0xE4000000u;
 #ifdef VULKCORE_OHOS
@@ -189,12 +187,7 @@ bool findInheritedRenderEnabled(
     bool inherited,
     bool& result
 );
-void collectModelNodeIds(const ModelNode& node, std::vector<std::uint32_t>& nodeIds);
-bool removeModelNodeFromChildren(
-    ModelNode& parent,
-    std::uint32_t nodeId,
-    std::vector<std::uint32_t>& removedNodeIds
-);
+
 std::size_t countModelNodes(const ModelNode& node);
 std::size_t countMeshNodes(const ModelNode& node);
 

@@ -174,7 +174,7 @@ bool Renderer::importModelResource(
     // The CPU import is complete before changing scene data. Existing models,
     // particles, and the optional Sun remain in the scene.
     if (rebuildResources) context_->waitIdle();
-    selectedNode_.reset();
+    editor_.clearSelection();
     simulation_.transforms.clear();
     simulation_.visibility.clear();
     particleDrawRanges_.clear();
@@ -198,10 +198,12 @@ bool Renderer::importModelResource(
     if (rebuildResources) rebuildSceneGeometryResources();
 
     boundingBoxVertices_.fill(Vertex{});
-    materialNameMaterialIndex_ = -1;
-    materialTexturePathMaterialIndex_ = -1;
-    materialNormalTexturePathMaterialIndex_ = -1;
-    materialSpecularTexturePathMaterialIndex_ = -1;
+#ifdef VULKCORE_DESKTOP_EDITOR
+    editor_.materialNameMaterialIndex_ = -1;
+    editor_.materialTexturePathMaterialIndex_ = -1;
+    editor_.materialNormalTexturePathMaterialIndex_ = -1;
+    editor_.materialSpecularTexturePathMaterialIndex_ = -1;
+#endif
     selectedResourceType_ = ResourceSelectionType::Model;
     selectedResourceMaterialIndex_ = -1;
     resourceImportStatus_ = std::string(playerModel ? "Set player model to " : "Imported ") +
@@ -2051,10 +2053,10 @@ std::optional<glm::mat4> Renderer::updateUniformBuffer() {
 
     if (effectCamera_ && !terrainEditorActive()) {
         glm::vec4 area{0.0f, 0.0f, 1.0f, 1.0f};
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
         if (toolUiVisible() && fixedFrameOutput_.empty()) {
             const auto* viewport = ImGui::GetMainViewport();
-            const auto& rect = sceneEditorViewport_;
+            const auto& rect = editor_.sceneEditorViewport_;
             if (rect.z > rect.x && rect.w > rect.y && viewport->Size.x > 0 && viewport->Size.y > 0) {
                 const glm::vec4 origin(viewport->Pos.x, viewport->Pos.y, viewport->Pos.x, viewport->Pos.y);
                 const glm::vec4 size(viewport->Size.x, viewport->Size.y, viewport->Size.x, viewport->Size.y);
@@ -2067,9 +2069,9 @@ std::optional<glm::mat4> Renderer::updateUniformBuffer() {
             std::min(nearPlane, distance * 0.01f), std::max(100.0f, distance * 8.0f));
     }
 
-#ifndef VULKCORE_OHOS
-    if (terrainEditorActive() && terrainEditorTopDown_) {
-        const float halfHeight = terrainEditorCamera_->distance * modelScale_ * 0.42f;
+#ifdef VULKCORE_DESKTOP_EDITOR
+    if (terrainEditorActive() && editor_.terrainEditorTopDown_) {
+        const float halfHeight = editor_.terrainEditorCamera_->distance * modelScale_ * 0.42f;
         const float halfWidth = halfHeight * aspect;
         ubo.projection = glm::orthoRH_ZO(-halfWidth, halfWidth, -halfHeight, halfHeight, nearPlane, 100.0f);
         ubo.projection[1][1] *= -1.0f;

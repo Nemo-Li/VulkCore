@@ -190,7 +190,7 @@ void Renderer::selectModelResource(const std::filesystem::path& path) {
     const std::filesystem::path normalizedModelPath = normalizedPath(path);
     selectedResourceType_ = ResourceSelectionType::Model;
     selectedResourceMaterialIndex_ = -1;
-    selectedNode_.reset();
+    editor_.clearSelection();
     selectedModelResourcePath_ = normalizedModelPath;
 
     modelImportPathBuffer_.fill('\0');
@@ -681,9 +681,9 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) 
     // Touch look is routed to the player separately from ImGui's pointer.
     viewportHovered = true;
 #endif
-    const bool keyboardCaptured = sceneEditMode_ || effectCamera_ || io.WantTextInput;
+    const bool keyboardCaptured = editor_.sceneEditMode_ || effectCamera_ || io.WantTextInput;
     const auto gamepad = readGamepad(window_);
-    if (sceneEditMode_ || effectCamera_ || (!keyboardCaptured && gamepad.moving())) {
+    if (editor_.sceneEditMode_ || effectCamera_ || (!keyboardCaptured && gamepad.moving())) {
         playerController_.cancelMove();
         playerMoveMarker_.reset();
     }
@@ -707,8 +707,8 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) 
 
 bool Renderer::canIssuePlayerMove() const {
     return playerController_.active() && playerController_.clickToMoveEnabled() && terrainScene_ &&
-        !sceneEditMode_ && !effectCamera_ && fixedFrameOutput_.empty() &&
-        pendingSceneChange_ == EditorSceneChange::None;
+        !editor_.sceneEditMode_ && !effectCamera_ && fixedFrameOutput_.empty() &&
+        session_.pending() == SceneChange::None;
 }
 
 void Renderer::issuePlayerMove(const glm::vec3& destination) {
@@ -716,7 +716,7 @@ void Renderer::issuePlayerMove(const glm::vec3& destination) {
     playerMoveMarker_ = PlayerMoveMarker{destination};
 }
 
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
 void Renderer::updatePlayerMoveClick(const glm::mat4& clipFromScene, bool viewportHovered) {
     if (!canIssuePlayerMove() || !viewportHovered || !ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
         ImGui::IsAnyItemActive() || ImGui::GetDragDropPayload() ||
@@ -724,7 +724,7 @@ void Renderer::updatePlayerMoveClick(const glm::mat4& clipFromScene, bool viewpo
         return;
     }
     const auto& mouse = ImGui::GetIO().MousePos;
-    const auto& area = sceneEditorViewport_;
+    const auto& area = editor_.sceneEditorViewport_;
     if (toolUiVisible() && (mouse.x < area.x || mouse.x >= area.z || mouse.y < area.y || mouse.y >= area.w)) {
         return;
     }
@@ -783,24 +783,28 @@ const SceneModelResource* Renderer::sceneModelResourceForNode(
 
 void Renderer::clearSceneData(bool rebuildResources) {
     context_->waitIdle();
-    selectedNode_.reset();
-    editorSelection_ = EditorSelection::None;
-    editorPart_.reset();
+    editor_.clearSelection();
+    editor_.pendingSceneNodeRemoval_.reset();
     document_.path.clear();
     roadPaint_.clear();
     ochreDirtRatio_ = kDefaultOchreDirtRatio;
     roadIndexRevision_ = 0;
     for (auto& frame : roadFrameBuffers_) frame.revision = 0;
-#ifndef VULKCORE_OHOS
-    terrainEditorCamera_.reset();
-    sceneEditTool_ = SceneEditTool::LocatePlayer;
-    selectedPlacement_.reset();
-    placementClick_ = PlacementClick::Select;
-    placementImports_.clear();
-    placementStatus_.clear();
-    terrainEditorTopDown_ = false;
-    roadBrushDragging_ = false;
-    roadStrokeHasPoint_ = false;
+#ifdef VULKCORE_DESKTOP_EDITOR
+    editor_.resourceBrowser_.pendingModelImport.clear();
+    editor_.editorShader_ = {};
+    editor_.editorShaderRequested_ = false;
+    editor_.editorShaderApplyRequested_ = false;
+    editor_.editorFilePicker_ = {};
+    editor_.terrainEditorCamera_.reset();
+    editor_.sceneEditTool_ = DesktopEditor::SceneEditTool::LocatePlayer;
+    editor_.selectedPlacement_.reset();
+    editor_.placementClick_ = DesktopEditor::PlacementClick::Select;
+    editor_.placementImports_.clear();
+    editor_.placementStatus_.clear();
+    editor_.terrainEditorTopDown_ = false;
+    editor_.roadBrushDragging_ = false;
+    editor_.roadStrokeHasPoint_ = false;
 #endif
     skyboxEnabled_ = false;
     skyboxTexturePath_.clear();
@@ -1247,22 +1251,21 @@ bool Renderer::saveSceneResource(const std::filesystem::path& path) {
     const std::string pathString = document_.path.string();
     const std::size_t copyCount = std::min(pathString.size(), scenePathBuffer_.size() - 1);
     std::copy_n(pathString.data(), copyCount, scenePathBuffer_.data());
+    session_.markSaved();
     sceneStatus_ = "Saved scene " + pathUtf8(document_.path.filename()) + ".";
     return true;
 }
 
 void Renderer::queueStartupScene(const std::filesystem::path& path) {
     if (sceneLoad_) return;
-    pendingSceneOpen_ = path;
-    pendingSceneChange_ = EditorSceneChange::Open;
-    editorSceneChangeConfirmed_ = false;
+    session_.request(SceneChange::Open, path);
 }
 
 void Renderer::advanceSceneLoad() {
     try {
         if (sceneLoad_->advance()) return;
         if (sceneLoad_->succeeded()) {
-            editorDirty_ = false;
+            session_.markSaved();
         }
     } catch (const std::exception& error) {
         sceneStatusFailed_ = true;
@@ -1271,7 +1274,7 @@ void Renderer::advanceSceneLoad() {
     sceneLoad_.reset();
     if (sceneLoadApplying_ && sceneStatusFailed_) {
         clearSceneData();
-        editorDirty_ = false;
+        session_.markSaved();
     }
     sceneLoadApplying_ = false;
     if (sceneStatusFailed_) {
@@ -1822,7 +1825,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     const std::string pathString = document_.path.string();
     const std::size_t copyCount = std::min(pathString.size(), scenePathBuffer_.size() - 1);
     std::copy_n(pathString.data(), copyCount, scenePathBuffer_.data());
-    selectedNode_.reset();
+    editor_.clearSelection();
     selectedResourceType_ = ResourceSelectionType::Model;
     selectedResourceMaterialIndex_ = -1;
     updateBoundingBoxVertices();
@@ -2230,10 +2233,10 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
     if (!saveEffectFraming && !saveInitialCamera && previousSceneCamera_) {
         savedCamera = previousSceneCamera_->position;
     }
-#ifndef VULKCORE_OHOS
-    if (!saveInitialCamera && terrainEditorCamera_) {
-        savedCamera = terrainEditorCamera_->originalPosition;
-        savedTarget = terrainEditorCamera_->originalTarget;
+#ifdef VULKCORE_DESKTOP_EDITOR
+    if (!saveInitialCamera && editor_.terrainEditorCamera_) {
+        savedCamera = editor_.terrainEditorCamera_->originalPosition;
+        savedTarget = editor_.terrainEditorCamera_->originalTarget;
     }
 #endif
     parsed.cameraPosition = savedCamera;
@@ -2319,52 +2322,16 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
     return snapshot;
 }
 
-bool Renderer::removeSceneNodeById(std::uint32_t nodeId) {
-    std::vector<std::uint32_t> removedNodeIds;
-    bool removed = false;
+bool Renderer::removeSceneNodeById(std::uint32_t nodeId, bool authored) {
     const bool removingSun = sunPresent_ && nodeId == sunNodeId_;
-    if (document_.mesh.hierarchy.nodeId == nodeId) {
-        if (document_.mesh.hierarchy.name == "Scene") {
-            clearSceneData();
-            selectedNode_.reset();
-            updateBoundingBoxVertices();
-            return true;
-        }
-        collectModelNodeIds(document_.mesh.hierarchy, removedNodeIds);
-        ModelNode replacement;
-        replacement.nodeId = nodeId;
-        replacement.renderEnabled = false;
-        document_.mesh.hierarchy = std::move(replacement);
-        removed = true;
-    } else if (removeModelNodeFromChildren(document_.mesh.hierarchy, nodeId, removedNodeIds)) {
-        removed = true;
-    } else {
-        const auto nodeIt = std::find_if(
-            document_.mesh.additionalNodes.begin(),
-            document_.mesh.additionalNodes.end(),
-            [nodeId](const ModelNode& node) {
-                return node.nodeId == nodeId;
-            }
-        );
-        if (nodeIt != document_.mesh.additionalNodes.end()) {
-            collectModelNodeIds(*nodeIt, removedNodeIds);
-            document_.mesh.additionalNodes.erase(nodeIt);
-            removed = true;
-        } else {
-            for (auto& object : document_.mesh.additionalNodes) {
-                if (removeModelNodeFromChildren(object, nodeId, removedNodeIds)) {
-                    removed = true;
-                    break;
-                }
-            }
-        }
+    if (!authored && document_.mesh.hierarchy.nodeId == nodeId && document_.mesh.hierarchy.name == "Scene") {
+        clearSceneData();
+        updateBoundingBoxVertices();
+        return true;
     }
-    if (!removed) {
-        return false;
-    }
-    selectedNode_.reset();
-
-    for (const auto id : removedNodeIds) document_.invalidate(id);
+    const auto removedNodeIds = session_.removeSubtree(document_.reference(nodeId), authored);
+    if (removedNodeIds.empty()) return false;
+    editor_.clearSelection();
 
     const bool removingPlayer = std::find(removedNodeIds.begin(), removedNodeIds.end(),
         kPlayerSceneNodeId) != removedNodeIds.end();
@@ -2390,10 +2357,7 @@ bool Renderer::removeSceneNodeById(std::uint32_t nodeId) {
     }
 
     for (const std::uint32_t removedNodeId : removedNodeIds) {
-        document_.removed.insert(removedNodeId);
-        if (simulation_.gravity.erase(removedNodeId)) physicsWorld_->removeGravityBox(removedNodeId);
-        document_.patrols.erase(removedNodeId);
-        simulation_.patrolStates.erase(removedNodeId);
+        if (physicsWorld_) physicsWorld_->removeGravityBox(removedNodeId);
         particleSystems_.erase(removedNodeId);
         realtimeEffects_.erase(removedNodeId);
         for (auto& skill : playerSkillEffects_) {
@@ -2412,8 +2376,6 @@ bool Renderer::removeSceneNodeById(std::uint32_t nodeId) {
             }
             particleDescriptorSets_.erase(descriptorIt);
         }
-        simulation_.transforms.erase(removedNodeId);
-        simulation_.visibility.erase(removedNodeId);
     }
     if (removesRealtimeEffect && hdrComposition_ &&
         ((hdrComposition_->effectPostPass() && !hasRealtimePostEffects()) ||
@@ -2428,24 +2390,6 @@ bool Renderer::removeSceneNodeById(std::uint32_t nodeId) {
         particleTexturePathNodeId_ = std::numeric_limits<std::uint32_t>::max();
         particleTexturePathBuffer_.fill('\0');
     }
-
-    std::erase_if(document_.mesh.skeletalAnimationInstances, [&removedNodeIds](const auto& instance) {
-        return std::find(removedNodeIds.begin(), removedNodeIds.end(), instance.rootNodeId) != removedNodeIds.end();
-    });
-    document_.models.erase(
-        std::remove_if(
-            document_.models.begin(),
-            document_.models.end(),
-            [&removedNodeIds](const SceneModelResource& model) {
-                return std::find(
-                    removedNodeIds.begin(),
-                    removedNodeIds.end(),
-                    model.rootNodeId
-                ) != removedNodeIds.end();
-            }
-        ),
-        document_.models.end()
-    );
 
     recalculateSceneBounds();
     if (removingSun) {

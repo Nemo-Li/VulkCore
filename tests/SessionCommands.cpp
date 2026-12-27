@@ -1,0 +1,134 @@
+#include "vulkcore/Editor/BrowserModel.hpp"
+#include "vulkcore/Editor/EditorSession.hpp"
+
+#if defined(VK_VERSION_1_0) || defined(IMGUI_VERSION)
+#error Session commands must compile without Vulkan and ImGui
+#endif
+
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+using namespace VulkCore;
+namespace fs = std::filesystem;
+
+void check(bool ok, const char* what) {
+    if (!ok) throw std::runtime_error(what);
+}
+
+MeshData tree() {
+    MeshData mesh;
+    auto& enemy = mesh.hierarchy.children.emplace_back();
+    enemy.nodeId = 1;
+    enemy.hasBounds = true;
+    enemy.boundsMinimum = glm::vec3(-1);
+    enemy.boundsMaximum = glm::vec3(1);
+    enemy.meshPartIndices.push_back(2);
+    enemy.children.emplace_back().nodeId = 2;
+    mesh.additionalNodes.emplace_back().nodeId = kTerrainSceneNodeId;
+    return mesh;
+}
+
+void commands() {
+    SceneSession session;
+    EditorSession editor;
+    session.replaceMesh(tree());
+    const auto ref = session.document().reference(1);
+    const auto child = session.document().reference(2);
+    check(!editor.select(session, ref, 3) && editor.select(session, ref, 2), "part selection");
+    check(!session.dirty(), "select marked dirty");
+    DropContext drop;
+    drop.target = {5, 0, 3};
+    drop.height = [](glm::vec2) { return 4.0f; };
+    check(session.placeImportedNode(ref, "Enemy_guard.obj", drop), "drop");
+    check(session.usesGravity(1) && session.document().patrols.contains(1) &&
+        session.node(ref)->transformTranslation == glm::vec3(5, 5.75f, 3), "drop height");
+    session.request(SceneChange::Close);
+    check(session.needsConfirmation() && !session.takeRequest(), "discarded unsaved work");
+    session.request(SceneChange::None);
+    check(session.dirty() && editor.selectedNode_ == ref, "cancel changed selection");
+    session.request(SceneChange::Open, "second.scene");
+    session.confirmDiscard();
+    const auto next = session.takeRequest();
+    check(next && next->path == "second.scene" && !session.takeRequest(), "request consumed twice");
+    session.markSaved();
+    check(!session.dirty(), "save");
+    editor.queueRemoval();
+    auto remove = [&](NodeRef target) { return !session.removeSubtree(target).empty(); };
+    check(editor.flushRemoval(session, remove) && !editor.selectedNode_ && session.dirty(), "delete");
+    check(!session.node(child) && !session.node(ref) && !session.usesGravity(1) &&
+        session.document().patrols.empty(), "subtree cleanup");
+    check(!remove(session.document().reference(0)) &&
+        !remove(session.document().reference(kTerrainSceneNodeId)), "protected root or terrain removed");
+    session.replaceMesh(tree());
+    const auto replacement = session.document().reference(1);
+    check(editor.select(session, replacement), "reselect");
+    editor.queueRemoval();
+    session.replaceMesh(tree());
+    check(!editor.flushRemoval(session, remove) && session.node(1), "stale deletion");
+    check(!session.editNode(ref, [](auto&) { return true; }) && !session.dirty(), "stale edit");
+    check(session.editNode(session.document().reference(1), [](auto& node) {
+        node.transformScaleFactor = 2;
+        return true;
+    }) && session.node(1)->transformScaleFactor == 2, "inspector edit");
+    const auto rev = session.revision();
+    check(!session.paintRoad(RoadSurface::Mud, -1, {}, false) && rev == session.revision(), "bad brush");
+    check(session.paintRoad(RoadSurface::Stone, 2, {1, 1}, false) &&
+        session.paintRoad(RoadSurface::Erase, 2, {2, 1}, false), "road editing");
+    PlacementBatch batch;
+    batch.instances.push_back({{2, 3, 4}, 0});
+    check(session.addPlacement(batch, 0) && session.moveInstance(0, 0, {5, 4, 3}) &&
+        session.placements().front().layout.center == glm::vec2(5, 3), "move instance");
+    check(!session.moveInstance(0, 1, {}) && session.removePlacement(0) && !session.removePlacement(0),
+        "remove placement");
+}
+
+void browser() {
+    const auto root = fs::current_path() / ("browser-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    check(fs::create_directory(root), "temporary folder");
+    BrowserModel model;
+    model.initialize(root / "resources");
+    model.createFolder("models");
+    bool rejected = false;
+    try { model.createFolder("../escape"); } catch (const std::runtime_error&) { rejected = true; }
+    check(rejected, "invalid folder");
+    const auto file = root / "test.obj";
+    std::ofstream(file) << "original";
+    std::vector<fs::path> paths{file};
+    model.dropZones.push_back({model.root, 0, 0, 10, 10});
+    check(!model.queueDrop(paths, 10, 5) && model.queueDrop(paths, 5, 5), "drop zone");
+    model.transferFiles();
+    const auto copy = model.root / file.filename();
+    check(fs::exists(copy) && model.entries.size() == 2 && model.entries[0].directory, "import or sorting");
+    std::ofstream(file) << "replacement";
+    model.transfers.push_back({file, model.root, false});
+    model.transferFiles();
+    std::string contents;
+    std::ifstream(copy) >> contents;
+    check(contents == "original", "overwrote existing file");
+    model.transfers.push_back({copy, model.root / "models", true});
+    model.transferFiles();
+    model.directory = model.root / "models";
+    model.scan();
+    model.selected = model.directory / file.filename();
+    check(!fs::exists(copy) && fs::exists(model.selected), "move");
+    model.pendingTrash = file;
+    check(!model.trash([](const auto&) {}) && fs::exists(file), "trash outside resources");
+    model.pendingTrash = model.selected;
+    check(model.trash([&](const auto& item) { fs::rename(item, root / "trash"); }) &&
+        model.selected.empty() && model.reloadPreview, "trash selection");
+    fs::remove_all(root);
+}
+} // namespace
+
+int main() {
+    try {
+        commands();
+        browser();
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

@@ -364,6 +364,9 @@ if(MSVC)
     target_compile_options(vulkcore_simulation PRIVATE /W4 /permissive- /utf-8)
 endif()
 
+add_library(vulkcore_session STATIC src/Session/SceneSession.cpp)
+target_link_libraries(vulkcore_session PUBLIC vulkcore_simulation)
+
 set(VULKCORE_RUNTIME_SOURCES
     src/Renderer/Buffer.cpp
     src/Renderer/ParticleSystem.cpp
@@ -371,7 +374,6 @@ set(VULKCORE_RUNTIME_SOURCES
     src/Renderer/RendererFrame.cpp
     src/Renderer/RendererForest.cpp
     src/Renderer/RendererPlacement.cpp
-    src/Renderer/RendererModelViewer.cpp
     src/Renderer/HdrComposition.cpp
     src/Renderer/RendererPipelines.cpp
     src/Renderer/RendererPrivate.cpp
@@ -382,7 +384,6 @@ set(VULKCORE_RUNTIME_SOURCES
     src/Renderer/RendererSceneGraph.cpp
     src/Renderer/RendererSunShadows.cpp
     src/Renderer/RendererUI.cpp
-    src/Renderer/RendererGameEditor.cpp
     src/Renderer/SwapChain.cpp
     src/Renderer/Texture.cpp
     src/Renderer/VulkanContext.cpp
@@ -419,17 +420,28 @@ else()
         VULKCORE_EXPORT_SHADER_DIR=\"${VULKCORE_SHADER_BINARY_DIR}\")
     find_package(Threads REQUIRED)
     set(VULKCORE_RUNTIME_TARGET vulkcore_runtime)
-    add_library(vulkcore_runtime STATIC ${VULKCORE_RUNTIME_SOURCES}
-        src/Platform/DesktopWindow.cpp
-        src/Renderer/RendererEditorShaders.cpp
-        src/Renderer/RendererResourceBrowser.cpp
+    add_library(vulkcore_browser STATIC src/Editor/BrowserModel.cpp)
+    target_include_directories(vulkcore_browser PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    add_library(vulkcore_runtime STATIC ${VULKCORE_RUNTIME_SOURCES} src/Platform/DesktopWindow.cpp)
+    add_library(vulkcore_editor OBJECT
+        src/Editor/GameEditor.cpp
+        src/Editor/ShaderEditor.cpp
+        src/Editor/ModelViewer.cpp
+        src/Editor/ResourceBrowser.cpp
+        src/Editor/RoadEditor.cpp
+        src/Editor/PlacementEditor.cpp
+        src/Editor/InspectorControls.cpp
+        src/Editor/EditorAdapter.cpp
         src/Renderer/RendererResourcePreview.cpp)
-    target_compile_definitions(vulkcore_runtime PRIVATE
+    target_link_libraries(vulkcore_editor PRIVATE vulkcore_session vulkcore_browser Vulkan::Vulkan
+        vulkcore_imgui ${VULKCORE_GLFW_TARGET} ${VULKCORE_ASSIMP_TARGET} vulkcore_physics)
+    target_compile_definitions(vulkcore_runtime PUBLIC VULKCORE_DESKTOP_EDITOR)
+    target_compile_definitions(vulkcore_editor PRIVATE VULKCORE_DESKTOP_EDITOR
         VULKCORE_SHADER_SOURCE_DIR="${VULKCORE_SHADER_SOURCE_DIR}"
         VULKCORE_GLSLC="${VULKCORE_GLSLC_EXECUTABLE}")
     if(APPLE)
         enable_language(OBJCXX)
-        target_sources(vulkcore_runtime PRIVATE src/Platform/EditorFileDialog.mm src/Platform/EditorTrash.mm)
+        target_sources(vulkcore_editor PRIVATE src/Platform/EditorFileDialog.mm src/Platform/EditorTrash.mm)
         target_link_libraries(vulkcore_runtime PRIVATE
             "-framework AppKit" "-framework Foundation" "-framework UniformTypeIdentifiers")
         option(VULKCORE_EFFECT_EDITOR "Build the embedded effect editor" ON)
@@ -457,11 +469,12 @@ else()
                     COMMENT "Building the VulkCore effect editor"
                     VERBATIM)
                 add_custom_target(VulkCoreEffectEditor DEPENDS "${vfx_output}/site/index.html")
-                add_dependencies(vulkcore_runtime VulkCoreEffectEditor)
-                target_sources(vulkcore_runtime PRIVATE src/Platform/EffectEditorView.mm)
+                add_dependencies(vulkcore_editor VulkCoreEffectEditor)
+                target_sources(vulkcore_editor PRIVATE src/Platform/EffectEditorView.mm)
                 set_source_files_properties(src/Platform/EffectEditorView.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-                target_compile_definitions(vulkcore_runtime
-                    PUBLIC VULKCORE_HAS_EFFECT_EDITOR
+                target_compile_definitions(vulkcore_runtime PUBLIC VULKCORE_HAS_EFFECT_EDITOR)
+                target_compile_definitions(vulkcore_editor
+                    PRIVATE VULKCORE_HAS_EFFECT_EDITOR
                     PRIVATE VULKCORE_EFFECT_EDITOR_DIR="${vfx_output}/site")
                 target_link_libraries(vulkcore_runtime PRIVATE "-framework WebKit")
             else()
@@ -469,13 +482,13 @@ else()
             endif()
         endif()
     else()
-        target_sources(vulkcore_runtime PRIVATE src/Platform/EditorTrash.cpp)
+        target_sources(vulkcore_editor PRIVATE src/Platform/EditorTrash.cpp)
         if(WIN32)
-            target_sources(vulkcore_runtime PRIVATE src/Platform/EditorFileDialog.cpp)
+            target_sources(vulkcore_editor PRIVATE src/Platform/EditorFileDialog.cpp)
             target_link_libraries(vulkcore_runtime PRIVATE comdlg32 ole32 shell32 uuid)
         endif()
     endif()
-    target_link_libraries(vulkcore_runtime PRIVATE vulkcore_export Threads::Threads)
+    target_link_libraries(vulkcore_runtime PRIVATE vulkcore_editor vulkcore_browser vulkcore_export Threads::Threads)
     add_dependencies(vulkcore_runtime VulkCoreShaders)
 
     add_executable(VulkCore src/main.cpp src/Application.cpp)
@@ -498,17 +511,21 @@ target_include_directories(${VULKCORE_RUNTIME_TARGET}
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb
 )
 
-target_compile_definitions(${VULKCORE_RUNTIME_TARGET}
-    PUBLIC
+set(VULKCORE_RUNTIME_PATHS
         VULKCORE_SHADER_DIR=\"${VULKCORE_SHADER_BINARY_DIR}\"
         VULKCORE_ASSET_DIR=\"${VULKCORE_ASSET_DIR}\"
         VULKCORE_MODEL_PATH=\"${VULKCORE_MODEL_PATH}\"
         VULKCORE_CONFIG_PATH=\"${VULKCORE_CONFIG_PATH}\"
 )
 
+target_compile_definitions(${VULKCORE_RUNTIME_TARGET} PUBLIC ${VULKCORE_RUNTIME_PATHS})
+if(TARGET vulkcore_editor)
+    target_compile_definitions(vulkcore_editor PRIVATE ${VULKCORE_RUNTIME_PATHS})
+endif()
+
 target_link_libraries(${VULKCORE_RUNTIME_TARGET}
     PUBLIC
-        vulkcore_simulation
+        vulkcore_session
         Vulkan::Vulkan
         ${VULKCORE_GLFW_TARGET}
         ${VULKCORE_GLM_TARGET}
@@ -520,9 +537,9 @@ target_link_libraries(${VULKCORE_RUNTIME_TARGET}
         vulkcore_physics
 )
 
-set(VULKCORE_BUILD_TARGETS ${VULKCORE_RUNTIME_TARGET})
+set(VULKCORE_BUILD_TARGETS ${VULKCORE_RUNTIME_TARGET} vulkcore_session)
 if(NOT VULKCORE_OHOS)
-    list(APPEND VULKCORE_BUILD_TARGETS VulkCore sbfres_viewer)
+    list(APPEND VULKCORE_BUILD_TARGETS VulkCore sbfres_viewer vulkcore_editor vulkcore_browser)
 endif()
 foreach(target IN LISTS VULKCORE_BUILD_TARGETS)
     if(MSVC)
@@ -541,10 +558,30 @@ set_target_properties(VulkCore PROPERTIES
 include(CTest)
 if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     # Requires a real Vulkan surface. Keep it out of unattended CTest runs.
+    # Compile the same source set as the mobile player using a desktop test surface.
+    add_library(vulkcore_player_runtime STATIC EXCLUDE_FROM_ALL
+        ${VULKCORE_RUNTIME_SOURCES} src/Platform/DesktopWindow.cpp)
+    target_include_directories(vulkcore_player_runtime PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb)
+    target_link_libraries(vulkcore_player_runtime
+        PUBLIC vulkcore_session Vulkan::Vulkan ${VULKCORE_GLFW_TARGET}
+        PRIVATE ${VULKCORE_ASSIMP_TARGET} yaml-cpp::yaml-cpp vulkcore_placement vulkcore_imgui vulkcore_physics Threads::Threads)
+    target_compile_definitions(vulkcore_player_runtime PUBLIC ${VULKCORE_RUNTIME_PATHS})
+    if(MSVC)
+        target_compile_options(vulkcore_player_runtime PRIVATE /utf-8 /permissive-)
+        target_compile_definitions(vulkcore_player_runtime PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+    add_dependencies(vulkcore_player_runtime VulkCoreShaders)
+    add_executable(vulkcore_player_smoke EXCLUDE_FROM_ALL tests/SceneRuntimeSmoke.cpp)
+    target_link_libraries(vulkcore_player_smoke PRIVATE vulkcore_player_runtime)
     add_executable(vulkcore_renderer_baseline EXCLUDE_FROM_ALL tests/RendererBaseline.cpp)
     target_link_libraries(vulkcore_renderer_baseline PRIVATE vulkcore_runtime)
     add_executable(vulkcore_scene_runtime_smoke EXCLUDE_FROM_ALL tests/SceneRuntimeSmoke.cpp)
     target_link_libraries(vulkcore_scene_runtime_smoke PRIVATE vulkcore_runtime)
+    add_executable(vulkcore_session_commands tests/SessionCommands.cpp)
+    target_link_libraries(vulkcore_session_commands PRIVATE vulkcore_session vulkcore_browser vulkcore_placement)
+    add_test(NAME vulkcore_session_commands COMMAND vulkcore_session_commands)
+    add_executable(vulkcore_editor_runtime_smoke EXCLUDE_FROM_ALL tests/EditorRuntimeSmoke.cpp)
+    target_link_libraries(vulkcore_editor_runtime_smoke PRIVATE vulkcore_runtime)
     add_executable(vulkcore_simulation_replay tests/SimulationReplay.cpp)
     target_link_libraries(vulkcore_simulation_replay PRIVATE vulkcore_simulation)
     add_test(NAME vulkcore_simulation_replay COMMAND vulkcore_simulation_replay)

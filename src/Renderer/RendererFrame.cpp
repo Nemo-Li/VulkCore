@@ -494,7 +494,7 @@ void Renderer::recordCommandBuffer(
         if (material.shaderConfiguration.shader(ShaderStage::Vertex).starts_with("shader_grass")
             != grassLod.has_value()) continue;
         if (part.nodeId == kTerrainRoadSceneNodeId) {
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
             if (terrainScene_ && terrainScene_->hasRoadMesh()) continue;
 #endif
         }
@@ -1082,7 +1082,7 @@ void Renderer::recordCommandBuffer(
         vkCmdEndRenderPass(commandBuffer);
         uniformOffset = 0;
     }
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
     if (resourcePreview_.draw) recordResourcePreview(commandBuffer);
 #endif
     vkCmdBindVertexBuffers(commandBuffer, 0, 1, buffers, offsets);
@@ -1355,60 +1355,30 @@ void Renderer::captureTransitionFrame(float progress, float time, const std::fil
 }
 
 bool Renderer::drawFrame() {
-    if (mode_ == Mode::ModelViewer) {
-        loadModelViewerDrop();
-        updateViewerTexture();
-    }
-#ifndef VULKCORE_OHOS
-    if (!sceneLoad_) {
-        processPlacementImports();
-        if (const auto node = std::exchange(pendingSceneNodeRemoval_, std::nullopt)) {
-            if (document_.resolve(*node) && removeSceneNodeById(node->nodeId)) {
-                editorSelection_ = EditorSelection::None;
-                editorPart_.reset();
-                editorDirty_ = true;
-                sceneStatusFailed_ = false;
-                sceneStatus_ = "Removed object from the scene.";
-            }
-        }
-        if (!resourceBrowser_.root.empty()) {
-            processResourceTransfers();
-            processResourceTrash();
-            processSceneModelDrop();
-            if (toolUiVisible() && resourceBrowser_.open) loadResourcePreview();
-            resourceBrowser_.dropZones.clear();
-            resourcePreview_.draw = false;
-        }
-        if (editorShaderApplyRequested_) {
-            editorShaderApplyRequested_ = false;
-            applyEditorShader();
-        }
-    } else {
-        advanceSceneLoad();
-    }
+#ifdef VULKCORE_DESKTOP_EDITOR
+    if (sceneLoad_) advanceSceneLoad();
+    else editor_.processCommands();
 #endif
-    if (!sceneLoad_ && pendingSceneChange_ != EditorSceneChange::None && (!editorDirty_ || editorSceneChangeConfirmed_)) {
-        const auto action = std::exchange(pendingSceneChange_, EditorSceneChange::None);
-        const auto path = std::exchange(pendingSceneOpen_, {});
-        editorSceneChangeConfirmed_ = false;
-        if (action == EditorSceneChange::Close) {
+    if (auto request = sceneLoad_ ? std::nullopt : session_.takeRequest()) {
+        const auto& [action, path] = *request;
+        if (action == SceneChange::Close) {
             clearSceneData();
             toolUiVisible_ = true;
-            editorDirty_ = false;
-            sceneEditMode_ = false;
+            session_.markSaved();
+            editor_.sceneEditMode_ = false;
             sceneStatus_.clear();
             sceneStatusFailed_ = false;
         }
-#ifndef VULKCORE_OHOS
-        else if (action == EditorSceneChange::Open) {
+#ifdef VULKCORE_DESKTOP_EDITOR
+        else if (action == SceneChange::Open) {
             loadingScenePath_ = path;
             sceneLoad_ = std::make_unique<SceneLoadTask>(loadSceneSteps(path, true));
         }
 #endif
         else {
             const auto before = document_.path;
-            const bool changed = action == EditorSceneChange::Create ? createNewEmptyScene() : loadSceneResource(path);
-            if (changed || document_.path != before) editorDirty_ = false;
+            const bool changed = action == SceneChange::Create ? createNewEmptyScene() : loadSceneResource(path);
+            if (changed || document_.path != before) session_.markSaved();
         }
     }
 #ifdef VULKCORE_OHOS
@@ -1479,7 +1449,7 @@ bool Renderer::drawFrame() {
         const float particleDeltaSeconds = fixedFrameOutput_.empty()
             ? std::clamp(elapsedSeconds - lastFrameElapsedSeconds_, 0.0f, 0.1f)
             : std::min(transitionPlayer_.flowTime, 1.0f / 60.0f);
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
         if ((playerController_.active() || transitionSettings_.enabled) &&
             (!toolUiVisible() || terrainEditorActive())) {
             restoreSceneCamera();
@@ -1491,14 +1461,14 @@ bool Renderer::drawFrame() {
             capturePlayerAfterimage();
             nextPlayerAfterimageSample_ = kDashAfterimageInterval;
         }
-#ifndef VULKCORE_OHOS
-        updateTerrainEditorCamera(particleDeltaSeconds, viewportHovered);
+#ifdef VULKCORE_DESKTOP_EDITOR
+        editor_.updateTerrainEditorCamera(particleDeltaSeconds, viewportHovered);
 #endif
         updateTransition(std::max(0.0f, elapsedSeconds - lastFrameElapsedSeconds_));
         updateCameraBasis();
         glm::vec3 editMovement(0.0f);
-#ifndef VULKCORE_OHOS
-        editMovement = updateGameEditorSelection(particleDeltaSeconds, viewportHovered);
+#ifdef VULKCORE_DESKTOP_EDITOR
+        editMovement = editor_.updateGameEditorSelection(particleDeltaSeconds, viewportHovered);
 #endif
         if (!fixedFrameOutput_.empty()) {
             const float targetTime = std::clamp(transitionPlayer_.flowTime, 0.0f, 3600.0f);
@@ -1517,7 +1487,7 @@ bool Renderer::drawFrame() {
             updateSceneNodeTransforms(elapsedSeconds, particleDeltaSeconds, editMovement);
         }
         updatePlayerAfterimages(particleDeltaSeconds);
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
         if (resourcePreview_.draw) {
             for (const auto& [start, count] : updateSkeletalMesh(
                 resourcePreview_.mesh, particleDeltaSeconds, kMaxFramesInFlight)) {
@@ -1531,13 +1501,13 @@ bool Renderer::drawFrame() {
         if (mode_ == Mode::ModelViewer) updateBoundingBoxVertices();
 
         clipFromScene = updateUniformBuffer();
-        if (clipFromScene && mode_ == Mode::ModelViewer) drawViewerPoints(*clipFromScene);
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
+        if (clipFromScene && mode_ == Mode::ModelViewer) editor_.drawViewerPoints(*clipFromScene);
         if (clipFromScene) {
-            if (terrainEditorActive()) updateTerrainEditorTool(*clipFromScene, viewportHovered);
+            if (terrainEditorActive()) editor_.updateTerrainEditorTool(*clipFromScene, viewportHovered);
             else {
                 updatePlayerMoveClick(*clipFromScene, viewportHovered);
-                drawGameSelectionOutline(*clipFromScene);
+                editor_.drawGameSelectionOutline(*clipFromScene);
             }
         }
 #endif
@@ -1638,7 +1608,7 @@ void Renderer::recreateSwapChain() {
 #endif
 
     context_->waitIdle();
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
     destroyResourcePreviewTargets();
 #endif
     invalidateRealtimeEffectPipelines();

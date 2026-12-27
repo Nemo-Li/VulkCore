@@ -25,7 +25,7 @@
 `Enemy Patrol` 采用 Inspector 参数驱动的方式。`scenes/game.scene` 中的三只敌人已配置两点巡逻。目标点以出生点为基准设置世界 X/Z 偏移，单位为米。敌人沿直线往返，在有地形时沿地表高度移动，到点停留后折返。默认在行走时播放 `Walk`，停留时播放 `Wait`。[场景配置](../scenes/game.scene) · [巡逻与动画运行时](../src/Renderer/RendererSceneGraph.cpp)
 
 1. 按 `F5` 进入编辑状态，在左侧场景树选中敌人。巡逻会暂停，敌人回到出生点，便于调整位置和路线。
-2. 在右侧 **Inspector → Enemy Patrol** 设置启用状态、目标点 X/Z 偏移、行走速度、到点停留时间、朝向偏移、行走片段和等待片段。为其他导入模型添加路线时，可点击 **Add Patrol**。[Inspector 控件](../src/Renderer/RendererGameEditor.cpp)
+2. 在右侧 **Inspector → Enemy Patrol** 设置启用状态、目标点 X/Z 偏移、行走速度、到点停留时间、朝向偏移、行走片段和等待片段。为其他导入模型添加路线时，可点击 **Add Patrol**。[Inspector 控件](../src/Editor/GameEditor.cpp)
 3. 如果选中的模型有骨骼动画，在 **Skeletal Animation → Clip** 中选播片段。预览提供播放、暂停、循环、速度和时间轴控制。SBFRES 或 BFRES 模型会查找同目录、同扩展名的 `<模型名>_Animation` 伴随动画包。[SBFRES 导入](09-sbfres-import.md) · [模型加载](../src/Utils/ModelLoader.cpp)
 4. 点击 **Save** 将巡逻设置和已编辑的骨骼播放设置写入 `.scene` 的 `node_patrol` 和 `node_skeletal` 记录。再次按 `F5` 退出编辑，敌人从出生点重新巡逻，走动和停留时分别使用巡逻配置指定的片段。[场景读写](../src/Renderer/RendererScene.cpp)
 

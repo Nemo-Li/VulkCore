@@ -59,7 +59,7 @@ void Renderer::loadResourcePreview() {
         preview.message.clear();
         preview.targetsFailed = false;
         preview.reload = false;
-        const auto& selected = resourceBrowser_.selected;
+        const auto& selected = editor_.resourceBrowser_.selected;
         if (selected.empty()) return;
         if (!isBfresPath(selected)) {
             preview.message = "Preview is available for SBFRES and BFRES models and skeletal animations.";
@@ -81,7 +81,7 @@ void Renderer::loadResourcePreview() {
             }
             if (content == BfresContent::Model) {
                 preview.model = selected;
-                for (const auto& entry : resourceBrowser_.entries) {
+                for (const auto& entry : editor_.resourceBrowser_.entries) {
                     if (!entry.directory && isBfresPath(entry.path) &&
                         animationModelStem(entry.path) == lowerStem(selected)) {
                         preview.animation = entry.path;
@@ -101,7 +101,7 @@ void Renderer::loadResourcePreview() {
             } else {
                 preview.animation = selected;
                 const auto expected = animationModelStem(selected);
-                for (const auto& entry : resourceBrowser_.entries) {
+                for (const auto& entry : editor_.resourceBrowser_.entries) {
                     if (entry.directory || !isBfresPath(entry.path) || entry.path == selected ||
                         isBfresTextureSidecarPath(entry.path) || !animationModelStem(entry.path).empty()) continue;
                     preview.modelChoices.push_back(entry.path);
@@ -140,8 +140,8 @@ void Renderer::loadResourcePreview() {
     }
 }
 
-void Renderer::drawResourcePreview() {
-    auto& preview = resourcePreview_;
+void DesktopEditor::drawResourcePreview() {
+    auto& preview = backend_.resourcePreview_;
     const auto& selected = resourceBrowser_.selected;
     if (selected.empty()) {
         ImGui::TextDisabled("Select an SBFRES or BFRES file to preview");
@@ -151,7 +151,7 @@ void Renderer::drawResourcePreview() {
         ImGui::TextDisabled("Loading preview...");
         return;
     }
-    const bool hasImage = preview.indices && preview.images[currentFrame_];
+    const bool hasImage = preview.indices && preview.images[backend_.currentFrame_];
     if (hasImage) {
         const float width = ImGui::GetContentRegionAvail().x;
         const float height = ImGui::GetContentRegionAvail().y;
@@ -161,7 +161,7 @@ void Renderer::drawResourcePreview() {
         const ImVec2 size(imageWidth, imageWidth / kAspect);
         const auto position = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("Orbit model", size);
-        ImGui::GetWindowDrawList()->AddImage((ImTextureID)preview.images[currentFrame_], position,
+        ImGui::GetWindowDrawList()->AddImage((ImTextureID)preview.images[backend_.currentFrame_], position,
             ImVec2(position.x + size.x, position.y + size.y));
         preview.draw = ImGui::IsItemVisible();
         const auto& io = ImGui::GetIO();

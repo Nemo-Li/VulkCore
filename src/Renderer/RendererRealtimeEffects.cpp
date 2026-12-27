@@ -617,18 +617,18 @@ void Renderer::restoreSceneCamera() {
     cameraOrbitDragging_ = false;
 }
 
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
 void Renderer::frameRealtimeEffect(const ModelNode& node) {
     const auto& effect = *realtimeEffects_.at(node.nodeId);
     if (!previousSceneCamera_) {
         previousSceneCamera_ = SceneCamera{cameraPosition_, cameraTarget_, effectCamera_};
-        if (terrainEditorCamera_ && !playerController_.active()) {
-            previousSceneCamera_->position = terrainEditorCamera_->originalPosition;
-            previousSceneCamera_->target = terrainEditorCamera_->originalTarget;
+        if (editor_.terrainEditorCamera_ && !playerController_.active()) {
+            previousSceneCamera_->position = editor_.terrainEditorCamera_->originalPosition;
+            previousSceneCamera_->target = editor_.terrainEditorCamera_->originalTarget;
         }
     }
-    terrainEditorCamera_.reset();
-    sceneEditTool_ = SceneEditTool::SelectTransform;
+    editor_.terrainEditorCamera_.reset();
+    editor_.sceneEditTool_ = DesktopEditor::SceneEditTool::SelectTransform;
 
     const auto basis = glm::rotation(glm::vec3(0, 1, 0), realtimeEffectSceneUp());
     const auto rotation = glm::quat(glm::radians(node.transformRotationDegrees)) * basis;
@@ -651,15 +651,15 @@ void Renderer::importRealtimeEffect(const std::filesystem::path& path) {
             require(++id < kLegacyPlayerEffectNodeBase, "No free effect node ID.");
         }
         addRealtimeEffect(id, normalizedPath(path));
-        selectedNode_ = document_.reference(id);
+        editor_.selectedNode_ = document_.reference(id);
         const auto basis = glm::rotation(glm::vec3(0, 1, 0), realtimeEffectSceneUp());
         // Match the preview's point of interest to the current scene aim.
         selectedModelNode()->transformTranslation = cameraTarget_ / modelScale_ + modelCenter_ -
             basis * realtimeEffects_.at(id)->previewTarget;
         frameRealtimeEffect(*selectedModelNode());
-        editorSelection_ = EditorSelection::Node;
-        editorPart_.reset();
-        editorDirty_ = true;
+        editor_.editorSelection_ = EditorSelection::Node;
+        editor_.editorPart_.reset();
+        session_.changed();
         sceneStatusFailed_ = false;
         sceneStatus_ = "Imported realtime effect. Save the scene to retain it.";
     } catch (const std::exception& error) {
@@ -687,6 +687,7 @@ bool Renderer::stopRealtimeEffect(std::uint32_t id) {
     return true;
 }
 
+#ifdef VULKCORE_DESKTOP_EDITOR
 bool Renderer::drawRealtimeEffectControls(ModelNode& node) {
     const auto it = realtimeEffects_.find(node.nodeId);
     if (it == realtimeEffects_.end()) return false;
@@ -709,7 +710,7 @@ bool Renderer::drawRealtimeEffectControls(ModelNode& node) {
     if (ImGui::Button("Replay")) playRealtimeEffect(node.nodeId);
     ImGui::SameLine();
     if (ImGui::Button("Stop")) stopRealtimeEffect(node.nodeId);
-#ifndef VULKCORE_OHOS
+#ifdef VULKCORE_DESKTOP_EDITOR
     if (ImGui::Button("Frame Effect")) {
         frameRealtimeEffect(node);
         edited |= !playerController_.active() && !transitionSettings_.enabled;
@@ -724,6 +725,7 @@ bool Renderer::drawRealtimeEffectControls(ModelNode& node) {
 #endif
     return edited;
 }
+#endif
 
 void Renderer::collectRealtimeEffects(SceneSettings& settings, const std::filesystem::path& target) const {
     for (const auto& node : document_.mesh.additionalNodes) {

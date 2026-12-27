@@ -1,4 +1,4 @@
-#include "RendererImplementation.hpp"
+#include "../Renderer/RendererImplementation.hpp"
 
 #include <utility>
 
@@ -102,11 +102,11 @@ bool renderer_detail::drawPreviewModelPicker(const MeshData& mesh, std::size_t& 
     return selected != previous;
 }
 
-void Renderer::queueModelViewerDrop(std::vector<std::filesystem::path> paths) {
-    if (mode_ == Mode::ModelViewer) viewerDropPaths_ = std::move(paths);
+void DesktopEditor::queueModelViewerDrop(std::vector<std::filesystem::path> paths) {
+    if (backend_.mode_ == Renderer::Mode::ModelViewer) viewerDropPaths_ = std::move(paths);
 }
 
-void Renderer::loadModelViewerDrop() {
+void DesktopEditor::loadModelViewerDrop() {
     if (viewerDropPaths_.empty()) return;
     const auto paths = std::exchange(viewerDropPaths_, {});
     std::filesystem::path modelPath;
@@ -167,67 +167,63 @@ void Renderer::loadModelViewerDrop() {
     viewerError_.clear();
 
     if (!modelPath.empty()) {
-        document_.replaceMesh(std::move(imported));
+        session_.replaceMesh(std::move(imported));
         selectedNode_.reset();
         viewerFilename_ = utf8Filename(modelPath);
         viewerAnimationFilename_ = utf8Filename(animationPath);
         selectViewerModel(initialModel);
-        rebuildSceneGeometryResources();
+        backend_.rebuildSceneGeometryResources();
     }
 }
 
-void Renderer::selectViewerModel(std::size_t index) {
-    auto& models = document_.mesh.hierarchy.children;
-    for (std::size_t i = 0; i < models.size(); ++i) {
-        models[i].renderEnabled = i == index;
-    }
+void DesktopEditor::selectViewerModel(std::size_t index) {
+    if (index >= session_.document().mesh.hierarchy.children.size()) return;
     viewerModelIndex_ = index;
     selectViewerShape(std::nullopt);
 }
 
-void Renderer::selectViewerShape(std::optional<std::size_t> shape) {
-    auto& model = document_.mesh.hierarchy.children[viewerModelIndex_];
+void DesktopEditor::selectViewerShape(std::optional<std::size_t> shape) {
+    if (!session_.showViewerModel(viewerModelIndex_, shape)) return;
+    const auto& model = session_.document().mesh.hierarchy.children[viewerModelIndex_];
     viewerPoints_.clear();
     for (std::size_t i = 0; i < model.children.size(); ++i) {
         auto& child = model.children[i];
-        // Keep skeleton nodes active for animation even while isolating an FSHP.
-        child.renderEnabled = child.meshPartIndices.empty() || !shape || *shape == i;
         if (child.renderEnabled && !child.meshPartIndices.empty() && child.hasBounds &&
             child.boundsMinimum == child.boundsMaximum) {
             // A point-shaped FSHP has a single position across its indexed vertices.
-            const auto& part = document_.mesh.parts[child.meshPartIndices.front()];
-            viewerPoints_.push_back({part.nodeId, document_.mesh.indices[part.firstIndex]});
+            const auto& part = session_.document().mesh.parts[child.meshPartIndices.front()];
+            viewerPoints_.push_back({part.nodeId, session_.document().mesh.indices[part.firstIndex]});
         }
     }
     viewerShapeIndex_ = shape;
-    viewerHasSurface_ = hasTriangleSurface(document_.mesh, model);
+    viewerHasSurface_ = hasTriangleSurface(session_.document().mesh, model);
     fitViewerModel();
 }
 
-void Renderer::fitViewerModel() {
-    const auto& group = document_.mesh.hierarchy.children[viewerModelIndex_];
+void DesktopEditor::fitViewerModel() {
+    const auto& group = session_.document().mesh.hierarchy.children[viewerModelIndex_];
     const auto& model = viewerShapeIndex_ ? group.children[*viewerShapeIndex_] : group;
-    modelCenter_ = model.boundsMinimum * 0.5f + model.boundsMaximum * 0.5f;
+    backend_.modelCenter_ = model.boundsMinimum * 0.5f + model.boundsMaximum * 0.5f;
     const double radius = modelBoundsRadius(model);
-    modelScale_ = radius > 0.0 ? static_cast<float>(1.0 / std::max(1e-9, radius)) : 1.0f;
-    const VkExtent2D extent = swapChain_->extent();
+    backend_.modelScale_ = radius > 0.0 ? static_cast<float>(1.0 / std::max(1e-9, radius)) : 1.0f;
+    const VkExtent2D extent = backend_.swapChain_->extent();
     const float aspect = extent.height == 0 ? 1.0f : static_cast<float>(extent.width) / extent.height;
     const float halfFov = glm::radians(kViewerFov * 0.5f);
     const float fitAngle = std::atan(std::tan(halfFov) * std::min(1.0f, aspect));
     const float distance = std::min(kMaxViewerDistance, 1.12f / std::sin(fitAngle));
 
-    authoredView_ = {};
-    authoredView_.enabled = true;
-    authoredView_.orbitEnabled = true;
-    authoredView_.orbitPitchLimits = {-85.0f, 85.0f};
-    authoredView_.fov = kViewerFov;
-    cameraTarget_ = glm::vec3(0.0f);
-    cameraPosition_ = distance * glm::normalize(glm::vec3(0.62f, 0.28f, 1.0f));
-    cameraBasisInitialized_ = false;
-    cameraOrbitDragging_ = false;
+    backend_.authoredView_ = {};
+    backend_.authoredView_.enabled = true;
+    backend_.authoredView_.orbitEnabled = true;
+    backend_.authoredView_.orbitPitchLimits = {-85.0f, 85.0f};
+    backend_.authoredView_.fov = kViewerFov;
+    backend_.cameraTarget_ = glm::vec3(0.0f);
+    backend_.cameraPosition_ = distance * glm::normalize(glm::vec3(0.62f, 0.28f, 1.0f));
+    backend_.cameraBasisInitialized_ = false;
+    backend_.cameraOrbitDragging_ = false;
 }
 
-void Renderer::drawViewerPoints(const glm::mat4& clipFromScene) {
+void DesktopEditor::drawViewerPoints(const glm::mat4& clipFromScene) {
     if (viewerShowingTextures_ || viewerPoints_.empty()) return;
 
     // Project with the mesh camera and keep the dots legible at any zoom level.
@@ -235,8 +231,8 @@ void Renderer::drawViewerPoints(const glm::mat4& clipFromScene) {
     auto* drawList = ImGui::GetBackgroundDrawList();
     constexpr float radius = 5.0f;
     for (const auto& point : viewerPoints_) {
-        const auto& position = document_.mesh.vertices[point.vertexIndex].position;
-        const auto clip = clipFromScene * transformForSceneNode(point.nodeId) * glm::vec4(position, 1.0f);
+        const auto& position = session_.document().mesh.vertices[point.vertexIndex].position;
+        const auto clip = clipFromScene * backend_.transformForSceneNode(point.nodeId) * glm::vec4(position, 1.0f);
         if (!(clip.w > 0.0f && clip.z >= 0.0f && clip.z <= clip.w &&
               std::abs(clip.x) <= clip.w && std::abs(clip.y) <= clip.w)) continue;
         const glm::vec2 ndc = glm::vec2(clip) / clip.w;
@@ -246,15 +242,15 @@ void Renderer::drawViewerPoints(const glm::mat4& clipFromScene) {
     }
 }
 
-void Renderer::destroyViewerTexture() {
+void DesktopEditor::destroyViewerTexture() {
     if (!viewerTextures_.image) return;
-    context_->waitIdle();
+    backend_.context_->waitIdle();
     ImGui_ImplVulkan_RemoveTexture(viewerTextures_.descriptor);
     viewerTextures_.descriptor = VK_NULL_HANDLE;
     viewerTextures_.image.reset();
 }
 
-void Renderer::updateViewerTexture() {
+void DesktopEditor::updateViewerTexture() {
     auto& preview = viewerTextures_;
     if (!viewerShowingTextures_ || !std::exchange(preview.reload, false)) return;
     destroyViewerTexture();
@@ -264,7 +260,7 @@ void Renderer::updateViewerTexture() {
         if (!preview.showAlpha) {
             for (std::size_t i = 3; i < pixels.data.size(); i += 4) pixels.data[i] = 255;
         }
-        auto image = std::make_unique<Texture>(*context_, pixels.data, pixels.width, pixels.height, false,
+        auto image = std::make_unique<Texture>(*backend_.context_, pixels.data, pixels.width, pixels.height, false,
             pixels.srgb ? TextureColorSpace::Srgb : TextureColorSpace::Linear);
         preview.descriptor = ImGui_ImplVulkan_AddTexture(image->imageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         if (!preview.descriptor) throw std::runtime_error("Could not create a texture preview descriptor.");
@@ -274,7 +270,7 @@ void Renderer::updateViewerTexture() {
     }
 }
 
-void Renderer::drawViewerTextures() {
+void DesktopEditor::drawViewerTextures() {
     auto& preview = viewerTextures_;
     const auto entries = preview.archive.entries();
     ImGui::TextWrapped("%s", preview.filename.c_str());
@@ -350,8 +346,8 @@ void Renderer::drawViewerTextures() {
     }
 }
 
-bool Renderer::drawModelViewerUi() {
-    const bool hasModel = !document_.mesh.hierarchy.children.empty();
+bool DesktopEditor::drawModelViewerUi() {
+    const bool hasModel = !session_.document().mesh.hierarchy.children.empty();
     const bool hasTextures = !viewerTextures_.archive.entries().empty();
     const bool textureView = hasTextures && viewerShowingTextures_;
     const bool hasContent = hasModel || hasTextures;
@@ -382,10 +378,10 @@ bool Renderer::drawModelViewerUi() {
             drawViewerTextures();
         } else if (hasModel) {
             ImGui::TextWrapped("%s", viewerFilename_.c_str());
-            auto& models = document_.mesh.hierarchy.children;
+            auto& models = session_.document().mesh.hierarchy.children;
             ImGui::Text("Model group (%zu)", models.size());
             auto index = viewerModelIndex_;
-            if (drawPreviewModelPicker(document_.mesh, index)) selectViewerModel(index);
+            if (drawPreviewModelPicker(session_.document().mesh, index)) selectViewerModel(index);
             auto& model = models[viewerModelIndex_];
             const auto shapeCount = std::count_if(model.children.begin(), model.children.end(),
                 [](const auto& node) { return !node.meshPartIndices.empty(); });
@@ -416,13 +412,13 @@ bool Renderer::drawModelViewerUi() {
     const bool viewportHovered = !hoveringPanel && !io.WantCaptureMouse;
     if (!hasModel || textureView || viewerShowingTextures_) return false;
     if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F, false)) fitViewerModel();
-    updateCameraOrbit(viewportHovered);
-    if (viewportHovered && io.MouseWheel != 0.0f && fixedFrameOutput_.empty()) {
-        const glm::vec3 offset = cameraPosition_ - cameraTarget_;
+    backend_.updateCameraOrbit(viewportHovered);
+    if (viewportHovered && io.MouseWheel != 0.0f && backend_.fixedFrameOutput_.empty()) {
+        const glm::vec3 offset = backend_.cameraPosition_ - backend_.cameraTarget_;
         const float distance = glm::length(offset);
         const float zoom = std::exp(-0.16f * io.MouseWheel);
         const float newDistance = std::clamp(distance * zoom, kMinViewerDistance, kMaxViewerDistance);
-        cameraPosition_ = cameraTarget_ + offset * (newDistance / distance);
+        backend_.cameraPosition_ = backend_.cameraTarget_ + offset * (newDistance / distance);
     }
     return viewportHovered;
 }

@@ -1,4 +1,4 @@
-#include "RendererImplementation.hpp"
+#include "../Renderer/RendererImplementation.hpp"
 
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
 #include "../Platform/EffectEditorView.hpp"
@@ -22,31 +22,30 @@ constexpr ImVec4 kEditorFailure{1.0f, 0.65f, 0.46f, 1.0f};
 
 } // namespace
 
-void Renderer::queueSceneOpen(const std::filesystem::path& path) {
-    if (sceneLoad_) return;
+void DesktopEditor::queueSceneOpen(const std::filesystem::path& path) {
+    if (backend_.sceneLoad_) return;
     std::error_code error;
     if (!isSceneResourcePath(path) || !std::filesystem::is_regular_file(path, error)) {
-        sceneStatusFailed_ = true;
-        sceneStatus_ = "Choose an existing .scene file.";
+        backend_.sceneStatusFailed_ = true;
+        backend_.sceneStatus_ = "Choose an existing .scene file.";
         return;
     }
-    queueStartupScene(path);
-    toolUiVisible_ = true;
+    backend_.queueStartupScene(path);
+    backend_.toolUiVisible_ = true;
 }
 
-void Renderer::queueSceneClose() {
-    if (pendingSceneChange_ != EditorSceneChange::None || !fixedFrameOutput_.empty() ||
-        (document_.path.empty() && !editorDirty_)) {
+void DesktopEditor::queueSceneClose() {
+    if (session_.pending() != SceneChange::None || !backend_.fixedFrameOutput_.empty() ||
+        (session_.document().path.empty() && !session_.dirty())) {
         return;
     }
-    pendingSceneChange_ = EditorSceneChange::Close;
-    editorSceneChangeConfirmed_ = false;
+    session_.request(SceneChange::Close);
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
-    selectSceneWorkspace_ = true;
+    backend_.selectSceneWorkspace_ = true;
 #endif
 }
 
-void Renderer::openEditorFilePicker(const char* title, EditorFileType type,
+void DesktopEditor::openEditorFilePicker(const char* title, EditorFileType type,
                                     const std::filesystem::path& directory,
                                     std::function<void(const std::filesystem::path&)> accept) {
 #if defined(__APPLE__) || defined(_WIN32)
@@ -57,7 +56,7 @@ void Renderer::openEditorFilePicker(const char* title, EditorFileType type,
 #endif
 }
 
-void Renderer::drawEditorFilePicker() {
+void DesktopEditor::drawEditorFilePicker() {
 #if !defined(__APPLE__) && !defined(_WIN32)
     if (!editorFilePicker_.accept) return;
     ImGui::OpenPopup("Choose file");
@@ -110,18 +109,24 @@ void Renderer::drawEditorFilePicker() {
 #endif
 }
 
-void Renderer::setSceneEditMode(bool enabled) {
+void DesktopEditor::setSceneEditMode(bool enabled) {
     if (enabled && !sceneEditMode_) {
         sceneEditTool_ = SceneEditTool::LocatePlayer;
-        toolUiVisible_ = true;
+        backend_.toolUiVisible_ = true;
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
-        selectSceneWorkspace_ = true;
+        backend_.selectSceneWorkspace_ = true;
 #endif
     }
     sceneEditMode_ = enabled;
 }
 
-bool Renderer::drawGameEditor() {
+void DesktopEditor::activateTool(SceneEditTool tool) {
+    if (backend_.sceneLoad_) return;
+    setSceneEditMode(true);
+    sceneEditTool_ = tool;
+}
+
+bool DesktopEditor::drawGameEditor() {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -137,31 +142,31 @@ bool Renderer::drawGameEditor() {
 
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
     if (ImGui::BeginTabBar("Editor workspaces")) {
-        const auto sceneFlags = std::exchange(selectSceneWorkspace_, false) ?
+        const auto sceneFlags = std::exchange(backend_.selectSceneWorkspace_, false) ?
             ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
         if (ImGui::BeginTabItem("Scene", nullptr, sceneFlags)) {
-            effectEditorSelected_ = false;
+            backend_.effectEditorSelected_ = false;
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Effects")) {
-            effectEditorSelected_ = true;
+            backend_.effectEditorSelected_ = true;
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
     }
-    if (effectEditorSelected_) {
+    if (backend_.effectEditorSelected_) {
         sceneEditorViewport_ = glm::vec4(0.0f);
         terrainViewportOwnsInput_ = false;
         const auto top = ImGui::GetCursorScreenPos();
         const auto size = ImGui::GetContentRegionAvail();
-        if (!effectEditorView_) effectEditorView_ = std::make_unique<EffectEditorView>(window_);
-        if (!effectEditorView_->show(top.x - viewport->Pos.x, top.y - viewport->Pos.y, size.x, size.y)) {
+        if (!backend_.effectEditorView_) backend_.effectEditorView_ = std::make_unique<EffectEditorView>(backend_.window_);
+        if (!backend_.effectEditorView_->show(top.x - viewport->Pos.x, top.y - viewport->Pos.y, size.x, size.y)) {
             ImGui::TextWrapped("Effect editor assets unavailable. Build the VulkCoreEffectEditor target.");
         }
         ImGui::End();
         return false;
     }
-    if (effectEditorView_) effectEditorView_->hide();
+    if (backend_.effectEditorView_) backend_.effectEditorView_->hide();
 #endif
 
     const auto available = ImGui::GetContentRegionAvail();
@@ -185,18 +190,16 @@ bool Renderer::drawGameEditor() {
     ImGui::PushStyleColor(ImGuiCol_WindowBg, kEditorPopup);
 
     const auto newScene = [&] {
-        pendingSceneOpen_.clear();
-        pendingSceneChange_ = EditorSceneChange::Create;
-        editorSceneChangeConfirmed_ = false;
+        session_.request(SceneChange::Create);
     };
     const auto openScene = [&] {
-        openEditorFilePicker("Open Scene", EditorFileType::Scene, document_.path.empty() ?
-            scenesDirectory_ : document_.path.parent_path(),
+        openEditorFilePicker("Open Scene", EditorFileType::Scene, session_.document().path.empty() ?
+            backend_.scenesDirectory_ : session_.document().path.parent_path(),
             [this](const auto& path) { queueSceneOpen(path); });
     };
-    const bool canSave = editorDirty_ || !document_.path.empty();
+    const bool canSave = session_.dirty() || !session_.document().path.empty();
     const auto saveScene = [&] {
-        if (saveSceneResource(document_.path)) editorDirty_ = false;
+        backend_.saveSceneResource(session_.document().path);
     };
     const bool modalOpen = ImGui::IsPopupOpen(nullptr,
         ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
@@ -226,44 +229,44 @@ bool Renderer::drawGameEditor() {
         if (ImGui::MenuItem("Save", nullptr, false, canSave)) saveScene();
         if (ImGui::MenuItem("Import Realtime Effect...")) {
             openEditorFilePicker("Select the exported .vfx3d file", EditorFileType::RealtimeEffect,
-                document_.path.empty() ? scenesDirectory_ : document_.path.parent_path(),
-                [this](const auto& path) { importRealtimeEffect(path); });
+                session_.document().path.empty() ? backend_.scenesDirectory_ : session_.document().path.parent_path(),
+                [this](const auto& path) { backend_.importRealtimeEffect(path); });
         }
         if (ImGui::MenuItem("Edit Mode", "F5", sceneEditMode_)) setSceneEditMode(!sceneEditMode_);
-        if (sceneEditMode_ && terrainScene_ && ImGui::BeginMenu("Edit Tool")) {
+        if (sceneEditMode_ && backend_.terrainScene_ && ImGui::BeginMenu("Edit Tool")) {
             const auto tool = [&](const char* label, SceneEditTool value) {
-                if (ImGui::MenuItem(label, nullptr, sceneEditTool_ == value)) sceneEditTool_ = value;
+                if (ImGui::MenuItem(label, nullptr, sceneEditTool_ == value)) activateTool(value);
             };
             tool("Locate Player", SceneEditTool::LocatePlayer);
             tool("Place SBFRES Models", SceneEditTool::PlaceModels);
-            if (!terrainScene_->hasRoadMesh()) tool("Road Brush", SceneEditTool::RoadBrush);
+            if (!backend_.terrainScene_->hasRoadMesh()) tool("Road Brush", SceneEditTool::RoadBrush);
             tool("Select / Transform", SceneEditTool::SelectTransform);
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Tools")) {
-            if (ImGui::MenuItem("Capture screenshot", "F12")) screenshotFromToolbar_ = true;
+            if (ImGui::MenuItem("Capture screenshot", "F12")) backend_.screenshotFromToolbar_ = true;
             if (ImGui::MenuItem("Hide editor", "F3")) {
-                toolUiVisible_ = false;
+                backend_.toolUiVisible_ = false;
                 sceneEditMode_ = false;
             }
-            if (playerController_.active() && ImGui::MenuItem("Debug flight", "F2",
-                playerController_.debugModeEnabled())) {
-                playerController_.setDebugModeEnabled(!playerController_.debugModeEnabled());
+            if (backend_.playerController_.active() && ImGui::MenuItem("Debug flight", "F2",
+                backend_.playerController_.debugModeEnabled())) {
+                backend_.playerController_.setDebugModeEnabled(!backend_.playerController_.debugModeEnabled());
             }
-            if (terrainScene_ && playerController_.active()) {
-                ImGui::MenuItem("Mini Map", "M", &miniMapVisible_);
+            if (backend_.terrainScene_ && backend_.playerController_.active()) {
+                ImGui::MenuItem("Mini Map", "M", &backend_.miniMapVisible_);
             }
-            if (terrainScene_ && ImGui::MenuItem("Terrain frustum culling", nullptr,
-                terrainFrustumCullingEnabled_)) {
-                terrainFrustumCullingEnabled_ = !terrainFrustumCullingEnabled_;
+            if (backend_.terrainScene_ && ImGui::MenuItem("Terrain frustum culling", nullptr,
+                backend_.terrainFrustumCullingEnabled_)) {
+                backend_.terrainFrustumCullingEnabled_ = !backend_.terrainFrustumCullingEnabled_;
             }
             ImGui::EndMenu();
         }
         ImGui::Separator();
-        const std::string sceneName = document_.path.empty()
-            ? (editorDirty_ ? "Untitled" : "Drop a .scene file to open")
-            : pathUtf8(document_.path.filename());
-        const std::string title = sceneName + (editorDirty_ ? " *" : "");
+        const std::string sceneName = session_.document().path.empty()
+            ? (session_.dirty() ? "Untitled" : "Drop a .scene file to open")
+            : pathUtf8(session_.document().path.filename());
+        const std::string title = sceneName + (session_.dirty() ? " *" : "");
         ImGui::TextDisabled("%s", title.c_str());
         ImGui::EndMenuBar();
     }
@@ -273,7 +276,7 @@ bool Renderer::drawGameEditor() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 10));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(7, 7));
     const bool acceptModelDrop = resourcesAvailable && !modalOpen &&
-        pendingSceneChange_ == EditorSceneChange::None;
+        session_.pending() == SceneChange::None;
     ImGui::SetCursorScreenPos(ImVec2(origin.x + margin, panelY));
     if (ImGui::BeginChild("Outliner", ImVec2(left, panelHeight), ImGuiChildFlags_Borders)) drawGameOutliner();
     ImGui::EndChild();
@@ -291,7 +294,7 @@ bool Renderer::drawGameEditor() {
     }
     bool terrainViewportHovered = false;
     terrainViewportOwnsInput_ = false;
-    if (terrainEditorActive() && sceneViewport.GetWidth() > 0.0f) {
+    if (backend_.terrainEditorActive() && sceneViewport.GetWidth() > 0.0f) {
         // Capture the press before ImGui treats it as a click on the window background.
         ImGui::SetCursorScreenPos(sceneViewport.Min);
         ImGui::InvisibleButton("##TerrainViewport", sceneViewport.GetSize());
@@ -311,33 +314,32 @@ bool Renderer::drawGameEditor() {
     }
     ImGui::PopStyleVar(3);
 
-    if (pendingSceneChange_ != EditorSceneChange::None && editorDirty_ && !editorSceneChangeConfirmed_) {
+    if (session_.needsConfirmation()) {
         ImGui::OpenPopup("Unsaved scene changes");
     }
     if (ImGui::BeginPopupModal("Unsaved scene changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("The current scene has unsaved changes.");
         const char* saveLabel = "Save and open";
-        if (pendingSceneChange_ == EditorSceneChange::Create) saveLabel = "Save and create";
-        if (hasPendingSceneClose()) saveLabel = "Save and close";
+        if (session_.pending() == SceneChange::Create) saveLabel = "Save and create";
+        if (backend_.hasPendingSceneClose()) saveLabel = "Save and close";
         if (ImGui::Button(saveLabel)) {
             saveScene();
-            if (!editorDirty_) ImGui::CloseCurrentPopup();
+            if (!session_.dirty()) ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (ImGui::Button("Discard changes")) {
-            editorSceneChangeConfirmed_ = true;
+            session_.confirmDiscard();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (ImGui::Button("Cancel")) {
-            pendingSceneChange_ = EditorSceneChange::None;
-            pendingSceneOpen_.clear();
+            session_.request(SceneChange::None);
             ImGui::CloseCurrentPopup();
         }
-        if (sceneStatusFailed_) {
+        if (backend_.sceneStatusFailed_) {
             ImGui::PushStyleColor(ImGuiCol_Text, kEditorFailure);
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 360.0f);
-            ImGui::TextUnformatted(sceneStatus_.c_str());
+            ImGui::TextUnformatted(backend_.sceneStatus_.c_str());
             ImGui::PopTextWrapPos();
             ImGui::PopStyleColor();
         }
@@ -349,33 +351,33 @@ bool Renderer::drawGameEditor() {
     const bool hovered = ImGui::IsWindowHovered();
     ImGui::PopStyleColor(5);
     ImGui::End();
-    const bool miniMapHovered = drawMiniMap({sceneViewport.Min.x, sceneViewport.Min.y},
+    const bool miniMapHovered = backend_.drawMiniMap({sceneViewport.Min.x, sceneViewport.Min.y},
         {sceneViewport.GetWidth(), sceneViewport.GetHeight()});
-    return (terrainEditorActive() ? terrainViewportHovered : hovered) && !miniMapHovered;
+    return (backend_.terrainEditorActive() ? terrainViewportHovered : hovered) && !miniMapHovered;
 }
 
-bool Renderer::movePlayerSpawn(const glm::vec2& position) {
-    if (!terrainScene_ || !playerController_.moveSpawn(*terrainScene_, *physicsWorld_, position)) return false;
-    playerSpawnPosition_ = playerController_.spawnPosition();
-    editorDirty_ = true;
+bool DesktopEditor::movePlayerSpawn(const glm::vec2& position) {
+    if (!backend_.terrainScene_ || !backend_.playerController_.moveSpawn(*backend_.terrainScene_, *backend_.physicsWorld_, position)) return false;
+    backend_.playerSpawnPosition_ = backend_.playerController_.spawnPosition();
+    session_.changed();
     return true;
 }
 
-glm::vec3 Renderer::updateGameEditorSelection(float deltaSeconds, bool viewportHovered) {
+glm::vec3 DesktopEditor::updateGameEditorSelection(float deltaSeconds, bool viewportHovered) {
     const auto& io = ImGui::GetIO();
-    if (!sceneEditMode_ || terrainEditorActive() || editorSelection_ != EditorSelection::Node || !selectedModelNode() ||
-        pendingSceneChange_ != EditorSceneChange::None || pendingSceneNodeRemoval_ ||
+    if (!sceneEditMode_ || backend_.terrainEditorActive() || editorSelection_ != EditorSelection::Node || !selection() ||
+        session_.pending() != SceneChange::None || pendingSceneNodeRemoval_ ||
         io.KeyMods != 0 || io.WantTextInput || ImGui::IsAnyItemActive() || ImGui::GetDragDropPayload() ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
         return glm::vec3(0.0f);
     }
 
-    auto& node = *selectedModelNode();
+    auto& node = *selection();
     const auto id = node.nodeId;
     const bool terrain = id >= kTerrainSceneNodeId && id < kPlayerSceneNodeId;
-    const bool grass = id == kGrassSceneNodeId || grassLodForLayer(id - kGrassLodNodeBase).has_value();
+    const bool grass = id == Renderer::kGrassSceneNodeId || grassLodForLayer(id - Renderer::kGrassLodNodeBase).has_value();
     if (terrain || grass || id == kTerrainRoadSceneNodeId || id == kTornadoPreviewNodeId ||
-        (&node == &document_.mesh.hierarchy && node.name == "Scene")) {
+        (&node == &session_.document().mesh.hierarchy && node.name == "Scene")) {
         return glm::vec3(0.0f);
     }
 
@@ -386,8 +388,10 @@ glm::vec3 Renderer::updateGameEditorSelection(float deltaSeconds, bool viewportH
             kMinimumModelScaleFactor,
             node.objectType == SceneObjectType::RealtimeEffect ? kMaximumRealtimeEffectScale : kMaximumModelScaleFactor);
         if (scale != node.transformScaleFactor) {
-            node.transformScaleFactor = scale;
-            editorDirty_ = true;
+            session_.editNode(*selectedNode_, [scale](ModelNode& target) {
+                target.transformScaleFactor = scale;
+                return true;
+            });
         }
     }
 
@@ -397,56 +401,52 @@ glm::vec3 Renderer::updateGameEditorSelection(float deltaSeconds, bool viewportH
     const glm::vec2 input(axis(ImGuiKey_D, ImGuiKey_A), axis(ImGuiKey_W, ImGuiKey_S));
     if (input == glm::vec2(0.0f) || deltaSeconds <= 0.0f) return glm::vec3(0.0f);
 
-    const glm::vec3 up = authoredView_.enabled ? authoredView_.up :
-        (playerController_.active() ? glm::vec3(0.0f, 1.0f, 0.0f) : kDefaultSceneUp);
-    glm::vec3 forward = cameraForward_ - up * glm::dot(cameraForward_, up);
+    const glm::vec3 up = backend_.authoredView_.enabled ? backend_.authoredView_.up :
+        (backend_.playerController_.active() ? glm::vec3(0.0f, 1.0f, 0.0f) : kDefaultSceneUp);
+    glm::vec3 forward = backend_.cameraForward_ - up * glm::dot(backend_.cameraForward_, up);
     if (glm::length(forward) < 0.0001f) {
-        forward = glm::cross(up, cameraRight_);
+        forward = glm::cross(up, backend_.cameraRight_);
     }
     forward = glm::normalize(forward);
     const glm::vec3 right = glm::cross(forward, up);
     // Scale speed with the viewing distance so it feels similar across scene sizes.
-    const float speed = glm::length(cameraTarget_ - cameraPosition_) * 0.85f;
+    const float speed = glm::length(backend_.cameraTarget_ - backend_.cameraPosition_) * 0.85f;
     const glm::vec3 movement = glm::normalize(right * input.x + forward * input.y) * speed * deltaSeconds;
 
-    if (node.objectType == SceneObjectType::Player && playerController_.active()) {
+    if (node.objectType == SceneObjectType::Player && backend_.playerController_.active()) {
         // Keep the physics capsule and the saved spawn in sync with the edited player position.
-        const glm::vec3 destination = playerController_.position() + movement / modelScale_;
+        const glm::vec3 destination = backend_.playerController_.position() + movement / backend_.modelScale_;
         if (movePlayerSpawn({destination.x, destination.z})) {
-            updatePlayerCamera();
-            updateCameraBasis();
+            backend_.updatePlayerCamera();
+            backend_.updateCameraBasis();
         }
         return glm::vec3(0.0f);
     }
-    if (node.objectType == SceneObjectType::RealtimeEffect) {
-        node.transformTranslation += movement / modelScale_;
-        editorDirty_ = true;
-        return glm::vec3(0.0f);
-    }
-    if (node.objectType == SceneObjectType::ParticleSystem) {
-        // Particle objects store translation directly in scene units.
-        node.transformTranslation += movement / modelScale_;
-        editorDirty_ = true;
+    if (node.objectType == SceneObjectType::RealtimeEffect || node.objectType == SceneObjectType::ParticleSystem) {
+        session_.editNode(*selectedNode_, [&](ModelNode& target) {
+            target.transformTranslation += movement / backend_.modelScale_;
+            return true;
+        });
         return glm::vec3(0.0f);
     }
     return movement;
 }
 
-void Renderer::drawGameSelectionOutline(const glm::mat4& clipFromScene) {
-    if (!sceneEditMode_ || editorSelection_ != EditorSelection::Node || !selectedModelNode()) return;
-    const auto& node = *selectedModelNode();
-    if (!isSceneNodeRenderEnabled(node.nodeId)) return;
+void DesktopEditor::drawGameSelectionOutline(const glm::mat4& clipFromScene) {
+    if (!sceneEditMode_ || editorSelection_ != EditorSelection::Node || !selection()) return;
+    const auto& node = *selection();
+    if (!backend_.isSceneNodeRenderEnabled(node.nodeId)) return;
 
     glm::vec3 minimum = node.boundsMinimum;
     glm::vec3 maximum = node.boundsMaximum;
-    glm::mat4 transform = transformForSceneNode(node.nodeId);
-    if (editorPart_ && *editorPart_ < document_.mesh.parts.size()) {
-        const auto& part = document_.mesh.parts[*editorPart_];
+    glm::mat4 transform = backend_.transformForSceneNode(node.nodeId);
+    if (editorPart_ && *editorPart_ < session_.document().mesh.parts.size()) {
+        const auto& part = session_.document().mesh.parts[*editorPart_];
         if (part.indexCount > 0) {
             minimum = glm::vec3(std::numeric_limits<float>::max());
             maximum = -minimum;
             for (std::size_t i = part.firstIndex, end = i + part.indexCount; i < end; ++i) {
-                const auto& position = document_.mesh.vertices[document_.mesh.indices[i]].position;
+                const auto& position = session_.document().mesh.vertices[session_.document().mesh.indices[i]].position;
                 minimum = glm::min(minimum, position);
                 maximum = glm::max(maximum, position);
             }
@@ -454,8 +454,8 @@ void Renderer::drawGameSelectionOutline(const glm::mat4& clipFromScene) {
             return;
         }
     } else if (node.objectType == SceneObjectType::ParticleSystem) {
-        const auto system = particleSystems_.find(node.nodeId);
-        if (system == particleSystems_.end()) return;
+        const auto system = backend_.particleSystems_.find(node.nodeId);
+        if (system == backend_.particleSystems_.end()) return;
         const auto& settings = system->second.settings();
         const float radius = std::max({settings.startSize, settings.shapeRadius, 0.01f});
         minimum = settings.position - glm::vec3(radius);
@@ -464,7 +464,7 @@ void Renderer::drawGameSelectionOutline(const glm::mat4& clipFromScene) {
             minimum = glm::min(minimum, vertex.position);
             maximum = glm::max(maximum, vertex.position);
         }
-        transform = particleObjectTransform(node);
+        transform = backend_.particleObjectTransform(node);
     } else if (!node.hasBounds) {
         return;
     }
@@ -519,7 +519,7 @@ void Renderer::drawGameSelectionOutline(const glm::mat4& clipFromScene) {
     drawList->PopClipRect();
 }
 
-bool Renderer::editorDeletePressed() const {
+bool DesktopEditor::editorDeletePressed() const {
     const auto& io = ImGui::GetIO();
     if (io.KeyMods != 0 || io.WantTextInput || ImGui::IsAnyItemActive() || ImGui::GetDragDropPayload() ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
@@ -531,40 +531,36 @@ bool Renderer::editorDeletePressed() const {
     return ImGui::IsKeyPressed(ImGuiKey_Delete, false);
 }
 
-void Renderer::drawGameOutliner() {
+void DesktopEditor::drawGameOutliner() {
     ImGui::SeparatorText("Scene");
-    if (sceneEditMode_ && !terrainEditorActive()) ImGui::TextDisabled("WASD Move / Wheel Scale");
-    const auto select = [&](const char* label, EditorSelection selection) {
-        if (ImGui::Selectable(label, editorSelection_ == selection)) {
-            editorSelection_ = selection;
-            selectedNode_.reset();
-            editorPart_.reset();
+    if (sceneEditMode_ && !backend_.terrainEditorActive()) ImGui::TextDisabled("WASD Move / Wheel Scale");
+    const auto select = [&](const char* label, EditorSelection kind) {
+        if (ImGui::Selectable(label, editorSelection_ == kind)) {
+            clearSelection(kind);
         }
     };
     select("Environment", EditorSelection::Environment);
-    if (!document_.path.empty()) select("Skybox", EditorSelection::Skybox);
-    if (playerController_.active()) select("Player Settings", EditorSelection::PlayerSettings);
+    if (!session_.document().path.empty()) select("Skybox", EditorSelection::Skybox);
+    if (backend_.playerController_.active()) select("Player Settings", EditorSelection::PlayerSettings);
 
-    const auto selectNode = [&](ModelNode& node, std::optional<std::uint32_t> part = std::nullopt) {
-        editorSelection_ = EditorSelection::Node;
-        editorPart_ = part;
-        selectedNode_ = document_.reference(node.nodeId);
+    const auto selectNode = [&](const ModelNode& node, std::optional<std::uint32_t> part = std::nullopt) {
+        EditorSession::select(session_, session_.document().reference(node.nodeId), part);
     };
-    const auto drawRoot = [&](const auto& self, ModelNode& root) -> void {
-        if (document_.removed.contains(root.nodeId) || root.name.empty() ||
+    const auto drawRoot = [&](const auto& self, const ModelNode& root) -> void {
+        if (session_.document().removed.contains(root.nodeId) || root.name.empty() ||
             (root.children.empty() && root.meshPartIndices.empty() &&
                 root.objectType != SceneObjectType::ParticleSystem &&
                 root.objectType != SceneObjectType::RealtimeEffect)) return;
         ImGui::PushID(static_cast<int>(root.nodeId));
-        const bool sceneRoot = &root == &document_.mesh.hierarchy && root.name == "Scene";
-        const bool grass = root.nodeId == kGrassSceneNodeId;
+        const bool sceneRoot = &root == &session_.document().mesh.hierarchy && root.name == "Scene";
+        const bool grass = root.nodeId == Renderer::kGrassSceneNodeId;
         const bool expand = grass || !root.children.empty() || !root.meshPartIndices.empty();
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow;
         if (!expand) flags |= ImGuiTreeNodeFlags_Leaf;
-        if (editorSelection_ == EditorSelection::Node && selectedNode_ == document_.reference(root.nodeId) && !editorPart_) {
+        if (editorSelection_ == EditorSelection::Node && selectedNode_ == session_.document().reference(root.nodeId) && !editorPart_) {
             flags |= ImGuiTreeNodeFlags_Selected;
         }
-        const auto* resource = sceneModelResourceForNode(root);
+        const auto* resource = backend_.sceneModelResourceForNode(root);
         const auto name = resource && resource->rootNodeId == root.nodeId && !resource->playerModel
             ? resource->path.stem().u8string() : std::u8string{};
         if (sceneRoot) flags |= ImGuiTreeNodeFlags_DefaultOpen;
@@ -576,14 +572,14 @@ void Renderer::drawGameOutliner() {
             ImGui::TreePop();
         } else if (open) {
             // Flatten deep authoring hierarchies into mesh rows. Every mesh remains reachable.
-            const auto drawParts = [&](const auto& self, ModelNode& node) -> void {
+            const auto drawParts = [&](const auto& self, const ModelNode& node) -> void {
                 for (const auto part : node.meshPartIndices) {
-                    if (part >= document_.mesh.parts.size() || document_.removed.contains(node.nodeId)) continue;
+                    if (part >= session_.document().mesh.parts.size() || session_.document().removed.contains(node.nodeId)) continue;
                     ImGui::PushID(static_cast<int>(part));
                     std::string label = node.name.empty() ? "Mesh" : node.name;
                     if (node.meshPartIndices.size() > 1) {
-                        const auto index = materialIndexForPart(document_.mesh.parts[part]);
-                        if (index < document_.mesh.materials.size()) label += " / " + document_.mesh.materials[index].name;
+                        const auto index = backend_.materialIndexForPart(session_.document().mesh.parts[part]);
+                        if (index < session_.document().mesh.materials.size()) label += " / " + session_.document().mesh.materials[index].name;
                     }
                     if (ImGui::Selectable(label.c_str(), editorPart_ == part)) selectNode(node, part);
                     ImGui::PopID();
@@ -596,28 +592,28 @@ void Renderer::drawGameOutliner() {
         }
         ImGui::PopID();
     };
-    drawRoot(drawRoot, document_.mesh.hierarchy);
-    for (auto& object : document_.mesh.additionalNodes) drawRoot(drawRoot, object);
+    drawRoot(drawRoot, session_.document().mesh.hierarchy);
+    for (auto& object : session_.document().mesh.additionalNodes) drawRoot(drawRoot, object);
 
-    if (pendingSceneChange_ == EditorSceneChange::None && ImGui::IsWindowFocused() &&
-        editorSelection_ == EditorSelection::Node && selectedModelNode() && editorDeletePressed()) {
-        const auto id = selectedModelNode()->nodeId;
-        if (selectedModelNode() == &document_.mesh.hierarchy) {
-            sceneStatusFailed_ = true;
-            sceneStatus_ = "Select an object inside the scene group to remove it.";
+    if (session_.pending() == SceneChange::None && ImGui::IsWindowFocused() &&
+        editorSelection_ == EditorSelection::Node && selection() && editorDeletePressed()) {
+        const auto id = selection()->nodeId;
+        if (selection() == &session_.document().mesh.hierarchy) {
+            backend_.sceneStatusFailed_ = true;
+            backend_.sceneStatus_ = "Select an object inside the scene group to remove it.";
         } else if (id >= kTerrainSceneNodeId && id < kPlayerSceneNodeId) {
-            sceneStatusFailed_ = true;
-            sceneStatus_ = "The terrain and its chunks are managed by the physics world.";
+            backend_.sceneStatusFailed_ = true;
+            backend_.sceneStatus_ = "The terrain and its chunks are managed by the physics world.";
         } else if (id == kTerrainRoadSceneNodeId) {
-            sceneStatusFailed_ = true;
-            sceneStatus_ = "Edit the terrain_road_layout or terrain_road_path records to remove the road.";
+            backend_.sceneStatusFailed_ = true;
+            backend_.sceneStatus_ = "Edit the terrain_road_layout or terrain_road_path records to remove the road.";
         } else {
-            pendingSceneNodeRemoval_ = document_.reference(id);
+            queueRemoval();
         }
     }
 }
 
-void Renderer::drawEditorTexture(const char* label, const std::filesystem::path& path,
+void DesktopEditor::drawEditorTexture(const char* label, const std::filesystem::path& path,
                                  const std::filesystem::path& defaultPath,
                                  std::function<void(const std::filesystem::path&)> accept) {
     ImGui::PushID(label);
@@ -628,16 +624,16 @@ void Renderer::drawEditorTexture(const char* label, const std::filesystem::path&
     const auto apply = [this, accept = std::move(accept)](const std::filesystem::path& selected) {
         try {
             accept(normalizedPath(selected));
-            editorDirty_ = true;
-            sceneStatusFailed_ = false;
-            sceneStatus_.clear();
+            session_.changed();
+            backend_.sceneStatusFailed_ = false;
+            backend_.sceneStatus_.clear();
         } catch (const std::exception& error) {
-            sceneStatusFailed_ = true;
-            sceneStatus_ = error.what();
+            backend_.sceneStatusFailed_ = true;
+            backend_.sceneStatus_ = error.what();
         }
     };
     if (ImGui::Button("Replace...")) openEditorFilePicker(label, EditorFileType::Images,
-        displayedPath.empty() ? assetsDirectory_ : displayedPath.parent_path(), apply);
+        displayedPath.empty() ? backend_.assetsDirectory_ : displayedPath.parent_path(), apply);
     if (!path.empty()) {
         ImGui::SameLine();
         if (ImGui::Button("Reset")) apply({});
@@ -645,121 +641,128 @@ void Renderer::drawEditorTexture(const char* label, const std::filesystem::path&
     ImGui::PopID();
 }
 
-void Renderer::changeEditorMaterialTexture(std::uint32_t index, const std::filesystem::path& path) {
+void DesktopEditor::changeEditorMaterialTexture(std::uint32_t index, const std::filesystem::path& path) {
     if (!path.empty()) {
         // Decode before changing the material so unreadable files leave the current texture intact.
-        const Texture candidate(*context_, path);
+        const Texture candidate(*backend_.context_, path);
     }
-    auto& material = document_.mesh.materials.at(index);
-    material.texturePath = path;
-    material.embeddedTexture = {};
-    material.userModified = true;
-    rebuildMaterialResources();
+    session_.editMaterial(index, [&](MaterialData& material) {
+        material.texturePath = path;
+        material.embeddedTexture = {};
+        material.userModified = true;
+        return true;
+    });
+    backend_.rebuildMaterialResources();
 }
 
-void Renderer::drawEditorMaterial(std::uint32_t index, std::string_view family) {
-    if (index >= document_.mesh.materials.size()) return;
+void DesktopEditor::drawEditorMaterial(std::uint32_t index, std::string_view family) {
+    if (index >= session_.document().mesh.materials.size()) return;
     ImGui::PushID(static_cast<int>(index));
-    MaterialData& material = document_.mesh.materials[index];
-    ImGui::SeparatorText("Graphics Pipeline");
-    for (const auto stage : {ShaderStage::Vertex, ShaderStage::TessellationControl,
-            ShaderStage::TessellationEvaluation, ShaderStage::Geometry, ShaderStage::Fragment}) {
-        const auto& configured = material.shaderConfiguration.shader(stage);
-        if (!configured.empty() || stage == ShaderStage::Vertex || stage == ShaderStage::Fragment) {
-            drawEditorShader(stage, configured.empty() ? defaultShaderForStage(stage) : configured,
-                family, index);
-        }
-    }
-    ImGui::SeparatorText("Material");
-    if (family == "mesh" || family == "tornado" || family == "sun") {
-        drawMaterialControls(material, static_cast<std::int32_t>(index), editorDirty_);
-        if (material.customParameters && ImGui::CollapsingHeader("Shader Parameters")) {
-            bool changed = ImGui::DragFloat4("Parameters 0", &material.shaderParameters0.x, 0.01f);
-            changed |= ImGui::DragFloat4("Parameters 1", &material.shaderParameters1.x, 0.01f);
-            if (changed) {
-                material.userModified = true;
-                editorDirty_ = true;
+    session_.editMaterial(index, [&](MaterialData& material) {
+        bool modified = false;
+        ImGui::SeparatorText("Graphics Pipeline");
+        for (const auto stage : {ShaderStage::Vertex, ShaderStage::TessellationControl,
+                ShaderStage::TessellationEvaluation, ShaderStage::Geometry, ShaderStage::Fragment}) {
+            const auto& configured = material.shaderConfiguration.shader(stage);
+            if (!configured.empty() || stage == ShaderStage::Vertex || stage == ShaderStage::Fragment) {
+                drawEditorShader(stage, configured.empty() ? defaultShaderForStage(stage) : configured,
+                    family, index);
             }
         }
-    } else {
-        bool changed = ImGui::ColorEdit4("Tint", &material.baseColor.x, ImGuiColorEditFlags_NoInputs);
-        if (family == "water") {
-            auto& water = material.waterShaderSettings;
-            changed |= ImGui::SliderFloat("Opacity", &material.opacity, 0.0f, 1.0f);
-            changed |= ImGui::DragFloat2("Flow direction", &water.flowDirection.x, 0.01f, -1.0f, 1.0f);
-            changed |= ImGui::SliderFloat("Flow speed", &water.flowSpeed, 0.0f, 4.0f);
-            changed |= ImGui::SliderFloat("Flow strength", &water.flowStrength, 0.0f, 4.0f);
-            changed |= ImGui::SliderFloat("Turbulence", &water.flowTurbulence, 0.0f, 1.0f);
-            changed |= ImGui::SliderFloat("Wave scale", &water.waveScale, 0.1f, 8.0f);
-            changed |= ImGui::SliderFloat("Wave height", &water.waveHeight, 0.0f, 0.2f, "%.3f");
-            drawEditorTexture("Flow texture", material.texturePath, {},
-                [this, index](const auto& path) { changeEditorMaterialTexture(index, path); });
-            drawEditorTexture("Normal texture", material.normalTexturePath, {},
-                [this, index](const auto& path) {
-                    if (!path.empty()) {
-                        const Texture candidate(*context_, path);
-                    }
-                    auto& edited = document_.mesh.materials.at(index);
-                    edited.normalTexturePath = path;
-                    edited.embeddedNormalTexture = {};
-                    edited.userModified = true;
-                    rebuildMaterialResources();
-                });
+        ImGui::SeparatorText("Material");
+        if (family == "mesh" || family == "tornado" || family == "sun") {
+            drawMaterialControls(material, static_cast<std::int32_t>(index), modified);
+            if (material.customParameters && ImGui::CollapsingHeader("Shader Parameters")) {
+                bool changed = ImGui::DragFloat4("Parameters 0", &material.shaderParameters0.x, 0.01f);
+                changed |= ImGui::DragFloat4("Parameters 1", &material.shaderParameters1.x, 0.01f);
+                if (changed) {
+                    material.userModified = true;
+                    modified = true;
+                }
+            }
+        } else {
+            bool changed = ImGui::ColorEdit4("Tint", &material.baseColor.x, ImGuiColorEditFlags_NoInputs);
+            if (family == "water") {
+                auto& water = material.waterShaderSettings;
+                changed |= ImGui::SliderFloat("Opacity", &material.opacity, 0.0f, 1.0f);
+                changed |= ImGui::DragFloat2("Flow direction", &water.flowDirection.x, 0.01f, -1.0f, 1.0f);
+                changed |= ImGui::SliderFloat("Flow speed", &water.flowSpeed, 0.0f, 4.0f);
+                changed |= ImGui::SliderFloat("Flow strength", &water.flowStrength, 0.0f, 4.0f);
+                changed |= ImGui::SliderFloat("Turbulence", &water.flowTurbulence, 0.0f, 1.0f);
+                changed |= ImGui::SliderFloat("Wave scale", &water.waveScale, 0.1f, 8.0f);
+                changed |= ImGui::SliderFloat("Wave height", &water.waveHeight, 0.0f, 0.2f, "%.3f");
+                drawEditorTexture("Flow texture", material.texturePath, {},
+                    [this, index](const auto& path) { changeEditorMaterialTexture(index, path); });
+                drawEditorTexture("Normal texture", material.normalTexturePath, {},
+                    [this, index](const auto& path) {
+                        if (!path.empty()) {
+                            const Texture candidate(*backend_.context_, path);
+                        }
+                        session_.editMaterial(index, [&](MaterialData& edited) {
+                            edited.normalTexturePath = path;
+                            edited.embeddedNormalTexture = {};
+                            edited.userModified = true;
+                            return true;
+                        });
+                        backend_.rebuildMaterialResources();
+                    });
+            }
+            if (changed) {
+                material.userModified = true;
+                modified = true;
+            }
+            if (family == "grass") {
+                drawEditorTexture("Blade / card texture", material.texturePath, {},
+                    [this, index](const auto& path) { changeEditorMaterialTexture(index, path); });
+            }
         }
-        if (changed) {
-            material.userModified = true;
-            editorDirty_ = true;
-        }
-        if (family == "grass") {
-            drawEditorTexture("Blade / card texture", material.texturePath, {},
-                [this, index](const auto& path) { changeEditorMaterialTexture(index, path); });
-        }
-    }
+        return modified;
+    });
     ImGui::PopID();
 }
 
-void Renderer::drawEnemyPatrol(const ModelNode& modelRoot) {
-    auto entry = document_.patrols.find(modelRoot.nodeId);
-    if (entry == document_.patrols.end()) {
+void DesktopEditor::drawEnemyPatrol(const ModelNode& modelRoot) {
+    auto entry = session_.document().patrols.find(modelRoot.nodeId);
+    if (entry == session_.document().patrols.end()) {
         if (ImGui::Button("Add Patrol")) {
-            document_.patrols.try_emplace(modelRoot.nodeId);
-            editorDirty_ = true;
+            session_.setPatrol(session_.document().reference(modelRoot.nodeId), {});
         }
         return;
     }
     if (!ImGui::CollapsingHeader("Enemy Patrol", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
-    auto& patrol = entry->second;
+    auto patrol = entry->second;
+    bool modified = false;
     constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
-    editorDirty_ |= ImGui::Checkbox("Patrol Enabled", &patrol.enabled);
+    modified |= ImGui::Checkbox("Patrol Enabled", &patrol.enabled);
     ImGui::TextUnformatted("Waypoint offset X/Z (m)");
     ImGui::SetNextItemWidth(-1.0f);
-    editorDirty_ |= ImGui::DragFloat2("##Waypoint offset X/Z", &patrol.offset.x, 0.1f, -500.0f, 500.0f, "%.1f", clamp);
-    editorDirty_ |= ImGui::DragFloat("Walk speed", &patrol.speed, 0.05f, 0.1f, 20.0f, "%.2f m/s", clamp);
-    editorDirty_ |= ImGui::DragFloat("Endpoint wait", &patrol.wait, 0.1f, 0.0f, 30.0f, "%.1f s", clamp);
-    editorDirty_ |= ImGui::DragFloat("Facing offset", &patrol.facingOffsetDegrees, 1.0f, -180.0f, 180.0f, "%.0f deg", clamp);
+    modified |= ImGui::DragFloat2("##Waypoint offset X/Z", &patrol.offset.x, 0.1f, -500.0f, 500.0f, "%.1f", clamp);
+    modified |= ImGui::DragFloat("Walk speed", &patrol.speed, 0.05f, 0.1f, 20.0f, "%.2f m/s", clamp);
+    modified |= ImGui::DragFloat("Endpoint wait", &patrol.wait, 0.1f, 0.0f, 30.0f, "%.1f s", clamp);
+    modified |= ImGui::DragFloat("Facing offset", &patrol.facingOffsetDegrees, 1.0f, -180.0f, 180.0f, "%.0f deg", clamp);
 
-    if (auto* animation = sceneAnimation(modelRoot.nodeId)) {
+    if (auto* animation = session_.animation(modelRoot.nodeId, false)) {
         const auto selectClip = [&](const char* label, std::string& selection, bool walking) {
-            const auto clip = patrolAnimationClip(document_.mesh, *animation, selection, walking);
-            const auto* preview = clip ? document_.mesh.skeletalAnimations[animation->animationStart + *clip].name.c_str()
+            const auto clip = patrolAnimationClip(session_.document().mesh, *animation, selection, walking);
+            const auto* preview = clip ? session_.document().mesh.skeletalAnimations[animation->animationStart + *clip].name.c_str()
                 : (selection == "-" ? "Bind pose" : "Auto");
             if (!ImGui::BeginCombo(label, preview)) return;
             if (ImGui::Selectable("Auto", selection.empty())) {
                 selection.clear();
-                editorDirty_ = true;
+                modified = true;
             }
             if (ImGui::Selectable("Bind pose", selection == "-")) {
                 selection = "-";
-                editorDirty_ = true;
+                modified = true;
             }
             for (std::uint32_t i = 0; i < animation->animationCount; ++i) {
-                const auto& name = document_.mesh.skeletalAnimations[animation->animationStart + i].name;
+                const auto& name = session_.document().mesh.skeletalAnimations[animation->animationStart + i].name;
                 if (name.empty()) continue;
                 ImGui::PushID(static_cast<int>(i));
                 if (ImGui::Selectable(name.c_str(), selection == name)) {
                     selection = name;
-                    editorDirty_ = true;
+                    modified = true;
                 }
                 ImGui::PopID();
             }
@@ -768,10 +771,11 @@ void Renderer::drawEnemyPatrol(const ModelNode& modelRoot) {
         selectClip("Walking clip", patrol.walkClip, true);
         selectClip("Waiting clip", patrol.idleClip, false);
     }
+    if (modified) session_.setPatrol(session_.document().reference(modelRoot.nodeId), std::move(patrol));
 }
 
-void Renderer::drawGameInspector() {
-    if (terrainEditorActive()) {
+void DesktopEditor::drawGameInspector() {
+    if (backend_.terrainEditorActive()) {
         if (sceneEditTool_ == SceneEditTool::PlaceModels) {
             drawPlacementControls();
             return;
@@ -782,7 +786,7 @@ void Renderer::drawGameInspector() {
         }
         ImGui::SeparatorText("Locate Player");
         drawTerrainEditorViewControl();
-        if (playerController_.active()) {
+        if (backend_.playerController_.active()) {
             ImGui::TextWrapped("Left click the terrain to set the player spawn.");
         } else {
             ImGui::TextWrapped("Add a player to set a spawn position.");
@@ -794,71 +798,71 @@ void Renderer::drawGameInspector() {
     const auto draw = [&] {
         if (editorSelection_ == EditorSelection::Environment) {
             ImGui::SeparatorText("Lighting");
-            editorDirty_ |= ImGui::ColorEdit3("Ambient color", &ambientLightColor_.x, ImGuiColorEditFlags_NoInputs);
-            editorDirty_ |= ImGui::SliderFloat("Ambient intensity", &ambientLightIntensity_, 0.0f, 4.0f);
-            editorDirty_ |= ImGui::ColorEdit3("Sunlight color", &sunLightColor_.x, ImGuiColorEditFlags_NoInputs);
-            editorDirty_ |= ImGui::SliderFloat("Sunlight intensity", &sunLightIntensity_, 0.0f, 4.0f);
-            auto direction = sunLightDirection_;
+            session_.changed(ImGui::ColorEdit3("Ambient color", &backend_.ambientLightColor_.x, ImGuiColorEditFlags_NoInputs));
+            session_.changed(ImGui::SliderFloat("Ambient intensity", &backend_.ambientLightIntensity_, 0.0f, 4.0f));
+            session_.changed(ImGui::ColorEdit3("Sunlight color", &backend_.sunLightColor_.x, ImGuiColorEditFlags_NoInputs));
+            session_.changed(ImGui::SliderFloat("Sunlight intensity", &backend_.sunLightIntensity_, 0.0f, 4.0f));
+            auto direction = backend_.sunLightDirection_;
             if (ImGui::DragFloat3("Sunlight direction", &direction.x, 0.01f, -1.0f, 1.0f) &&
                 glm::length(direction) > 0.001f) {
-                sunLightDirection_ = direction;
-                editorDirty_ = true;
+                backend_.sunLightDirection_ = direction;
+                session_.changed();
             }
             ImGui::SeparatorText("Sky Scattering / Legacy Distance Fog");
-            auto& fog = distanceFogSettings_;
-            editorDirty_ |= ImGui::Checkbox("Enabled", &fog.enabled);
-            editorDirty_ |= ImGui::DragFloat("Start", &fog.startDistance, 1.0f, 0.0f, 20000.0f);
-            editorDirty_ |= ImGui::DragFloat("Half distance", &fog.halfDistance, 1.0f, 1.0f, 20000.0f);
-            editorDirty_ |= ImGui::SliderFloat("Max opacity", &fog.maxOpacity, 0.0f, 1.0f);
-            editorDirty_ |= ImGui::ColorEdit3("Horizon", &fog.horizonColor.x, ImGuiColorEditFlags_NoInputs);
-            editorDirty_ |= ImGui::ColorEdit3("Upper sky", &fog.upperColor.x, ImGuiColorEditFlags_NoInputs);
+            auto& fog = backend_.distanceFogSettings_;
+            session_.changed(ImGui::Checkbox("Enabled", &fog.enabled));
+            session_.changed(ImGui::DragFloat("Start", &fog.startDistance, 1.0f, 0.0f, 20000.0f));
+            session_.changed(ImGui::DragFloat("Half distance", &fog.halfDistance, 1.0f, 1.0f, 20000.0f));
+            session_.changed(ImGui::SliderFloat("Max opacity", &fog.maxOpacity, 0.0f, 1.0f));
+            session_.changed(ImGui::ColorEdit3("Horizon", &fog.horizonColor.x, ImGuiColorEditFlags_NoInputs));
+            session_.changed(ImGui::ColorEdit3("Upper sky", &fog.upperColor.x, ImGuiColorEditFlags_NoInputs));
             ImGui::SeparatorText("Environment Fog");
             auto& env = fog.environment;
-            editorDirty_ |= ImGui::Checkbox("Use environment palette", &env.enabled);
+            session_.changed(ImGui::Checkbox("Use environment palette", &env.enabled));
             if (env.enabled) {
                 if (ImGui::ColorEdit3("Far terrain RGB", &env.color.x, ImGuiColorEditFlags_Float |
                         ImGuiColorEditFlags_DisplayRGB | ImGuiColorEditFlags_InputRGB)) {
                     env.color = glm::clamp(env.color, glm::vec3(0.0f), glm::vec3(1.0f));
-                    editorDirty_ = true;
+                    session_.changed();
                 }
                 ImGui::SetItemTooltip("Linear RGB. Distant surfaces approach this color as distance fog increases.");
                 if (ImGui::DragFloatRange2("Distance range", &env.startDistance, &env.endDistance,
                         5.0f, 0.0f, 20000.0f)) {
                     env.endDistance = std::max(env.endDistance, env.startDistance + 1.0f);
-                    editorDirty_ = true;
+                    session_.changed();
                 }
-                editorDirty_ |= ImGui::SliderFloat("Distance opacity", &env.opacity, 0.0f, 1.0f,
-                    "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                session_.changed(ImGui::SliderFloat("Distance opacity", &env.opacity, 0.0f, 1.0f,
+                    "%.2f", ImGuiSliderFlags_AlwaysClamp));
                 if (ImGui::DragFloatRange2("Height range", &env.baseHeight, &env.topHeight,
                         1.0f, -2000.0f, 8000.0f)) {
                     env.topHeight = std::max(env.topHeight, env.baseHeight + 1.0f);
-                    editorDirty_ = true;
+                    session_.changed();
                 }
-                editorDirty_ |= ImGui::SliderFloat("Height opacity", &env.heightOpacity, 0.0f, 1.0f,
-                    "%.2f", ImGuiSliderFlags_AlwaysClamp);
-                editorDirty_ |= ImGui::ColorEdit3("Height color", &env.heightColor.x,
-                    ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_InputRGB);
+                session_.changed(ImGui::SliderFloat("Height opacity", &env.heightOpacity, 0.0f, 1.0f,
+                    "%.2f", ImGuiSliderFlags_AlwaysClamp));
+                session_.changed(ImGui::ColorEdit3("Height color", &env.heightColor.x,
+                    ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_InputRGB));
             }
-            if (terrainScene_) {
-                editorDirty_ |= ImGui::SliderFloat("Floating mist", &fog.floatingMistOpacity,
-                    0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            if (backend_.terrainScene_) {
+                session_.changed(ImGui::SliderFloat("Floating mist", &fog.floatingMistOpacity,
+                    0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp));
             }
-            if (hdrComposition_ && ImGui::CollapsingHeader("HDR")) {
-                auto& hdr = hdrSettings_;
-                editorDirty_ |= ImGui::DragFloat("Exposure", &hdr.exposure, 0.01f, 0.01f, 10.0f);
-                editorDirty_ |= ImGui::DragFloat("Bloom threshold", &hdr.bloomThreshold, 0.01f, 0.0f, 10.0f);
-                editorDirty_ |= ImGui::DragFloat("Bloom smoothing", &hdr.bloomSmoothing, 0.01f, 0.0f, 1.0f);
-                editorDirty_ |= ImGui::DragFloat("Bloom intensity", &hdr.bloomIntensity, 0.01f, 0.0f, 10.0f);
-                editorDirty_ |= ImGui::DragFloat("Bloom radius", &hdr.bloomRadius, 0.01f, 0.0f, 4.0f);
-                editorDirty_ |= ImGui::ColorEdit3("Clear color", &hdr.clearColor.x, ImGuiColorEditFlags_NoInputs);
+            if (backend_.hdrComposition_ && ImGui::CollapsingHeader("HDR")) {
+                auto& hdr = backend_.hdrSettings_;
+                session_.changed(ImGui::DragFloat("Exposure", &hdr.exposure, 0.01f, 0.01f, 10.0f));
+                session_.changed(ImGui::DragFloat("Bloom threshold", &hdr.bloomThreshold, 0.01f, 0.0f, 10.0f));
+                session_.changed(ImGui::DragFloat("Bloom smoothing", &hdr.bloomSmoothing, 0.01f, 0.0f, 1.0f));
+                session_.changed(ImGui::DragFloat("Bloom intensity", &hdr.bloomIntensity, 0.01f, 0.0f, 10.0f));
+                session_.changed(ImGui::DragFloat("Bloom radius", &hdr.bloomRadius, 0.01f, 0.0f, 4.0f));
+                session_.changed(ImGui::ColorEdit3("Clear color", &hdr.clearColor.x, ImGuiColorEditFlags_NoInputs));
             }
             return;
         }
         if (editorSelection_ == EditorSelection::Skybox) {
             ImGui::SeparatorText("Skybox");
-            editorDirty_ |= ImGui::Checkbox("Visible", &skyboxEnabled_);
-            drawEditorTexture("Sky palette (optional)", skyboxTexturePath_, {},
-                [this](const auto& path) { applySkyboxTexture(path); });
+            session_.changed(ImGui::Checkbox("Visible", &backend_.skyboxEnabled_));
+            drawEditorTexture("Sky palette (optional)", backend_.skyboxTexturePath_, {},
+                [this](const auto& path) { backend_.applySkyboxTexture(path); });
             ImGui::SeparatorText("Graphics Pipeline");
             drawEditorShader(ShaderStage::Vertex, "shader_skybox.vert", "skybox");
             drawEditorShader(ShaderStage::Fragment, "shader_skybox.frag", "skybox");
@@ -866,49 +870,49 @@ void Renderer::drawGameInspector() {
         }
         const auto drawFirstMaterial = [&](const ModelNode& node, std::string_view family) {
             const auto firstPart = [&](const auto& self, const ModelNode& current) -> const MeshPart* {
-                if (!current.meshPartIndices.empty() && current.meshPartIndices.front() < document_.mesh.parts.size()) {
-                    return &document_.mesh.parts[current.meshPartIndices.front()];
+                if (!current.meshPartIndices.empty() && current.meshPartIndices.front() < session_.document().mesh.parts.size()) {
+                    return &session_.document().mesh.parts[current.meshPartIndices.front()];
                 }
                 for (const auto& child : current.children) {
                     if (const auto* part = self(self, child)) return part;
                 }
                 return nullptr;
             };
-            if (const auto* part = firstPart(firstPart, node)) drawEditorMaterial(materialIndexForPart(*part), family);
+            if (const auto* part = firstPart(firstPart, node)) drawEditorMaterial(backend_.materialIndexForPart(*part), family);
         };
         const auto drawGrassGrowth = [&] {
-            float height = grassHeightScale_ * kDefaultGrassHeight;
+            float height = backend_.grassHeightScale_ * kDefaultGrassHeight;
             if (ImGui::SliderFloat("Average height", &height,
                 0.25f * kDefaultGrassHeight, 3.0f * kDefaultGrassHeight, "%.2f m",
                 ImGuiSliderFlags_AlwaysClamp)) {
-                grassHeightScale_ = height / kDefaultGrassHeight;
-                editorDirty_ = true;
+                backend_.grassHeightScale_ = height / kDefaultGrassHeight;
+                session_.changed();
             }
             constexpr float centimetersPerMeter = 100.0f;
-            float minimumWidth = grassGrowth_.minimumBladeWidth * centimetersPerMeter;
-            float maximumWidth = grassGrowth_.maximumBladeWidth * centimetersPerMeter;
+            float minimumWidth = backend_.grassGrowth_.minimumBladeWidth * centimetersPerMeter;
+            float maximumWidth = backend_.grassGrowth_.maximumBladeWidth * centimetersPerMeter;
             if (ImGui::DragFloatRange2("Base width range", &minimumWidth, &maximumWidth, 0.05f,
                 GrassGrowthSettings::kMinBladeWidth * centimetersPerMeter,
                 GrassGrowthSettings::kMaxBladeWidth * centimetersPerMeter,
                 "%.1f cm", nullptr, ImGuiSliderFlags_AlwaysClamp)) {
-                grassGrowth_.minimumBladeWidth = minimumWidth / centimetersPerMeter;
-                grassGrowth_.maximumBladeWidth = maximumWidth / centimetersPerMeter;
-                editorDirty_ = true;
+                backend_.grassGrowth_.minimumBladeWidth = minimumWidth / centimetersPerMeter;
+                backend_.grassGrowth_.maximumBladeWidth = maximumWidth / centimetersPerMeter;
+                session_.changed();
             }
-            editorDirty_ |= ImGui::DragFloatRange2("Tilt range", &grassGrowth_.minimumTilt,
-                &grassGrowth_.maximumTilt, 0.25f, 0.0f, GrassGrowthSettings::kMaxTilt,
-                "%.1f deg", nullptr, ImGuiSliderFlags_AlwaysClamp);
-            editorDirty_ |= ImGui::SliderFloat("Direction noise size", &grassGrowth_.noiseSize,
+            session_.changed(ImGui::DragFloatRange2("Tilt range", &backend_.grassGrowth_.minimumTilt,
+                &backend_.grassGrowth_.maximumTilt, 0.25f, 0.0f, GrassGrowthSettings::kMaxTilt,
+                "%.1f deg", nullptr, ImGuiSliderFlags_AlwaysClamp));
+            session_.changed(ImGui::SliderFloat("Direction noise size", &backend_.grassGrowth_.noiseSize,
                 GrassGrowthSettings::kMinNoiseSize, GrassGrowthSettings::kMaxNoiseSize,
-                "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+                "%.2f m", ImGuiSliderFlags_AlwaysClamp));
         };
         const auto drawGrassGround = [&] {
-            if (terrainMaterialMaps_) {
+            if (backend_.terrainMaterialMaps_) {
                 ImGui::TextUnformatted("MATE material maps");
             } else {
                 ImGui::TextDisabled("Terrain material maps unavailable");
             }
-            if (const auto* terrain = findSceneNodeById(document_.mesh, kTerrainSceneNodeId)) {
+            if (const auto* terrain = session_.node(kTerrainSceneNodeId)) {
                 drawFirstMaterial(*terrain, "terrain");
             }
         };
@@ -917,134 +921,132 @@ void Renderer::drawGameInspector() {
             drawGrassGround();
             return;
         }
-        if (editorSelection_ == EditorSelection::PlayerSettings && playerController_.active()) {
+        if (editorSelection_ == EditorSelection::PlayerSettings && backend_.playerController_.active()) {
             ImGui::SeparatorText("Player Settings");
-            const float previous = playerController_.moveSpeedMultiplier();
+            const float previous = backend_.playerController_.moveSpeedMultiplier();
             float multiplier = previous;
             if (ImGui::SliderFloat("Move Speed", &multiplier,
                 PlayerController::kMinMoveSpeedMultiplier, PlayerController::kMaxMoveSpeedMultiplier,
                 "%.2fx", ImGuiSliderFlags_AlwaysClamp)) {
-                playerController_.setMoveSpeedMultiplier(multiplier);
-                editorDirty_ |= playerController_.moveSpeedMultiplier() != previous;
+                backend_.playerController_.setMoveSpeedMultiplier(multiplier);
+                session_.changed(backend_.playerController_.moveSpeedMultiplier() != previous);
             }
-            float cameraDistance = playerController_.cameraFollowDistance().value_or(
+            float cameraDistance = backend_.playerController_.cameraFollowDistance().value_or(
                 PlayerController::kDefaultCameraFollowDistance);
             if (ImGui::SliderFloat("Camera Distance", &cameraDistance,
                 PlayerController::kMinCameraFollowDistance, PlayerController::kMaxCameraFollowDistance,
                 "%.2f m", ImGuiSliderFlags_AlwaysClamp)) {
-                playerController_.setCameraFollowDistance(cameraDistance);
-                editorDirty_ = true;
+                backend_.playerController_.setCameraFollowDistance(cameraDistance);
+                session_.changed();
             }
-            float cameraHeight = playerController_.cameraHeight();
+            float cameraHeight = backend_.playerController_.cameraHeight();
             if (ImGui::SliderFloat("Camera Height", &cameraHeight,
                 PlayerController::kMinCameraHeight, PlayerController::kMaxCameraHeight,
                 "%.2f m", ImGuiSliderFlags_AlwaysClamp)) {
-                playerController_.setCameraHeight(cameraHeight);
-                editorDirty_ = true;
+                backend_.playerController_.setCameraHeight(cameraHeight);
+                session_.changed();
             }
             return;
         }
-        if (!selectedModelNode()) {
+        if (!selection()) {
             ImGui::TextWrapped("Select an object in the scene.");
             return;
         }
-        auto& node = *selectedModelNode();
-        ImGui::TextWrapped("%s", node.name.c_str());
-        editorDirty_ |= ImGui::Checkbox("Visible", &node.renderEnabled);
-        if (node.objectType == SceneObjectType::RealtimeEffect) {
-            editorDirty_ |= drawRealtimeEffectControls(node);
-            return;
-        }
-        if (node.objectType == SceneObjectType::ParticleSystem) {
-            ImGui::SeparatorText("Graphics Pipeline");
-            drawEditorShader(ShaderStage::Vertex, "shader_particle.vert", "particle");
-            drawEditorShader(ShaderStage::Fragment, "shader_particle.frag", "particle");
-            drawParticleSystemControls(node.nodeId, editorDirty_, &node);
-            return;
-        }
-        if (node.nodeId == kGrassSceneNodeId) {
-            ImGui::SeparatorText("Grass / LOD0");
-            drawGrassGrowth();
-            if (!node.children.empty()) drawFirstMaterial(node.children.front(), "grass");
-            ImGui::SeparatorText("Grass Ground");
-            drawGrassGround();
-            return;
-        }
-        if (const auto lod = grassLodForLayer(node.nodeId - kGrassLodNodeBase)) {
-            if (*lod == GrassLod::NearMesh) {
+        session_.editNode(*selectedNode_, [&](ModelNode& node) {
+            bool modified = false;
+            ImGui::TextWrapped("%s", node.name.c_str());
+            modified |= ImGui::Checkbox("Visible", &node.renderEnabled);
+            if (node.objectType == SceneObjectType::RealtimeEffect) {
+                modified |= backend_.drawRealtimeEffectControls(node);
+                return modified;
+            }
+            if (node.objectType == SceneObjectType::ParticleSystem) {
+                ImGui::SeparatorText("Graphics Pipeline");
+                drawEditorShader(ShaderStage::Vertex, "shader_particle.vert", "particle");
+                drawEditorShader(ShaderStage::Fragment, "shader_particle.frag", "particle");
+                drawParticleSystemControls(node.nodeId, modified, &node);
+                return modified;
+            }
+            if (node.nodeId == Renderer::kGrassSceneNodeId) {
+                ImGui::SeparatorText("Grass / LOD0");
                 drawGrassGrowth();
+                if (!node.children.empty()) drawFirstMaterial(node.children.front(), "grass");
+                ImGui::SeparatorText("Grass Ground");
+                drawGrassGround();
+                return modified;
             }
-            if (*lod != GrassLod::YellowFlowerCard) drawFirstMaterial(node, "grass");
-            return;
-        }
-        if (node.nodeId >= kTerrainSceneNodeId && node.nodeId < kPlayerSceneNodeId) {
-            ImGui::TextDisabled("%zu / %zu chunks visible", terrainDrawCandidates_ - terrainDrawCulled_,
-                terrainDrawCandidates_);
-            drawFirstMaterial(node, "terrain");
-            return;
-        }
-        if (node.nodeId == kTerrainRoadSceneNodeId) {
-            drawFirstMaterial(node, "road");
-            return;
-        }
-        if (node.nodeId >= kWaterSceneNodeId && node.nodeId < kGrassSceneNodeId) {
-            drawFirstMaterial(node, "water");
-            return;
-        }
-        if (node.nodeId == kTornadoPreviewNodeId) {
-            drawFirstMaterial(node, "tornado");
-            return;
-        }
-        ImGui::SeparatorText("Transform");
-        const auto* resource = sceneModelResourceForNode(node);
-        if (resource && !resource->playerModel && resource->rootNodeId == node.nodeId) {
-            bool useGravity = simulation_.gravity.contains(node.nodeId);
-            if (ImGui::Checkbox("Use Gravity", &useGravity)) {
-                if (useGravity) {
-                    simulation_.gravity.try_emplace(node.nodeId);
-                } else {
-                    simulation_.gravity.erase(node.nodeId);
-                    physicsWorld_->removeGravityBox(node.nodeId);
+            if (const auto lod = grassLodForLayer(node.nodeId - Renderer::kGrassLodNodeBase)) {
+                if (*lod == GrassLod::NearMesh) {
+                    drawGrassGrowth();
                 }
-                editorDirty_ = true;
+                if (*lod != GrassLod::YellowFlowerCard) drawFirstMaterial(node, "grass");
+                return modified;
             }
-            if (!terrainScene_) ImGui::SetItemTooltip("Gravity requires scene terrain.");
-        }
-        editorDirty_ |= ImGui::DragFloat3("Position", &node.transformTranslation.x, 0.005f);
-        editorDirty_ |= ImGui::DragFloat3("Rotation", &node.transformRotationDegrees.x, 1.0f);
-        editorDirty_ |= ImGui::SliderFloat("Scale", &node.transformScaleFactor,
-            kMinimumModelScaleFactor, kMaximumModelScaleFactor);
-        drawSkeletalAnimationControls(node, editorDirty_);
-        if (sceneEditMode_ && resource && !resource->playerModel) {
-            if (const auto* root = findSceneNodeById(document_.mesh, resource->rootNodeId); root && root->hasBounds) {
-                drawEnemyPatrol(*root);
+            if (node.nodeId >= kTerrainSceneNodeId && node.nodeId < kPlayerSceneNodeId) {
+                ImGui::TextDisabled("%zu / %zu chunks visible", backend_.terrainDrawCandidates_ - backend_.terrainDrawCulled_,
+                    backend_.terrainDrawCandidates_);
+                drawFirstMaterial(node, "terrain");
+                return modified;
             }
-        }
-        if (ImGui::CollapsingHeader("Rotation Animation")) {
-            editorDirty_ |= ImGui::Checkbox("Rotate", &node.rotationAnimationEnabled);
-            editorDirty_ |= ImGui::DragFloat3("Start angle", &node.rotationAnimationInitialDegrees.x, 1.0f);
-            editorDirty_ |= ImGui::DragFloat3("Speed", &node.rotationAnimationSpeedDegrees.x, 1.0f);
-        }
-        std::string_view family = "mesh";
-        if (node.nodeId == kSunSceneNodeId) family = "sun";
-        if (editorPart_ && *editorPart_ < document_.mesh.parts.size()) {
-            drawEditorMaterial(materialIndexForPart(document_.mesh.parts[*editorPart_]), family);
-        } else {
-            drawFirstMaterial(node, family);
-        }
+            if (node.nodeId == kTerrainRoadSceneNodeId) {
+                drawFirstMaterial(node, "road");
+                return modified;
+            }
+            if (node.nodeId >= kWaterSceneNodeId && node.nodeId < Renderer::kGrassSceneNodeId) {
+                drawFirstMaterial(node, "water");
+                return modified;
+            }
+            if (node.nodeId == kTornadoPreviewNodeId) {
+                drawFirstMaterial(node, "tornado");
+                return modified;
+            }
+            ImGui::SeparatorText("Transform");
+            const auto* resource = backend_.sceneModelResourceForNode(node);
+            if (resource && !resource->playerModel && resource->rootNodeId == node.nodeId) {
+                bool useGravity = session_.usesGravity(node.nodeId);
+                if (ImGui::Checkbox("Use Gravity", &useGravity) &&
+                    session_.setGravity(*selectedNode_, useGravity) && !useGravity) {
+                    backend_.physicsWorld_->removeGravityBox(node.nodeId);
+                }
+                if (!backend_.terrainScene_) ImGui::SetItemTooltip("Gravity requires scene terrain.");
+            }
+            modified |= ImGui::DragFloat3("Position", &node.transformTranslation.x, 0.005f);
+            modified |= ImGui::DragFloat3("Rotation", &node.transformRotationDegrees.x, 1.0f);
+            modified |= ImGui::SliderFloat("Scale", &node.transformScaleFactor,
+                kMinimumModelScaleFactor, kMaximumModelScaleFactor);
+            drawSkeletalAnimationControls(node, modified);
+            if (sceneEditMode_ && resource && !resource->playerModel) {
+                if (const auto* root = session_.node(resource->rootNodeId); root && root->hasBounds) {
+                    drawEnemyPatrol(*root);
+                }
+            }
+            if (ImGui::CollapsingHeader("Rotation Animation")) {
+                modified |= ImGui::Checkbox("Rotate", &node.rotationAnimationEnabled);
+                modified |= ImGui::DragFloat3("Start angle", &node.rotationAnimationInitialDegrees.x, 1.0f);
+                modified |= ImGui::DragFloat3("Speed", &node.rotationAnimationSpeedDegrees.x, 1.0f);
+            }
+            std::string_view family = "mesh";
+            if (node.nodeId == kSunSceneNodeId) family = "sun";
+            if (editorPart_ && *editorPart_ < session_.document().mesh.parts.size()) {
+                drawEditorMaterial(backend_.materialIndexForPart(session_.document().mesh.parts[*editorPart_]), family);
+            } else {
+                drawFirstMaterial(node, family);
+            }
+            return modified;
+        });
     };
-    if (!sceneStatus_.empty()) {
-        if (sceneStatusFailed_) ImGui::PushStyleColor(ImGuiCol_Text, kEditorFailure);
-        ImGui::TextWrapped("%s", sceneStatus_.c_str());
-        if (sceneStatusFailed_) ImGui::PopStyleColor();
+    if (!backend_.sceneStatus_.empty()) {
+        if (backend_.sceneStatusFailed_) ImGui::PushStyleColor(ImGuiCol_Text, kEditorFailure);
+        ImGui::TextWrapped("%s", backend_.sceneStatus_.c_str());
+        if (backend_.sceneStatusFailed_) ImGui::PopStyleColor();
     }
-    if (!sceneResourceWarnings_.empty()) {
+    if (!backend_.sceneResourceWarnings_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, kEditorFailure);
         const bool expanded = ImGui::TreeNode("Scene resource warnings", "Skipped resources (%zu)",
-            sceneResourceWarnings_.size());
+            backend_.sceneResourceWarnings_.size());
         ImGui::PopStyleColor();
         if (expanded) {
-            for (const auto& warning : sceneResourceWarnings_) {
+            for (const auto& warning : backend_.sceneResourceWarnings_) {
                 ImGui::TextWrapped("%s", warning.c_str());
             }
             ImGui::TreePop();
