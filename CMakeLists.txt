@@ -515,6 +515,28 @@ set_target_properties(VulkCore PROPERTIES
 
 include(CTest)
 if(BUILD_TESTING AND NOT VULKCORE_OHOS)
+    # Requires a real Vulkan surface. Keep it out of unattended CTest runs.
+    add_executable(vulkcore_renderer_baseline EXCLUDE_FROM_ALL tests/RendererBaseline.cpp)
+    target_link_libraries(vulkcore_renderer_baseline PRIVATE vulkcore_runtime)
+
+    # Compile each header in isolation, without the renderer's include paths.
+    add_library(vulkcore_cpu_headers OBJECT)
+    target_include_directories(vulkcore_cpu_headers PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(vulkcore_cpu_headers PRIVATE ${VULKCORE_GLM_TARGET})
+    foreach(header Geometry/Vertex Geometry/ParticleVertex Gameplay/Player Terrain/Terrain
+                   Renderer/Mesh Renderer/ParticleSystem Platform/WindowInput)
+        set(unit "${CMAKE_CURRENT_BINARY_DIR}/cpu_headers/${header}.cpp")
+        file(GENERATE OUTPUT "${unit}" CONTENT
+            "#include \"vulkcore/${header}.hpp\"\n#if defined(VK_VERSION_1_0) || defined(IMGUI_VERSION)\n#error CPU header includes Vulkan or ImGui\n#endif\n")
+        target_sources(vulkcore_cpu_headers PRIVATE "${unit}")
+    endforeach()
+
+    add_executable(vulkcore_vertex_layout_smoke tests/VertexLayoutSmoke.cpp)
+    target_include_directories(vulkcore_vertex_layout_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(vulkcore_vertex_layout_smoke PRIVATE Vulkan::Headers ${VULKCORE_GLM_TARGET})
+    add_dependencies(vulkcore_vertex_layout_smoke vulkcore_cpu_headers)
+    add_test(NAME vulkcore_vertex_layout_smoke COMMAND vulkcore_vertex_layout_smoke)
+
     add_executable(vulkcore_movement_smoke tests/MovementInputSmoke.cpp)
     target_include_directories(vulkcore_movement_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     add_test(NAME vulkcore_movement_smoke COMMAND vulkcore_movement_smoke)
@@ -547,7 +569,7 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
         src/Renderer/ParticleSystem.cpp
     )
     target_include_directories(vulkcore_particle_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_link_libraries(vulkcore_particle_smoke PRIVATE Vulkan::Vulkan ${VULKCORE_GLM_TARGET})
+    target_link_libraries(vulkcore_particle_smoke PRIVATE ${VULKCORE_GLM_TARGET})
     add_test(NAME vulkcore_particle_smoke COMMAND vulkcore_particle_smoke)
 
     add_executable(vulkcore_terrain_smoke
@@ -559,6 +581,6 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
         src/Utils/SbfresLoader.cpp
     )
     target_include_directories(vulkcore_terrain_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_link_libraries(vulkcore_terrain_smoke PRIVATE Vulkan::Headers ${VULKCORE_GLM_TARGET} yaml-cpp::yaml-cpp)
+    target_link_libraries(vulkcore_terrain_smoke PRIVATE ${VULKCORE_GLM_TARGET} yaml-cpp::yaml-cpp)
     add_test(NAME vulkcore_terrain_smoke COMMAND vulkcore_terrain_smoke)
 endif()

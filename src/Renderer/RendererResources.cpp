@@ -2003,7 +2003,7 @@ std::optional<glm::mat4> Renderer::updateUniformBuffer() {
 
     ubo.model = modelNormalization;
     const float weatherTime = fixedFrameOutput_.empty() ? elapsedSeconds : transitionPlayer_.flowTime;
-    ubo.time = glm::vec4(elapsedSeconds, transitionPlayer_.flowTime, hdrSettings_.exposure, weatherTime);
+    ubo.time = glm::vec4(weatherTime, transitionPlayer_.flowTime, hdrSettings_.exposure, weatherTime);
     ubo.view = glm::lookAt(cameraPosition_, cameraTarget_, cameraUp_);
 
     const VkExtent2D extent = swapChain_->extent();

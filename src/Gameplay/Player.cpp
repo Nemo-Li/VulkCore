@@ -1,6 +1,6 @@
 #include "vulkcore/Gameplay/Player.hpp"
 
-#include "vulkcore/Platform/Window.hpp"
+#include "vulkcore/Platform/WindowInput.hpp"
 
 #include "vulkcore/Physics/PhysicsWorld.hpp"
 #include "vulkcore/Terrain/Terrain.hpp"

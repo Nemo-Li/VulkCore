@@ -1094,6 +1094,20 @@ void Renderer::recordCommandBuffer(
     const std::uint32_t postProcessEffect = !kHdrCompositionEnabled && postProcessEffect_ == kBloomDemoIndex
         ? 0u : postProcessEffect_;
     const bool directSdr = directSdrRenderPass_ && !needsOpaqueSnapshot && postProcessEffect == 0;
+    if (!fixedFrameOutput_.empty()) {
+        std::cout << "Capture path=" << (hdr ? "hdr" : directSdr ? "direct-sdr" : "offscreen-sdr")
+                  << " snapshot=" << needsOpaqueSnapshot << " post=" << postProcessEffect
+                  << " nodes=" << sceneNodeTransforms_.size() << " materials=" << materialCount
+                  << " warnings=" << sceneResourceWarnings_.size() << '\n';
+        for (const auto& [id, patrol] : enemyPatrols_) {
+            const auto transform = transformForSceneNode(id);
+            std::cout << "Patrol node=" << id << " distance=" << patrol.distance
+                      << " returning=" << patrol.returning << " matrix=";
+            for (int column = 0; column < 4; ++column)
+                for (int row = 0; row < 4; ++row) std::cout << ' ' << transform[column][row];
+            std::cout << '\n';
+        }
+    }
     const bool isTornadoPreview = currentScenePath_.filename() == "tornado.scene";
     const glm::vec3 background = hdr ? hdrSettings.clearColor
         : (isTornadoPreview ? glm::vec3(0.0015f, 0.0025f, 0.0100f)
@@ -1458,11 +1472,10 @@ bool Renderer::drawFrame() {
         const bool viewportHovered = buildImGuiFrame();
         const auto now = std::chrono::steady_clock::now();
         const float elapsedSeconds = std::chrono::duration<float>(now - startTime_).count();
-        const float particleDeltaSeconds = std::clamp(
-            elapsedSeconds - lastFrameElapsedSeconds_,
-            0.0f,
-            0.1f
-        );
+        // Loading duration must not move the player camera on the single capture frame.
+        const float particleDeltaSeconds = fixedFrameOutput_.empty()
+            ? std::clamp(elapsedSeconds - lastFrameElapsedSeconds_, 0.0f, 0.1f)
+            : std::min(transitionPlayer_.flowTime, 1.0f / 60.0f);
 #ifndef VULKCORE_OHOS
         if ((playerController_.active() || transitionSettings_.enabled) &&
             (!toolUiVisible() || terrainEditorActive())) {

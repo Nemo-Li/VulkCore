@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -8,21 +7,10 @@
 #include <vector>
 
 #include <glm/glm.hpp>
-#include <vulkan/vulkan.h>
+
+#include "vulkcore/Geometry/ParticleVertex.hpp"
 
 namespace VulkCore {
-
-// Particle vertices are already expanded to camera-facing quads on the CPU.
-// Texture sampling is configured per Particle System GameObject; the vertex
-// stays compact because all sprite appearance data is shared by its batch.
-struct ParticleVertex {
-    glm::vec3 position{0.0f};
-    glm::vec2 texCoord{0.0f};
-    glm::vec4 color{1.0f};
-
-    static VkVertexInputBindingDescription bindingDescription();
-    static std::array<VkVertexInputAttributeDescription, 3> attributeDescriptions();
-};
 
 struct ParticleSystemSettings {
     enum class Shape : std::uint8_t {

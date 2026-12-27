@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#include "vulkcore/Renderer/Vertex.hpp"
+#include "vulkcore/Geometry/Vertex.hpp"
 
 namespace VulkCore {
 

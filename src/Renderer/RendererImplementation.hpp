@@ -24,7 +24,7 @@
 #include "vulkcore/Renderer/SwapChain.hpp"
 #include "vulkcore/Renderer/Texture.hpp"
 #include "vulkcore/Renderer/UniformBuffer.hpp"
-#include "vulkcore/Renderer/Vertex.hpp"
+#include "vulkcore/Geometry/Vertex.hpp"
 #include "vulkcore/Renderer/VulkanContext.hpp"
 #include "vulkcore/Utils/FileUtils.hpp"
 #include "vulkcore/Utils/ModelLoader.hpp"

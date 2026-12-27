@@ -8,9 +8,9 @@
 
 #include <glm/glm.hpp>
 
-#include "vulkcore/Renderer/Vertex.hpp"
+#include "vulkcore/Geometry/Vertex.hpp"
 
-#include "vulkcore/Platform/Window.hpp"
+#include "vulkcore/Platform/WindowInput.hpp"
 
 namespace VulkCore {
 

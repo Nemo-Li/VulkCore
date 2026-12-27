@@ -1,4 +1,5 @@
 #include "RendererImplementation.hpp"
+#include "vulkcore/Renderer/Vulkan/VertexLayout.hpp"
 #include "SceneLoadTask.hpp"
 #include "HdrComposition.hpp"
 #include "vulkcore/Terrain/Terrain.hpp"
@@ -589,8 +590,8 @@ VkPipeline Renderer::createMaterialGraphicsPipeline(
         shaderStages.push_back(stageInfo);
     }
 
-    auto bindingDescription = Vertex::bindingDescription();
-    const auto attributeDescriptions = Vertex::attributeDescriptions();
+    auto bindingDescription = Vulkan::meshBinding;
+    const auto attributeDescriptions = Vulkan::meshAttributes;
 
     const bool instancedGrass = configuration.shader(ShaderStage::Vertex).starts_with("shader_grass");
     const std::array<VkVertexInputAttributeDescription, 4> grassAttributes{{
@@ -1293,8 +1294,8 @@ VkPipeline Renderer::createParticlePipeline(bool additiveBlending, VkRenderPass 
     };
 
     const VkVertexInputBindingDescription bindingDescription =
-        ParticleVertex::bindingDescription();
-    const auto attributeDescriptions = ParticleVertex::attributeDescriptions();
+        Vulkan::particleBinding;
+    const auto attributeDescriptions = Vulkan::particleAttributes;
     VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
     vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     vertexInputInfo.vertexBindingDescriptionCount = 1;
@@ -1422,8 +1423,8 @@ void Renderer::createBoundingBoxPipeline() {
         fragShaderStageInfo
     };
 
-    const auto bindingDescription = Vertex::bindingDescription();
-    const auto attributeDescriptions = Vertex::attributeDescriptions();
+    const auto bindingDescription = Vulkan::meshBinding;
+    const auto attributeDescriptions = Vulkan::meshAttributes;
 
     VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
     vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
