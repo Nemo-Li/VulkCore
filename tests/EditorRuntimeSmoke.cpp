@@ -44,6 +44,42 @@ struct SyntheticWorld {
 void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, const fs::path& model) {
     using Tool = DesktopEditor::SceneEditTool;
     check(fs::create_directories(out), "Choose a new output directory");
+    {
+        const auto effect = terrain.parent_path().parent_path() / "scenes/yasuo_high_noon_q3.scene";
+        Renderer renderer(window, effect, true);
+        WindowBindings bindings(window, renderer);
+        const auto resize = [&](int width, int height) {
+            const auto generation = renderer.swapchainGeneration();
+            glfwSetWindowSize(window, width, height);
+            for (int i = 0; i < 20 && renderer.swapchainGeneration() == generation; ++i) {
+                glfwPollEvents();
+                renderer.drawFrame();
+            }
+            check(renderer.swapchainGeneration() > generation, "Resize did not rebuild the swapchain");
+            check(renderer.drawFrame(), "No presentation after resize");
+        };
+        resize(960, 540);
+        renderer.captureTransitionFrame(0.5f, 1, out / "resized.png");
+        resize(1280, 720);
+        const auto previous = renderer.desktopEditor().scene().document().path;
+        renderer.queueStartupScene(out / "missing.scene");
+        check(renderer.drawFrame() && renderer.loadingScene(), "Missing loading frame");
+        renderer.notifyResize();
+        check(renderer.drawFrame() && !renderer.loadingScene() && renderer.sceneLoadFailed(),
+            "Failed load did not exit loading");
+        check(renderer.desktopEditor().scene().document().path == previous, "Preparation failure changed scene");
+        renderer.captureTransitionFrame(0.5f, 1, out / "recovered.png");
+        renderer.queueStartupScene(effect);
+        check(renderer.drawFrame() && renderer.loadingScene(), "Cannot retry after failure");
+        for (int i = 0; i < 600 && renderer.loadingScene(); ++i) {
+            if (i == 3) renderer.notifyResize();
+            renderer.drawFrame();
+        }
+        check(!renderer.loadingScene() && !renderer.sceneLoadFailed(), "Incremental load failed");
+        renderer.captureTransitionFrame(0.5f, 1, out / "reloaded.png");
+        std::cout << "Swapchain resize, loading failure and retry passed\n";
+    }
+    if (model.empty()) return;
     const auto scene = out / "input.scene";
     const auto saved = out / "edited.scene";
     const auto mesh = out / "enemy_triangle.obj";
@@ -74,6 +110,12 @@ void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, 
         editor.selectResource(preview);
         frame();
         check(editor.resourcePreviewVisible(), "Resource preview missing");
+        const auto generation = renderer.swapchainGeneration();
+        renderer.notifyResize();
+        frame();
+        frame();
+        check(renderer.swapchainGeneration() > generation && editor.resourcePreviewVisible(),
+            "Preview target missing after swapchain recreation");
         renderer.captureTransitionFrame(0.5f, 1, out / "preview.png");
         editor.selectResource({});
         frame();
@@ -159,7 +201,7 @@ int main(int argc, char** argv) {
         std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
             glfwCreateWindow(1280, 720, "Editor regression", nullptr, nullptr), glfwDestroyWindow);
         check(window != nullptr, "Window creation failed");
-        exercise(window.get(), fs::absolute(argv[1]), fs::canonical(argv[2]), fs::canonical(argv[3]));
+        exercise(window.get(), fs::absolute(argv[1]), fs::canonical(argv[2]), std::string_view(argv[3]) == "--resize-only" ? fs::path{} : fs::canonical(argv[3]));
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         result = 1;

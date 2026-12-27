@@ -1,4 +1,7 @@
-#include "RendererImplementation.hpp"
+#include "vulkcore/Renderer/Renderer.hpp"
+#include "RendererPrivate.hpp"
+#include "vulkcore/Utils/ModelLoader.hpp"
+#include <glm/gtc/matrix_transform.hpp>
 
 #include "vulkcore/Terrain/Terrain.hpp"
 #include "vulkcore/Utils/SbfresLoader.hpp"
@@ -11,6 +14,7 @@
 #include <utility>
 
 namespace VulkCore {
+using namespace renderer_detail;
 namespace {
 
 // Cluster nearby vertices and remove collapsed triangles. Keep original vertex

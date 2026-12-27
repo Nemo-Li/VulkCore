@@ -1,4 +1,10 @@
-#include "RendererImplementation.hpp"
+#include "vulkcore/Renderer/Renderer.hpp"
+#include "RendererPrivate.hpp"
+#include "vulkcore/Utils/ModelLoader.hpp"
+#include <imgui.h>
+#include <backends/imgui_impl_vulkan.h>
+#include <iostream>
+#include <glm/gtc/matrix_transform.hpp>
 #include "SceneLoadTask.hpp"
 
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
@@ -8,6 +14,7 @@
 #include "vulkcore/Terrain/Terrain.hpp"
 
 namespace VulkCore {
+using namespace renderer_detail;
 
 void Renderer::initializeImGui() {
     IMGUI_CHECKVERSION();
@@ -28,28 +35,28 @@ void Renderer::initializeImGui() {
         std::cerr << "warning: Could not load the ImGui Chinese font: " << cjkFont << '\n';
     }
 
-    if (!initializeWindowImGui(context_->window())) {
+    if (!initializeWindowImGui(gpu_.frames.context_->window())) {
         ImGui::DestroyContext();
         throw std::runtime_error("failed to initialize Dear ImGui platform backend!");
     }
 
     const QueueFamilyIndices queueFamilies =
-        context_->findQueueFamilies(context_->physicalDevice());
-    const uint32_t imageCount = static_cast<uint32_t>(swapChain_->framebuffers().size());
+        gpu_.frames.context_->findQueueFamilies(gpu_.frames.context_->physicalDevice());
+    const uint32_t imageCount = static_cast<uint32_t>(gpu_.frames.swapChain_->framebuffers().size());
 
     ImGui_ImplVulkan_InitInfo initInfo{};
     initInfo.ApiVersion = VK_API_VERSION_1_0;
-    initInfo.Instance = context_->instance();
-    initInfo.PhysicalDevice = context_->physicalDevice();
-    initInfo.Device = context_->device();
+    initInfo.Instance = gpu_.frames.context_->instance();
+    initInfo.PhysicalDevice = gpu_.frames.context_->physicalDevice();
+    initInfo.Device = gpu_.frames.context_->device();
     initInfo.QueueFamily = queueFamilies.graphicsFamily.value();
-    initInfo.Queue = context_->graphicsQueue();
+    initInfo.Queue = gpu_.frames.context_->graphicsQueue();
     // Let the backend create a private pool with the flags it needs for
     // texture descriptor updates. The engine's material pool stays isolated.
     initInfo.DescriptorPoolSize = 1000;
     initInfo.MinImageCount = std::max(2u, imageCount);
     initInfo.ImageCount = std::max(2u, imageCount);
-    initInfo.PipelineInfoMain.RenderPass = renderPass_;
+    initInfo.PipelineInfoMain.RenderPass = gpu_.targets.renderPass_;
     initInfo.PipelineInfoMain.Subpass = 0;
     initInfo.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
 
@@ -302,7 +309,7 @@ bool Renderer::drawMiniMap(const glm::vec2& viewportOrigin, const glm::vec2& vie
 
 void Renderer::buildSceneLoadingFrame() {
     ImGui_ImplVulkan_NewFrame();
-    newWindowImGuiFrame(context_->window(), swapChain_->extent());
+    newWindowImGuiFrame(gpu_.frames.context_->window(), gpu_.frames.swapChain_->extent());
     ImGui::NewFrame();
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
     if (effectEditorView_) effectEditorView_->hide();
@@ -335,7 +342,7 @@ void Renderer::buildSceneLoadingFrame() {
 
 bool Renderer::buildImGuiFrame() {
     ImGui_ImplVulkan_NewFrame();
-    newWindowImGuiFrame(context_->window(), swapChain_->extent());
+    newWindowImGuiFrame(gpu_.frames.context_->window(), gpu_.frames.swapChain_->extent());
     ImGui::NewFrame();
 
 #ifdef VULKCORE_DESKTOP_EDITOR

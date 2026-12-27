@@ -1,4 +1,8 @@
-#include "RendererImplementation.hpp"
+#include "vulkcore/Renderer/Renderer.hpp"
+#include "RendererPrivate.hpp"
+#include "vulkcore/Utils/ModelLoader.hpp"
+#include <utility>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include "vulkcore/Renderer/SceneProjection.hpp"
 #include "vulkcore/Terrain/Terrain.hpp"
@@ -13,6 +17,7 @@
 #include <random>
 
 namespace VulkCore {
+using namespace renderer_detail;
 namespace {
 
 float groveDensity(glm::vec2 position, float cellSize, std::uint32_t seed) {

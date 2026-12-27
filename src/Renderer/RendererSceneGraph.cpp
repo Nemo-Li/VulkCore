@@ -1,10 +1,15 @@
-#include "RendererImplementation.hpp"
+#include "vulkcore/Renderer/Renderer.hpp"
+#include "RendererPrivate.hpp"
+#include "vulkcore/Utils/ModelLoader.hpp"
+#include <utility>
+#include <glm/gtc/matrix_transform.hpp>
 #include "vulkcore/Physics/PhysicsWorld.hpp"
 #include "vulkcore/Terrain/Terrain.hpp"
 
 #include <cctype>
 
 namespace VulkCore {
+using namespace renderer_detail;
 
 void Renderer::configurePlayerRunAnimation() {
     auto setup = preparePlayerAnimation(document_.mesh, playerModelAutoScale_);
@@ -78,11 +83,11 @@ glm::mat4 Renderer::playerVisualTransform() const {
 }
 
 void Renderer::updateSkeletalAnimations(float deltaSeconds, FrameStorage& storage) {
-    if (currentFrame_ >= vertexBuffers_.size()) return;
+    if (gpu_.frames.currentFrame_ >= gpu_.uploads.vertexBuffers_.size()) return;
     const auto* selection = editor_.sceneEditMode_ ? selectedModelNode() : nullptr;
     const auto* preview = selection ? sceneModelResourceForNode(*selection) : nullptr;
     const auto ranges = simulation_.updateAnimations(document_, deltaSeconds,
-        static_cast<std::uint32_t>(vertexBuffers_.size()), playerController_,
+        static_cast<std::uint32_t>(gpu_.uploads.vertexBuffers_.size()), playerController_,
         preview ? std::optional{preview->rootNodeId} : std::nullopt);
     for (const auto& [start, count] : ranges) {
         storage.patches.push_back({VertexTarget::Scene, start,

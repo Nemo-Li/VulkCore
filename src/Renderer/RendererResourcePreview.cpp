@@ -1,16 +1,20 @@
-#include "RendererImplementation.hpp"
+#include "vulkcore/Renderer/Renderer.hpp"
+#include "RendererPrivate.hpp"
+#include "vulkcore/Utils/ModelLoader.hpp"
+#include <imgui.h>
+#include <backends/imgui_impl_vulkan.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include "vulkcore/Utils/SbfresLoader.hpp"
 
 namespace VulkCore {
+using namespace renderer_detail;
 namespace {
 
 namespace fs = std::filesystem;
 constexpr VkExtent2D kPreviewExtent{768, 480};
 constexpr float kAspect = static_cast<float>(kPreviewExtent.width) / kPreviewExtent.height;
 constexpr float kFov = 45.0f;
-constexpr auto kHostMemory = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-constexpr std::array<std::uint32_t, 4> kPreviewTextureBindings{1, 3, 4, kAlphaMaskBinding};
 
 std::string filename(const fs::path& path) {
     const auto name = path.filename().u8string();
@@ -50,7 +54,7 @@ void orbitPreview(glm::vec3& camera, ImVec2 delta) {
 void Renderer::loadResourcePreview() {
     auto& preview = resourcePreview_;
     if (preview.reload) {
-        if (preview.indices) context_->waitIdle();
+        if (preview.indices) gpu_.frames.context_->waitIdle();
         destroyResourcePreviewBuffers();
         preview.mesh = {};
         preview.model.clear();
@@ -151,7 +155,7 @@ void DesktopEditor::drawResourcePreview() {
         ImGui::TextDisabled("Loading preview...");
         return;
     }
-    const bool hasImage = preview.indices && preview.images[backend_.currentFrame_];
+    const bool hasImage = preview.indices && preview.images[backend_.gpu_.frames.currentFrame_];
     if (hasImage) {
         const float width = ImGui::GetContentRegionAvail().x;
         const float height = ImGui::GetContentRegionAvail().y;
@@ -161,7 +165,7 @@ void DesktopEditor::drawResourcePreview() {
         const ImVec2 size(imageWidth, imageWidth / kAspect);
         const auto position = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("Orbit model", size);
-        ImGui::GetWindowDrawList()->AddImage((ImTextureID)preview.images[backend_.currentFrame_], position,
+        ImGui::GetWindowDrawList()->AddImage((ImTextureID)preview.images[backend_.gpu_.frames.currentFrame_], position,
             ImVec2(position.x + size.x, position.y + size.y));
         preview.draw = ImGui::IsItemVisible();
         const auto& io = ImGui::GetIO();
@@ -213,102 +217,18 @@ void DesktopEditor::drawResourcePreview() {
 }
 
 void Renderer::createResourcePreviewBuffers() {
-    auto& preview = resourcePreview_;
-    const auto device = context_->device();
-    const auto vertexBytes = sizeof(Vertex) * preview.mesh.vertices.size();
-    const auto indexBytes = sizeof(std::uint32_t) * preview.mesh.indices.size();
-    preview.indices = std::make_unique<Buffer>(*context_, indexBytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, kHostMemory);
-    preview.indices->upload(preview.mesh.indices.data(), indexBytes);
-    for (std::size_t i = 0; i < kMaxFramesInFlight; ++i) {
-        preview.vertices[i] = std::make_unique<Buffer>(*context_, vertexBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, kHostMemory);
-        preview.vertices[i]->upload(preview.mesh.vertices.data(), vertexBytes);
-        preview.uniforms[i] = std::make_unique<Buffer>(*context_, sizeof(UniformBufferObject),
-            VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, kHostMemory);
-    }
-
-    const auto materialCount = static_cast<std::uint32_t>(preview.mesh.materials.size());
-    const auto setCount = materialCount * kMaxFramesInFlight;
-    // Scene material resources may be rebuilt while the preview stays open.
-    const std::array<VkDescriptorPoolSize, 3> sizes{{
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, setCount},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaterialImageBindingCount * setCount},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, setCount},
-    }};
-    VkDescriptorPoolCreateInfo pool{};
-    pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    pool.maxSets = setCount;
-    pool.poolSizeCount = static_cast<std::uint32_t>(sizes.size());
-    pool.pPoolSizes = sizes.data();
-    if (vkCreateDescriptorPool(device, &pool, nullptr, &preview.descriptorPool) != VK_SUCCESS) {
-        throw std::runtime_error("Could not create the preview descriptor pool.");
-    }
-    const std::vector<VkDescriptorSetLayout> layouts(setCount, descriptorSetLayout_);
-    preview.descriptorSets.resize(setCount);
-    VkDescriptorSetAllocateInfo allocate{};
-    allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocate.descriptorPool = preview.descriptorPool;
-    allocate.descriptorSetCount = setCount;
-    allocate.pSetLayouts = layouts.data();
-    if (vkAllocateDescriptorSets(device, &allocate, preview.descriptorSets.data()) != VK_SUCCESS) {
-        throw std::runtime_error("Could not allocate preview descriptors.");
-    }
-
-    const std::vector<std::uint8_t> white{255, 255, 255, 255};
-    preview.fallback = std::make_unique<Texture>(*context_, white, 1, 1);
-    preview.textures.resize(materialCount);
-    for (std::uint32_t i = 0; i < materialCount; ++i) {
-        const auto& material = preview.mesh.materials[i];
-        const std::array source{&material.embeddedTexture, &material.embeddedNormalTexture,
-            &material.embeddedSpecularTexture, &material.embeddedAlphaMask};
-        std::array<VkDescriptorImageInfo, kPreviewTextureBindings.size()> images{};
-        for (std::size_t j = 0; j < source.size(); ++j) {
-            const auto& embedded = *source[j];
-            if (!embedded.empty()) {
-                preview.textures[i][j] = std::make_unique<Texture>(*context_, embedded.data,
-                    embedded.width, embedded.height, false,
-                    embedded.srgb ? TextureColorSpace::Srgb : TextureColorSpace::Linear);
-            }
-            const auto& texture = preview.textures[i][j] ? *preview.textures[i][j] : *preview.fallback;
-            images[j] = {texture.sampler(), texture.imageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        }
-        for (std::uint32_t frame = 0; frame < kMaxFramesInFlight; ++frame) {
-            const auto set = preview.descriptorSets[frame * materialCount + i];
-            const VkDescriptorBufferInfo uniform{preview.uniforms[frame]->handle(), 0, sizeof(UniformBufferObject)};
-            const VkDescriptorImageInfo whiteDepth{preview.fallback->sampler(), preview.fallback->imageView(),
-                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-            std::array<VkWriteDescriptorSet, 3 + kPreviewTextureBindings.size()> writes{};
-            writes[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 0, 0, 1,
-                VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, nullptr, &uniform, nullptr};
-            writes[writes.size() - 2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, kSunShadowBinding,
-                0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &whiteDepth, nullptr, nullptr};
-            writes.back() = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, kSkyCloudFieldsBinding,
-                0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &whiteDepth, nullptr, nullptr};
-            for (std::size_t j = 0; j < images.size(); ++j) {
-                writes[j + 1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, kPreviewTextureBindings[j],
-                    0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &images[j], nullptr, nullptr};
-            }
-            vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
-        }
-    }
+    gpu_.uploadPreview(resourcePreview_, resourcePreview_.mesh);
 }
 
 void Renderer::destroyResourcePreviewBuffers() {
-    auto& preview = resourcePreview_;
-    if (preview.descriptorPool) vkDestroyDescriptorPool(context_->device(), preview.descriptorPool, nullptr);
-    preview.descriptorPool = VK_NULL_HANDLE;
-    preview.descriptorSets.clear();
-    preview.textures.clear();
-    preview.fallback.reset();
-    preview.indices.reset();
-    preview.vertices = {};
-    preview.uniforms = {};
+    gpu_.releasePreview(resourcePreview_);
 }
 
 void Renderer::createResourcePreviewTargets() {
     auto& preview = resourcePreview_;
     for (std::size_t i = 0; i < kMaxFramesInFlight; ++i) {
         auto& target = preview.targets[i];
-        createSceneRenderTarget(target, kPreviewExtent, false);
+        gpu_.createSceneRenderTarget(target, kPreviewExtent, false);
         preview.images[i] = ImGui_ImplVulkan_AddTexture(target.colorImageView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         if (!preview.images[i]) throw std::runtime_error("Could not register the preview image.");
     }
@@ -319,72 +239,12 @@ void Renderer::destroyResourcePreviewTargets() {
     for (std::size_t i = 0; i < kMaxFramesInFlight; ++i) {
         if (preview.images[i]) ImGui_ImplVulkan_RemoveTexture(preview.images[i]);
         preview.images[i] = VK_NULL_HANDLE;
-        destroySceneRenderTarget(preview.targets[i]);
+        gpu_.destroySceneRenderTarget(preview.targets[i]);
     }
 }
 
 PreviewView Renderer::previewView() const {
     return {resourcePreview_.mesh, resourcePreview_.modelIndex, resourcePreview_.camera, kFov, kAspect};
-}
-
-void Renderer::recordResourcePreview(VkCommandBuffer commandBuffer, const PreviewPacket& packet) {
-    auto& preview = resourcePreview_;
-    const auto& target = preview.targets[currentFrame_];
-    const std::array<VkClearValue, 2> clear{{{{{0.028f, 0.036f, 0.051f, 1.0f}}}, {{{1.0f, 0}}}}};
-    VkRenderPassBeginInfo pass{};
-    pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    pass.renderPass = sceneRenderPass_;
-    pass.framebuffer = target.framebuffer;
-    pass.renderArea.extent = kPreviewExtent;
-    pass.clearValueCount = static_cast<std::uint32_t>(clear.size());
-    pass.pClearValues = clear.data();
-    vkCmdBeginRenderPass(commandBuffer, &pass, VK_SUBPASS_CONTENTS_INLINE);
-    const VkViewport viewport{0, 0, static_cast<float>(kPreviewExtent.width), static_cast<float>(kPreviewExtent.height), 0, 1};
-    vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
-    vkCmdSetScissor(commandBuffer, 0, 1, &pass.renderArea);
-    const auto vertexBuffer = preview.vertices[currentFrame_]->handle();
-    const VkDeviceSize offset = 0;
-    vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vertexBuffer, &offset);
-    vkCmdBindIndexBuffer(commandBuffer, preview.indices->handle(), 0, VK_INDEX_TYPE_UINT32);
-    for (const auto* draw : packet.draws) {
-        const auto& part = *draw;
-        const auto& material = packet.materials[part.materialIndex];
-        const auto& textures = preview.textures[part.materialIndex];
-        const auto pipeline = graphicsPipelineForMaterial(material, false,
-            material.doubleSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
-        if (!pipeline) continue;
-        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-        const auto set = preview.descriptorSets[currentFrame_ * packet.materials.size() + part.materialIndex];
-        const std::uint32_t uniformOffset = 0;
-        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-            pipelineLayout_, 0, 1, &set, 1, &uniformOffset);
-        MaterialPushConstants params{};
-        params.baseColor = material.baseColor;
-        params.metallic = material.metallic;
-        params.roughness = material.roughness;
-        params.opacity = material.opacity;
-        params.waterSurface = glm::vec4(material.emissionColor, material.emissionStrength);
-        params.textureFlags = (textures[0] ? 1u : 0u) | (textures[1] ? 2u : 0u) | (textures[2] ? 4u : 0u);
-        if (material.alphaCutoff >= 0.0f) {
-            params.textureFlags |= kAlphaTestFlag;
-            params.waterFlow.x = material.alphaCutoff;
-        }
-        vkCmdPushConstants(commandBuffer, pipelineLayout_, kMaterialPushConstantStageFlags, 0, sizeof(params), &params);
-        vkCmdDrawIndexed(commandBuffer, part.indexCount, 1, part.firstIndex, 0, 0);
-    }
-    vkCmdEndRenderPass(commandBuffer);
-
-    // The presentation pass samples this frame's preview through ImGui.
-    VkImageMemoryBarrier ready{};
-    ready.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    ready.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    ready.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    ready.oldLayout = ready.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    ready.srcQueueFamilyIndex = ready.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    ready.image = target.colorImage;
-    ready.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &ready);
 }
 
 } // namespace VulkCore

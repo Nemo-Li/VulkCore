@@ -1,5 +1,11 @@
 #include "vulkcore/Scene/SceneSerializer.hpp"
-#include "RendererImplementation.hpp"
+#include "vulkcore/Renderer/Renderer.hpp"
+#include "RendererPrivate.hpp"
+#include "vulkcore/Utils/ModelLoader.hpp"
+#include <imgui.h>
+#include <iostream>
+#include <utility>
+#include <glm/gtc/matrix_transform.hpp>
 #include "HdrComposition.hpp"
 #include "SceneLoadTask.hpp"
 
@@ -16,6 +22,7 @@
 #include <cstdio>
 
 namespace VulkCore {
+using namespace renderer_detail;
 
 namespace {
 
@@ -242,9 +249,10 @@ void Renderer::initializeEmptyScene() {
     }
     simulation_ = {};
     terrainScene_.reset();
+    gpu_.usesRoadMesh = false;
     grassCoverage_ = {};
     ++grassRevision_;
-    for (auto& frame : grassFrameBuffers_) {
+    for (auto& frame : gpu_.uploads.grassFrameBuffers_) {
         frame.totalInstances = 0;
         frame.pendingUploadBytes = 0;
         frame.lodSpans = {};
@@ -253,14 +261,14 @@ void Renderer::initializeEmptyScene() {
         frame.lastFrameActiveLods = {};
         frame.lastFrameIndirectDrawCalls = 0;
     }
-    terrainGrass_ = {};
-    terrainAlbedoLayers_.reset();
-    terrainMaterialMaps_.reset();
-    terrainWaterPalette_.reset();
-    terrainWaterWaves_.reset();
-    terrainMacroAlbedo_.reset();
-    terrainRockCoverage_.reset();
-    terrainRoadMaterialLayers_ = glm::ivec3(-1);
+    gpu_.uploads.terrainGrass_ = {};
+    gpu_.uploads.terrainAlbedoLayers_.reset();
+    gpu_.uploads.terrainMaterialMaps_.reset();
+    gpu_.uploads.terrainWaterPalette_.reset();
+    gpu_.uploads.terrainWaterWaves_.reset();
+    gpu_.uploads.terrainMacroAlbedo_.reset();
+    gpu_.uploads.terrainRockCoverage_.reset();
+    gpu_.uploads.terrainRoadMaterialLayers_ = glm::ivec3(-1);
     terrainResourcePath_.clear();
     roadLayoutPath_.clear();
     inlineRoadPathCount_ = 0;
@@ -651,7 +659,9 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetai
     };
     for (std::size_t layer = 0; layer < lodNames.size(); ++layer) {
         const auto lod = kGrassLods[layer];
-        if (!kGrassCrossCardsEnabled && lod == GrassLod::CrossCard) continue;
+        if constexpr (!kGrassCrossCardsEnabled) {
+            if (lod == GrassLod::CrossCard) continue;
+        }
         if (!isGrassVegetation(lod) && (lod == GrassLod::TerrainDetail) != terrainDetails) continue;
         ModelNode node;
         node.name = lodNames[layer];
@@ -782,14 +792,14 @@ const SceneModelResource* Renderer::sceneModelResourceForNode(
 }
 
 void Renderer::clearSceneData(bool rebuildResources) {
-    context_->waitIdle();
+    gpu_.frames.context_->waitIdle();
     editor_.clearSelection();
     editor_.pendingSceneNodeRemoval_.reset();
     document_.path.clear();
     roadPaint_.clear();
     ochreDirtRatio_ = kDefaultOchreDirtRatio;
     roadIndexRevision_ = 0;
-    for (auto& frame : roadFrameBuffers_) frame.revision = 0;
+    for (auto& frame : gpu_.uploads.roadFrameBuffers_) frame.revision = 0;
 #ifdef VULKCORE_DESKTOP_EDITOR
     editor_.resourceBrowser_.pendingModelImport.clear();
     editor_.editorShader_ = {};
@@ -837,7 +847,7 @@ void Renderer::clearSceneData(bool rebuildResources) {
     transitionSettings_ = {};
     transitionPlayer_ = {};
     configureHdrComposition();
-    particleTextures_.clear();
+    gpu_.uploads.particleTextures_.clear();
     document_.models.clear();
     nextSceneModelInstanceIndex_ = 0;
     initializeEmptyScene();
@@ -850,10 +860,8 @@ void Renderer::clearSceneData(bool rebuildResources) {
     boundingBoxVertices_.fill(Vertex{});
 
     if (rebuildResources) {
-        vertexBuffers_.clear();
-        indexBuffer_.reset();
         createVertexBuffer();
-        createIndexBuffer();
+        gpu_.commitMesh(document_.mesh.indices);
         createParticleTextures();
         rebuildMaterialResources();
     }
@@ -1494,20 +1502,20 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         }
         if (images.maps.layers != 0) {
             try {
-                auto albedo = std::make_unique<Texture>(*context_, images.albedo, true, images.albedoColorSpace);
-                auto maps = std::make_unique<Texture>(*context_, images.maps, true, TextureColorSpace::Linear,
+                auto albedo = std::make_unique<Texture>(*gpu_.frames.context_, images.albedo, true, images.albedoColorSpace);
+                auto maps = std::make_unique<Texture>(*gpu_.frames.context_, images.maps, true, TextureColorSpace::Linear,
                     VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, false);
-                terrainAlbedoLayers_ = std::move(albedo);
-                terrainMaterialMaps_ = std::move(maps);
-                terrainRoadMaterialLayers_ = images.roadMaterialLayers;
+                gpu_.uploads.terrainAlbedoLayers_ = std::move(albedo);
+                gpu_.uploads.terrainMaterialMaps_ = std::move(maps);
+                gpu_.uploads.terrainRoadMaterialLayers_ = images.roadMaterialLayers;
             } catch (const std::exception& error) {
                 warnResource("Terrain material textures", source.terrainPath, error.what());
             }
         }
-        if (terrainMaterialMaps_ && !images.macroAlbedo.rgba.empty()) {
+        if (gpu_.uploads.terrainMaterialMaps_ && !images.macroAlbedo.rgba.empty()) {
             try {
                 constexpr auto clamp = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-                terrainMacroAlbedo_ = std::make_unique<Texture>(*context_, images.macroAlbedo, false,
+                gpu_.uploads.terrainMacroAlbedo_ = std::make_unique<Texture>(*gpu_.frames.context_, images.macroAlbedo, false,
                     TextureColorSpace::Linear, clamp, clamp);
                 std::cerr << "Terrain macro albedo: " << images.macroAlbedo.width
                           << 'x' << images.macroAlbedo.height << '\n';
@@ -1515,17 +1523,17 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 warnResource("Terrain macro albedo", source.terrainPath, error.what());
             }
         }
-        if (terrainMacroAlbedo_ && !images.rockCoverage.rgba.empty()) {
+        if (gpu_.uploads.terrainMacroAlbedo_ && !images.rockCoverage.rgba.empty()) {
             try {
                 constexpr auto clamp = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-                terrainRockCoverage_ = std::make_unique<Texture>(*context_, images.rockCoverage, false,
+                gpu_.uploads.terrainRockCoverage_ = std::make_unique<Texture>(*gpu_.frames.context_, images.rockCoverage, false,
                     TextureColorSpace::Linear, clamp, clamp);
             } catch (const std::exception& error) {
                 warnResource("Terrain rock coverage", source.terrainPath, error.what());
             }
         }
         std::cerr << "Terrain material maps: " << assets.terrain->materialTileCount() << " valid, "
-                  << (terrainMaterialMaps_ ? images.maps.layers : 0) << " renderable\n";
+                  << (gpu_.uploads.terrainMaterialMaps_ ? images.maps.layers : 0) << " renderable\n";
     }
     playerSpawnPosition_ = source.playerSpawnPosition;
     playerClickToMove_ = source.sceneClickToMove;
@@ -1565,7 +1573,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         if (assets.terrain) {
             try {
                 physicsWorld_->setTerrain(assets.terrainMesh);
-                const std::span<const int> maps = terrainMaterialMaps_ && assets.terrainMaterials
+                const std::span<const int> maps = gpu_.uploads.terrainMaterialMaps_ && assets.terrainMaterials
                     ? std::span<const int>(assets.terrainMaterials->layerForTile) : std::span<const int>{};
                 assets.terrainMesh.selectMaterialTiles(maps);
                 appendTerrainToScene(assets.terrainMesh);
@@ -1574,6 +1582,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 appendWaterToScene(assets.waterMesh);
                 assets.waterMesh = {};
                 terrainScene_ = std::move(assets.terrain);
+                gpu_.usesRoadMesh = terrainScene_->hasRoadMesh();
                 if (!terrainScene_->hasRoadMesh()) {
                     roadPaint_ = std::move(source.savedRoadPaint);
                     ochreDirtRatio_ = source.savedOchreDirtRatio;
@@ -1658,12 +1667,12 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     if (assets.waterTextures) {
         try {
             constexpr auto clamp = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-            auto palette = std::make_unique<Texture>(*context_, assets.waterTextures->palette,
+            auto palette = std::make_unique<Texture>(*gpu_.frames.context_, assets.waterTextures->palette,
                 true, TextureColorSpace::Linear, clamp, clamp, false);
-            auto waves = std::make_unique<Texture>(*context_, assets.waterTextures->waves,
+            auto waves = std::make_unique<Texture>(*gpu_.frames.context_, assets.waterTextures->waves,
                 true, TextureColorSpace::Linear);
-            terrainWaterPalette_ = std::move(palette);
-            terrainWaterWaves_ = std::move(waves);
+            gpu_.uploads.terrainWaterPalette_ = std::move(palette);
+            gpu_.uploads.terrainWaterWaves_ = std::move(waves);
         } catch (const std::exception& error) {
             warnResource("Terrain water textures", source.terrainPath / "source", error.what());
         }
@@ -1698,11 +1707,11 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     skyboxTexturePath_ = resolveScenePath(resolvedScenePath, std::u8string(source.skyboxImage.begin(), source.skyboxImage.end()));
     if (skyboxEnabled_) {
         createSkyboxTexture();
-        if (!skyboxTexturePath_.empty() && !skyboxTexture_) {
+        if (!skyboxTexturePath_.empty() && !gpu_.uploads.skyboxTexture_) {
             warnResource("Skybox", skyboxTexturePath_, "texture could not be loaded, using procedural sky");
         }
     } else {
-        skyboxTexture_.reset();
+        gpu_.uploads.skyboxTexture_.reset();
     }
     if (incremental) co_yield 77;
     applySceneSettings(source.settingsLines, firstUnmappedMaterial);
@@ -1788,26 +1797,23 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     createParticleTextures();
     for (const auto& [nodeId, system] : particleSystems_) {
         const auto& settings = system.settings();
-        if (!settings.texturePath.empty() && !particleTextures_.contains(nodeId)) {
+        if (!settings.texturePath.empty() && !gpu_.uploads.particleTextures_.contains(nodeId)) {
             warnResource("Particle texture", settings.texturePath, "texture could not be loaded");
         }
     }
     if (incremental) co_yield 82;
-    vertexBuffers_.clear();
-    indexBuffer_.reset();
     auto buffers = createVertexBufferSteps();
     while (buffers.advance()) {
         if (incremental) co_yield 82;
     }
-    createIndexBuffer();
+    gpu_.commitMesh(document_.mesh.indices);
     if (incremental) co_yield 83;
-    clearMaterialResources();
+    gpu_.clearMaterialResources();
     auto materials = createMaterialTextureSteps(incremental);
     while (materials.advance()) {
         co_yield 83 + materials.progress() * 16 / 100;
     }
-    createDescriptorPool();
-    createDescriptorSets();
+    bindSceneMaterials();
     const auto checkTexture = [&](const char* label, const std::filesystem::path& texturePath,
                                   const EmbeddedTextureData& embedded) {
         if (!texturePath.empty() && embedded.empty() &&
@@ -2349,11 +2355,11 @@ bool Renderer::removeSceneNodeById(std::uint32_t nodeId, bool authored) {
         removesRealtimeEffect |= realtimeEffects_.contains(removedNodeId);
         hasParticleResources = hasParticleResources ||
             particleSystems_.contains(removedNodeId) ||
-            particleTextures_.contains(removedNodeId) ||
-            particleDescriptorSets_.contains(removedNodeId);
+            gpu_.uploads.particleTextures_.contains(removedNodeId) ||
+            gpu_.particleDescriptorSets_.contains(removedNodeId);
     }
-    if ((hasParticleResources || removesRealtimeEffect) && context_ != nullptr) {
-        context_->waitIdle();
+    if ((hasParticleResources || removesRealtimeEffect) && gpu_.frames.context_ != nullptr) {
+        gpu_.frames.context_->waitIdle();
     }
 
     for (const std::uint32_t removedNodeId : removedNodeIds) {
@@ -2363,23 +2369,11 @@ bool Renderer::removeSceneNodeById(std::uint32_t nodeId, bool authored) {
         for (auto& skill : playerSkillEffects_) {
             if (skill && skill->nodeId == removedNodeId) skill.reset();
         }
-        particleTextures_.erase(removedNodeId);
-        const auto descriptorIt = particleDescriptorSets_.find(removedNodeId);
-        if (descriptorIt != particleDescriptorSets_.end()) {
-            if (descriptorPool_ != VK_NULL_HANDLE) {
-                vkFreeDescriptorSets(
-                    context_->device(),
-                    descriptorPool_,
-                    kMaxFramesInFlight,
-                    descriptorIt->second.data()
-                );
-            }
-            particleDescriptorSets_.erase(descriptorIt);
-        }
+        gpu_.releaseParticle(removedNodeId);
     }
-    if (removesRealtimeEffect && hdrComposition_ &&
-        ((hdrComposition_->effectPostPass() && !hasRealtimePostEffects()) ||
-         (hdrComposition_->hasBloom() && !realtimeHdrSettings(true).bloomLevels))) {
+    if (removesRealtimeEffect && gpu_.targets.hdrComposition_ &&
+        ((gpu_.targets.hdrComposition_->effectPostPass() && !hasRealtimePostEffects()) ||
+         (gpu_.targets.hdrComposition_->hasBloom() && !realtimeHdrSettings(true).bloomLevels))) {
         configureHdrComposition();
     }
     if (std::find(

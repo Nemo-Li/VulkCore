@@ -1,10 +1,16 @@
-#include "../Renderer/RendererImplementation.hpp"
+#include "vulkcore/Renderer/Renderer.hpp"
+#include "../Renderer/RendererPrivate.hpp"
+#include "vulkcore/Utils/ModelLoader.hpp"
+#include <imgui.h>
+#include <backends/imgui_impl_vulkan.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <utility>
 
 #include "vulkcore/Utils/SbfresLoader.hpp"
 
 namespace VulkCore {
+using namespace renderer_detail;
 namespace {
 
 constexpr float kViewerFov = 45.0f;
@@ -206,7 +212,7 @@ void DesktopEditor::fitViewerModel() {
     backend_.modelCenter_ = model.boundsMinimum * 0.5f + model.boundsMaximum * 0.5f;
     const double radius = modelBoundsRadius(model);
     backend_.modelScale_ = radius > 0.0 ? static_cast<float>(1.0 / std::max(1e-9, radius)) : 1.0f;
-    const VkExtent2D extent = backend_.swapChain_->extent();
+    const VkExtent2D extent = backend_.gpu_.frames.swapChain_->extent();
     const float aspect = extent.height == 0 ? 1.0f : static_cast<float>(extent.width) / extent.height;
     const float halfFov = glm::radians(kViewerFov * 0.5f);
     const float fitAngle = std::atan(std::tan(halfFov) * std::min(1.0f, aspect));
@@ -244,7 +250,7 @@ void DesktopEditor::drawViewerPoints(const glm::mat4& clipFromScene) {
 
 void DesktopEditor::destroyViewerTexture() {
     if (!viewerTextures_.image) return;
-    backend_.context_->waitIdle();
+    backend_.gpu_.frames.context_->waitIdle();
     ImGui_ImplVulkan_RemoveTexture(viewerTextures_.descriptor);
     viewerTextures_.descriptor = VK_NULL_HANDLE;
     viewerTextures_.image.reset();
@@ -260,7 +266,7 @@ void DesktopEditor::updateViewerTexture() {
         if (!preview.showAlpha) {
             for (std::size_t i = 3; i < pixels.data.size(); i += 4) pixels.data[i] = 255;
         }
-        auto image = std::make_unique<Texture>(*backend_.context_, pixels.data, pixels.width, pixels.height, false,
+        auto image = std::make_unique<Texture>(*backend_.gpu_.frames.context_, pixels.data, pixels.width, pixels.height, false,
             pixels.srgb ? TextureColorSpace::Srgb : TextureColorSpace::Linear);
         preview.descriptor = ImGui_ImplVulkan_AddTexture(image->imageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         if (!preview.descriptor) throw std::runtime_error("Could not create a texture preview descriptor.");

@@ -1,8 +1,12 @@
-#include "../Renderer/RendererImplementation.hpp"
+#include "vulkcore/Renderer/Renderer.hpp"
+#include "../Renderer/RendererPrivate.hpp"
+#include "vulkcore/Utils/ModelLoader.hpp"
+#include <imgui.h>
 #include "vulkcore/Terrain/Terrain.hpp"
 #include "vulkcore/Physics/PhysicsWorld.hpp"
 
 namespace VulkCore {
+using namespace renderer_detail;
 
 void DesktopEditor::drawParticleSystemControls(std::uint32_t nodeId, bool& shouldSaveSettings, ModelNode* node) {
     const auto systemIt = backend_.particleSystems_.find(nodeId);
@@ -179,7 +183,7 @@ void DesktopEditor::drawParticleSystemControls(std::uint32_t nodeId, bool& shoul
         backend_.loadParticleTexture(nodeId);
         shouldSaveSettings = true;
     }
-    if (backend_.particleTextures_.contains(nodeId)) {
+    if (backend_.gpu_.uploads.particleTextures_.contains(nodeId)) {
         ImGui::TextWrapped("Texture loaded; RGBA is multiplied by particle color.");
     } else {
         ImGui::TextWrapped("No valid texture; using the soft-circle fallback.");

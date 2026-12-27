@@ -1,8 +1,13 @@
-#include "RendererImplementation.hpp"
+#include "vulkcore/Renderer/Renderer.hpp"
+#include "RendererPrivate.hpp"
+#include "vulkcore/Utils/ModelLoader.hpp"
+#include <iostream>
+#include <glm/gtc/matrix_transform.hpp>
 #include "SceneLoadTask.hpp"
 #include "vulkcore/Terrain/Terrain.hpp"
 
 namespace VulkCore {
+using namespace renderer_detail;
 
 bool Renderer::drawFrame() {
     return wasPresented(coordinator_.run(*this, *this));
@@ -111,14 +116,14 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     packet.worldEye = cameraPosition_ / modelScale_ + modelCenter_;
     packet.roadIndex = roadIndex_;
     packet.roadRevision = roadIndexRevision_;
-    packet.roadLayers = terrainRoadMaterialLayers_;
+    packet.roadLayers = gpu_.uploads.terrainRoadMaterialLayers_;
     packet.ochreDirtRatio = ochreDirtRatio_;
     packet.grassRevision = grassRevision_;
     packet.grassInstances = grassCoverage_.instances();
     packet.grassRanges = grassCoverage_.ranges();
     packet.grassHeightScale = grassHeightScale_;
     packet.grassGrowth = grassGrowth_;
-    packet.grassGroundCoverEnabled = terrainGrass_.groundCover && isSceneNodeRenderEnabled(kGrassSceneNodeId);
+    packet.grassGroundCoverEnabled = gpu_.uploads.terrainGrass_.groundCover && isSceneNodeRenderEnabled(kGrassSceneNodeId);
     packet.needsOpaqueSnapshot = realtimeNeedsOpaqueSnapshot();
     packet.afterimages = playerAfterimages_;
     packet.particles = particleDrawRanges_;
@@ -129,7 +134,7 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     RenderWorldView world;
     world.parts = document_.mesh.parts;
     world.materials = document_.mesh.materials;
-    world.materialSlots = materialTextures_.size();
+    world.materialSlots = gpu_.uploads.materialTextures_.size();
     world.visible = [this](auto id) { return isSceneNodeRenderEnabled(id); };
     world.transform = [this](auto id) { return transformForSceneNode(id); };
     world.material = [this](const auto& part) { return materialIndexForPart(part); };
@@ -138,12 +143,12 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     world.placements = placementInstances_;
     world.roadNode = kTerrainRoadSceneNodeId;
     world.sunNode = kSunSceneNodeId;
-    world.shadows = sunShadowsActive_;
+    world.shadows = gpu_.targets.sunShadowsActive_;
     world.cullTerrain = terrainFrustumCullingEnabled_;
     world.water = kWaterRenderingEnabled;
     world.grassReady = !packet.grassInstances.empty();
-    world.bladeAlbedo = !!terrainGrass_.bladeAlbedo;
-    world.details = !!terrainGrass_.details;
+    world.bladeAlbedo = !!gpu_.uploads.terrainGrass_.bladeAlbedo;
+    world.details = !!gpu_.uploads.terrainGrass_.details;
     world.forwardY = cameraForward_.y;
 #ifdef VULKCORE_DESKTOP_EDITOR
     world.separateRoad = terrainScene_ && terrainScene_->hasRoadMesh();

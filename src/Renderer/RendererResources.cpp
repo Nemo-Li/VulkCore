@@ -1,4 +1,12 @@
-#include "RendererImplementation.hpp"
+#include "vulkcore/Renderer/Renderer.hpp"
+#include "RendererPrivate.hpp"
+#include "vulkcore/Utils/ModelLoader.hpp"
+#include <imgui.h>
+#include <iostream>
+#include <fstream>
+#include <sstream>
+#include <utility>
+#include <glm/gtc/matrix_transform.hpp>
 #include "SceneLoadTask.hpp"
 #include "vulkcore/Renderer/Frustum.hpp"
 #include "vulkcore/Renderer/SceneProjection.hpp"
@@ -10,6 +18,7 @@
 #include <map>
 
 namespace VulkCore {
+using namespace renderer_detail;
 namespace {
 
 struct MistPuff {
@@ -173,7 +182,7 @@ bool Renderer::importModelResource(
 
     // The CPU import is complete before changing scene data. Existing models,
     // particles, and the optional Sun remain in the scene.
-    if (rebuildResources) context_->waitIdle();
+    if (rebuildResources) gpu_.frames.context_->waitIdle();
     editor_.clearSelection();
     simulation_.transforms.clear();
     simulation_.visibility.clear();
@@ -432,12 +441,10 @@ void Renderer::removeSunMesh() {
 }
 
 void Renderer::rebuildSceneGeometryResources() {
-    context_->waitIdle();
+    gpu_.frames.context_->waitIdle();
     clearPlayerAfterimages();
-    vertexBuffers_.clear();
-    indexBuffer_.reset();
     createVertexBuffer();
-    createIndexBuffer();
+    gpu_.commitMesh(document_.mesh.indices);
     rebuildMaterialResources();
 }
 
@@ -447,49 +454,11 @@ void Renderer::createVertexBuffer() {
 }
 
 SceneLoadTask Renderer::createVertexBufferSteps() {
-    const Vertex emptyVertex{};
-    const Vertex* vertexData = document_.mesh.vertices.empty()
-        ? &emptyVertex
-        : document_.mesh.vertices.data();
-    const std::size_t vertexCount = std::max<std::size_t>(1, document_.mesh.vertices.size());
-    const VkDeviceSize bufferSize = sizeof(Vertex) * vertexCount;
-
-    vertexBuffers_.resize(kMaxFramesInFlight);
-    for (auto& vertexBuffer : vertexBuffers_) {
-        vertexBuffer = std::make_unique<Buffer>(
-            *context_,
-            bufferSize,
-            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-        );
-        vertexBuffer->upload(vertexData, bufferSize);
+    for (std::size_t slot = 0; slot < kMaxFramesInFlight; ++slot) {
+        gpu_.uploadVertexSlot(slot, document_.mesh.vertices);
         co_yield 0;
     }
     co_return true;
-}
-
-void Renderer::createIndexBuffer() {
-    const std::uint32_t emptyIndex = 0;
-    const std::uint32_t* indexData = document_.mesh.indices.empty()
-        ? &emptyIndex
-        : document_.mesh.indices.data();
-    const std::size_t indexCount = std::max<std::size_t>(1, document_.mesh.indices.size());
-    const VkDeviceSize bufferSize = sizeof(std::uint32_t) * indexCount;
-    Buffer indexStagingBuffer(
-        *context_,
-        bufferSize,
-        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-    );
-    indexStagingBuffer.upload(indexData, bufferSize);
-
-    indexBuffer_ = std::make_unique<Buffer>(
-        *context_,
-        bufferSize,
-        VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
-    );
-    context_->copyBuffer(indexStagingBuffer.handle(), indexBuffer_->handle(), bufferSize);
 }
 
 void Renderer::updateGrassCoverage() {
@@ -497,118 +466,6 @@ void Renderer::updateGrassCoverage() {
     const glm::vec3 center = cameraPosition_ / modelScale_ + modelCenter_;
     if (grassCoverage_.update(*terrainScene_, {center.x, center.z})) {
         ++grassRevision_;
-    }
-}
-
-void Renderer::uploadGrass(const RenderPacket& packet) {
-    const auto instances = packet.grassInstances;
-    auto& frame = grassFrameBuffers_[currentFrame_];
-    if (instances.empty()) {
-        frame.totalInstances = 0;
-        frame.pendingUploadBytes = 0;
-        frame.lodSpans = {};
-        frame.lodSpansContiguous = false;
-        frame.stagedRevision = packet.grassRevision;
-        frame.uploadedRevision = packet.grassRevision;
-        return;
-    }
-
-    constexpr auto hostMemory =
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    if (!grassIndexBuffer_) {
-        constexpr VkDeviceSize indexBytes = sizeof(kGrassIndices);
-        Buffer indexStaging(
-            *context_, indexBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, hostMemory
-        );
-        indexStaging.upload(kGrassIndices.data(), indexBytes);
-        grassIndexBuffer_ = std::make_unique<Buffer>(
-            *context_,
-            indexBytes,
-            VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
-        );
-        context_->copyBuffer(indexStaging.handle(), grassIndexBuffer_->handle(), indexBytes);
-    }
-
-    if (frame.stagedRevision == packet.grassRevision) return;
-
-    const VkDeviceSize size = sizeof(GrassInstance) * instances.size();
-    const VkDeviceSize allocSize = size + size / 4;
-
-    std::array<GrassLodSpan, kGrassLodSlotCount> spans{};
-    bool spansContiguous = true;
-    for (const auto& range : packet.grassRanges) {
-        const auto slot = static_cast<std::size_t>(range.lod);
-        if (slot >= kGrassLodSlotCount) {
-            spansContiguous = false;
-            break;
-        }
-        auto& span = spans[slot];
-        if (span.instanceCount == 0) {
-            span.firstInstance = range.firstInstance;
-            span.instanceCount = range.instanceCount;
-        } else if (span.firstInstance + span.instanceCount == range.firstInstance) {
-            span.instanceCount += range.instanceCount;
-        } else {
-            spansContiguous = false;
-            break;
-        }
-    }
-    frame.lodSpans = spans;
-    frame.lodSpansContiguous = spansContiguous;
-    frame.totalInstances = static_cast<std::uint32_t>(instances.size());
-
-    // drawFrame has already waited for this frame's fence. Allocations for
-    // other in-flight frames stay resident; the staging copy to DEVICE_LOCAL
-    // is recorded asynchronously in the current frame's command buffer.
-    if (!frame.staging || frame.staging->size() < size) {
-        frame.staging = std::make_unique<Buffer>(
-            *context_, allocSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, hostMemory
-        );
-    }
-    frame.staging->upload(instances.data(), size);
-
-    bool descriptorsDirty = false;
-    if (!frame.source || frame.source->size() < size) {
-        VkBufferUsageFlags sourceUsage =
-            VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-        if (grassComputeEnabled_) {
-            sourceUsage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-        }
-        frame.source = std::make_unique<Buffer>(
-            *context_, allocSize, sourceUsage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
-        );
-        descriptorsDirty = true;
-    }
-    if (grassComputeEnabled_ && (!frame.compacted || frame.compacted->size() < size)) {
-        frame.compacted = std::make_unique<Buffer>(
-            *context_,
-            allocSize,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
-        );
-        descriptorsDirty = true;
-    }
-    if (grassComputeEnabled_ && descriptorsDirty) {
-        updateGrassCullDescriptorSet(currentFrame_);
-    }
-
-    frame.stagedRevision = packet.grassRevision;
-    frame.pendingUploadBytes = size;
-}
-
-void Renderer::createParticleBuffer() {
-    const VkDeviceSize bufferSize = sizeof(ParticleVertex) * (
-        ParticleSystem::kMaximumSupportedParticles * ParticleSystem::kVerticesPerParticle *
-        kMaximumParticleSystems + kMoveMarkerVertexCount);
-    particleVertexBuffers_.resize(kMaxFramesInFlight);
-    for (auto& particleVertexBuffer : particleVertexBuffers_) {
-        particleVertexBuffer = std::make_unique<Buffer>(
-            *context_,
-            bufferSize,
-            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-        );
     }
 }
 
@@ -856,10 +713,10 @@ void Renderer::createMaterialTextures() {
 }
 
 SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
-    materialTextures_.resize(document_.mesh.materials.size());
-    normalTextures_.resize(document_.mesh.materials.size());
-    specularTextures_.resize(document_.mesh.materials.size());
-    alphaMaskTextures_.resize(document_.mesh.materials.size());
+    gpu_.uploads.materialTextures_.resize(document_.mesh.materials.size());
+    gpu_.uploads.normalTextures_.resize(document_.mesh.materials.size());
+    gpu_.uploads.specularTextures_.resize(document_.mesh.materials.size());
+    gpu_.uploads.alphaMaskTextures_.resize(document_.mesh.materials.size());
     bool needsWhiteFallbackTexture = false;
     bool needsNormalFallbackTexture = false;
 
@@ -873,8 +730,8 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
         const std::array<std::filesystem::path, 4> paths{
             material.texturePath, material.normalTexturePath, material.specularTexturePath, {}
         };
-        const std::array slots{&materialTextures_[index], &normalTextures_[index],
-                               &specularTextures_[index], &alphaMaskTextures_[index]};
+        const std::array slots{&gpu_.uploads.materialTextures_[index], &gpu_.uploads.normalTextures_[index],
+                               &gpu_.uploads.specularTextures_[index], &gpu_.uploads.alphaMaskTextures_[index]};
         constexpr std::array labels{"base color", "normal", "specular", "alpha mask"};
         constexpr std::array colorSpaces{
             TextureColorSpace::Srgb,
@@ -897,7 +754,7 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
                                                        / (materialCount * slots.size()));
             try {
                 if (source && !source->compressed) {
-                    *slots[slot] = std::make_unique<Texture>(*context_, source->data, source->width,
+                    *slots[slot] = std::make_unique<Texture>(*gpu_.frames.context_, source->data, source->width,
                         source->height, false, colorSpace);
                 } else {
                     const auto decodePixels = [&] {
@@ -914,7 +771,7 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
                     } else {
                         image = decodePixels();
                     }
-                    *slots[slot] = std::make_unique<Texture>(*context_, image, false, colorSpace);
+                    *slots[slot] = std::make_unique<Texture>(*gpu_.frames.context_, image, false, colorSpace);
                 }
             } catch (const std::exception& error) {
                 slots[slot]->reset();
@@ -924,19 +781,19 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
             if (incremental) co_yield progress;
         }
         needsWhiteFallbackTexture = needsWhiteFallbackTexture ||
-            !materialTextures_[index] || !specularTextures_[index];
-        needsNormalFallbackTexture = needsNormalFallbackTexture || !normalTextures_[index];
+            !gpu_.uploads.materialTextures_[index] || !gpu_.uploads.specularTextures_[index];
+        needsNormalFallbackTexture = needsNormalFallbackTexture || !gpu_.uploads.normalTextures_[index];
     }
     if (incremental) co_yield 96;
 
-    if (needsWhiteFallbackTexture || materialTextures_.empty() || fallbackTexture_ == nullptr) {
+    if (needsWhiteFallbackTexture || gpu_.uploads.materialTextures_.empty() || gpu_.uploads.fallbackTexture_ == nullptr) {
         const std::vector<std::uint8_t> whitePixel = {255, 255, 255, 255};
-        fallbackTexture_ = std::make_unique<Texture>(*context_, whitePixel, 1, 1);
+        gpu_.uploads.fallbackTexture_ = std::make_unique<Texture>(*gpu_.frames.context_, whitePixel, 1, 1);
     }
-    if (needsNormalFallbackTexture || normalTextures_.empty()) {
+    if (needsNormalFallbackTexture || gpu_.uploads.normalTextures_.empty()) {
         const std::vector<std::uint8_t> flatNormalPixel = {128, 128, 255, 255};
-        fallbackNormalTexture_ = std::make_unique<Texture>(
-            *context_,
+        gpu_.uploads.fallbackNormalTexture_ = std::make_unique<Texture>(
+            *gpu_.frames.context_,
             flatNormalPixel,
             1,
             1,
@@ -945,19 +802,19 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
         );
     }
 
-    if (!fallbackTerrainLayers_) {
+    if (!gpu_.uploads.fallbackTerrainLayers_) {
         const std::vector<std::uint8_t> whitePixel = {255, 255, 255, 255};
-        fallbackTerrainLayers_ = std::make_unique<Texture>(*context_, whitePixel, 1, 1, true);
+        gpu_.uploads.fallbackTerrainLayers_ = std::make_unique<Texture>(*gpu_.frames.context_, whitePixel, 1, 1, true);
     }
     co_return true;
 }
 
 void Renderer::createSkyboxTexture() {
-    skyboxTexture_.reset();
+    gpu_.uploads.skyboxTexture_.reset();
     if (skyboxTexturePath_.empty()) return;
     try {
-        skyboxTexture_ = std::make_unique<Texture>(
-            *context_,
+        gpu_.uploads.skyboxTexture_ = std::make_unique<Texture>(
+            *gpu_.frames.context_,
             skyboxTexturePath_,
             VK_SAMPLER_ADDRESS_MODE_REPEAT,
             VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
@@ -971,11 +828,11 @@ void Renderer::createSkyboxTexture() {
 void Renderer::applySkyboxTexture(const std::filesystem::path& path) {
     std::unique_ptr<Texture> texture;
     if (!path.empty()) {
-        texture = std::make_unique<Texture>(*context_, path,
+        texture = std::make_unique<Texture>(*gpu_.frames.context_, path,
             VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
     }
-    context_->waitIdle();
-    skyboxTexture_ = std::move(texture);
+    gpu_.frames.context_->waitIdle();
+    gpu_.uploads.skyboxTexture_ = std::move(texture);
     skyboxTexturePath_ = path;
     rebuildMaterialResources();
 }
@@ -1360,9 +1217,9 @@ std::optional<Renderer::TerrainGrassImages> Renderer::decodeTerrainGrass(
                         const auto sy = y * image.height / layerSize;
                         for (std::uint32_t x = 0; x < layerSize; ++x) {
                             const auto sx = x * image.width / layerSize;
-                            const auto source = (static_cast<std::size_t>(sy) * image.width + sx) * 4;
+                            const auto sourcePixel = (static_cast<std::size_t>(sy) * image.width + sx) * 4;
                             const auto target = first + (y * layerSize + x) * 4;
-                            std::copy_n(image.data.data() + source, 4, images.details.rgba.data() + target);
+                            std::copy_n(image.data.data() + sourcePixel, 4, images.details.rgba.data() + target);
                         }
                     }
                     auto variant = group.variant;
@@ -1386,20 +1243,22 @@ std::optional<Renderer::TerrainGrassImages> Renderer::decodeTerrainGrass(
 
 SceneLoadTask Renderer::uploadTerrainGrass(TerrainGrassImages images) {
     constexpr auto clamp = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    TerrainGrassResources resources;
+    UploadCache::TerrainGrassResources resources;
     const std::array targets{&resources.bladeAlbedo, &resources.crossAlbedo, &resources.specular};
     for (std::size_t i = 0; i < targets.size(); ++i) {
-        if (!kGrassCrossCardsEnabled && i == 1) continue;
+        if constexpr (!kGrassCrossCardsEnabled) {
+            if (i == 1) continue;
+        }
         auto& image = images.images[i];
         const std::uint32_t layers = i == 1 ? 2 : 1;
-        *targets[i] = std::make_unique<Texture>(*context_, image.data, image.width, image.height,
+        *targets[i] = std::make_unique<Texture>(*gpu_.frames.context_, image.data, image.width, image.height,
             layers > 1, image.srgb ? TextureColorSpace::Srgb : TextureColorSpace::Linear, layers, clamp);
         image = {};
         co_yield static_cast<int>(i + 1);
     }
     if (!images.groundCover.rgba.empty()) {
         try {
-            resources.groundCover = std::make_unique<Texture>(*context_, images.groundCover, false,
+            resources.groundCover = std::make_unique<Texture>(*gpu_.frames.context_, images.groundCover, false,
                 TextureColorSpace::Srgb, clamp, clamp);
         } catch (const std::exception& error) {
             std::cerr << "warning: terrain grass ground cover upload failed: " << error.what() << '\n';
@@ -1407,7 +1266,7 @@ SceneLoadTask Renderer::uploadTerrainGrass(TerrainGrassImages images) {
     }
     if (!images.details.rgba.empty()) {
         try {
-            resources.details = std::make_unique<Texture>(*context_, images.details, true,
+            resources.details = std::make_unique<Texture>(*gpu_.frames.context_, images.details, true,
                 TextureColorSpace::Srgb, clamp, clamp);
             grassCoverage_.setTerrainDetails(std::move(images.detailVariants));
             std::cerr << "Terrain details: " << images.details.layers << " texture layers\n";
@@ -1416,21 +1275,21 @@ SceneLoadTask Renderer::uploadTerrainGrass(TerrainGrassImages images) {
         }
     }
     grassCoverage_.setCoverMask(std::move(images.coverMask));
-    terrainGrass_ = std::move(resources);
+    gpu_.uploads.terrainGrass_ = std::move(resources);
     co_return true;
 }
 
 void Renderer::createParticleTextures() {
-    particleTextures_.clear();
+    gpu_.uploads.particleTextures_.clear();
     for (const auto& [nodeId, system] : particleSystems_) {
         const std::filesystem::path& texturePath = system.settings().texturePath;
         if (texturePath.empty()) {
             continue;
         }
         try {
-            particleTextures_.emplace(
+            gpu_.uploads.particleTextures_.emplace(
                 nodeId,
-                std::make_unique<Texture>(*context_, texturePath)
+                std::make_unique<Texture>(*gpu_.frames.context_, texturePath)
             );
         } catch (const std::exception& error) {
             std::cerr << "warning: failed to load particle texture for node "
@@ -1445,478 +1304,46 @@ void Renderer::loadParticleTexture(std::uint32_t nodeId) {
         return;
     }
 
-    context_->waitIdle();
-    particleTextures_.erase(nodeId);
+    gpu_.frames.context_->waitIdle();
+    gpu_.uploads.particleTextures_.erase(nodeId);
     const std::filesystem::path& texturePath = systemIt->second.settings().texturePath;
     if (!texturePath.empty()) {
         try {
-            particleTextures_.emplace(
+            gpu_.uploads.particleTextures_.emplace(
                 nodeId,
-                std::make_unique<Texture>(*context_, texturePath)
+                std::make_unique<Texture>(*gpu_.frames.context_, texturePath)
             );
         } catch (const std::exception& error) {
             std::cerr << "warning: failed to load particle texture for node "
                       << nodeId << ": " << error.what() << '\n';
         }
     }
-    updateParticleTextureDescriptors(nodeId);
-}
-
-void Renderer::clearMaterialResources() {
-    context_->waitIdle();
-    materialTextures_.clear();
-    normalTextures_.clear();
-    specularTextures_.clear();
-    alphaMaskTextures_.clear();
-    fallbackTexture_.reset();
-    fallbackNormalTexture_.reset();
-    descriptorSets_.clear();
-    skyboxDescriptorSets_.clear();
-    particleDescriptorSets_.clear();
-    if (descriptorPool_ != VK_NULL_HANDLE) {
-        vkDestroyDescriptorPool(context_->device(), descriptorPool_, nullptr);
-        descriptorPool_ = VK_NULL_HANDLE;
-    }
+    gpu_.updateParticleTextureDescriptors(nodeId);
 }
 
 void Renderer::rebuildMaterialResources() {
-    clearMaterialResources();
+    gpu_.clearMaterialResources();
     createMaterialTextures();
-    createDescriptorPool();
-    createDescriptorSets();
+    bindSceneMaterials();
 }
 
-void Renderer::createUniformBuffers() {
-    VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties(context_->physicalDevice(), &properties);
-    const VkDeviceSize alignment = properties.limits.minUniformBufferOffsetAlignment;
-    uniformSliceStride_ = static_cast<std::uint32_t>(((sizeof(UniformBufferObject) + alignment - 1) / alignment) * alignment);
-    const VkDeviceSize bufferSize = uniformSliceStride_ * (sunShadowRenderPass_ ? 1 + kSunShadowCascadeCount : 1);
-    uniformBuffers_.resize(kMaxFramesInFlight);
-
-    for (auto& uniformBuffer : uniformBuffers_) {
-        uniformBuffer = std::make_unique<Buffer>(
-            *context_,
-            bufferSize,
-            VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-        );
-    }
-}
-
-void Renderer::createDescriptorPool() {
-    const uint32_t materialCount = static_cast<uint32_t>(document_.mesh.materials.size());
-    const uint32_t materialDescriptorCount = kMaxFramesInFlight * materialCount;
-    const uint32_t particleDescriptorCapacity =
-        kMaxFramesInFlight * kMaximumParticleSystems;
-    const uint32_t skyboxDescriptorCount = kMaxFramesInFlight;
-    std::array<VkDescriptorPoolSize, 3> poolSizes{};
-    poolSizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    poolSizes[0].descriptorCount =
-        materialDescriptorCount + particleDescriptorCapacity + skyboxDescriptorCount;
-    poolSizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    poolSizes[1].descriptorCount = (materialDescriptorCount + particleDescriptorCapacity + skyboxDescriptorCount) *
-        kMaterialImageBindingCount;
-    poolSizes[2] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        materialDescriptorCount + particleDescriptorCapacity + skyboxDescriptorCount};
-
-    VkDescriptorPoolCreateInfo poolInfo{};
-    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
-    poolInfo.pPoolSizes = poolSizes.data();
-    poolInfo.maxSets =
-        materialDescriptorCount + particleDescriptorCapacity + skyboxDescriptorCount;
-
-    if (vkCreateDescriptorPool(context_->device(), &poolInfo, nullptr, &descriptorPool_) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create descriptor pool!");
-    }
-}
-
-void Renderer::createDescriptorSets() {
-    const uint32_t materialCount = static_cast<uint32_t>(document_.mesh.materials.size());
-    const uint32_t descriptorSetCount = kMaxFramesInFlight * materialCount;
-    if (!skyCloudFields_) {
+void Renderer::bindSceneMaterials() {
+    if (!gpu_.uploads.skyCloudFields_) {
         const auto cloudPath = (assetsDirectory_.empty() ? locateAssetsDirectory() : assetsDirectory_) /
             "textures" / "sky_cloud_fields.png";
         try {
-            skyCloudFields_ = std::make_unique<Texture>(*context_, cloudPath,
+            gpu_.uploads.skyCloudFields_ = std::make_unique<Texture>(*gpu_.frames.context_, cloudPath,
                 VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_REPEAT, TextureColorSpace::Linear);
         } catch (const std::exception& error) {
             std::cerr << "warning: failed to load cloud texture '" << cloudPath.string()
                       << "': " << error.what() << '\n';
         }
     }
-    const Texture& cloudFields = skyCloudFields_ ? *skyCloudFields_ : *fallbackTexture_;
-    const VkDescriptorImageInfo cloudInfo{
-        cloudFields.sampler(), cloudFields.imageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-    };
-    std::vector<VkDescriptorSetLayout> layouts(descriptorSetCount, descriptorSetLayout_);
-
-    VkDescriptorSetAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocInfo.descriptorPool = descriptorPool_;
-    allocInfo.descriptorSetCount = descriptorSetCount;
-    allocInfo.pSetLayouts = layouts.data();
-
-    descriptorSets_.resize(descriptorSetCount);
-    if (vkAllocateDescriptorSets(context_->device(), &allocInfo, descriptorSets_.data()) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate descriptor sets!");
-    }
-
-    for (uint32_t i = 0; i < kMaxFramesInFlight; ++i) {
-        auto& roadFrame = roadFrameBuffers_[i];
-        if (!roadFrame.buffer) {
-            const std::array<std::uint32_t, 5> emptyIndex{};
-            roadFrame.buffer = std::make_unique<Buffer>(*context_, sizeof(emptyIndex),
-                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-            roadFrame.buffer->upload(emptyIndex.data(), sizeof(emptyIndex));
-        }
-        bindRoadIndex(i, document_.mesh.materials.size());
-        for (uint32_t materialIndex = 0; materialIndex < materialCount; ++materialIndex) {
-            const std::size_t descriptorSetIndex =
-                static_cast<std::size_t>(i) * materialCount + materialIndex;
-            const Texture* texture = materialTextures_[materialIndex].get();
-            if (texture == nullptr) {
-                texture = fallbackTexture_.get();
-            }
-            const Texture* normalTexture = normalTextures_[materialIndex].get();
-            if (normalTexture == nullptr) {
-                normalTexture = fallbackNormalTexture_.get();
-            }
-            const Texture* specularTexture = specularTextures_[materialIndex].get();
-            if (specularTexture == nullptr) {
-                specularTexture = fallbackTexture_.get();
-            }
-            if (texture == nullptr || normalTexture == nullptr || specularTexture == nullptr) {
-                throw std::runtime_error("material has no usable texture fallback");
-            }
-
-            VkDescriptorBufferInfo bufferInfo{};
-            bufferInfo.buffer = uniformBuffers_[i]->handle();
-            bufferInfo.offset = 0;
-            bufferInfo.range = sizeof(UniformBufferObject);
-
-            const auto& fragment = document_.mesh.materials[materialIndex].shaderConfiguration.shader(ShaderStage::Fragment);
-            const bool terrainMaterial = fragment == "shader_terrain.frag";
-            const bool grassMaterial = fragment == "shader_grass.frag";
-            // Terrain uses the albedo and normal slots for macro albedo and rock coverage.
-            if (terrainMaterial) {
-                texture = terrainMacroAlbedo_ ? terrainMacroAlbedo_.get() : fallbackTexture_.get();
-                normalTexture = terrainRockCoverage_ ? terrainRockCoverage_.get() : fallbackTexture_.get();
-            }
-            if (grassMaterial && terrainGrass_.specular) specularTexture = terrainGrass_.specular.get();
-
-            const Texture* mask = alphaMaskTextures_[materialIndex].get();
-            if (mask == nullptr) mask = fallbackTexture_.get();
-            const VkDescriptorImageInfo maskInfo{
-                mask->sampler(), mask->imageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-            };
-            VkDescriptorImageInfo imageInfos[3]{};
-            for (VkDescriptorImageInfo& imageInfo : imageInfos) {
-                imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            }
-            imageInfos[0].imageView = texture->imageView();
-            imageInfos[0].sampler = texture->sampler();
-            imageInfos[1].imageView = normalTexture->imageView();
-            imageInfos[1].sampler = normalTexture->sampler();
-            imageInfos[2].imageView = specularTexture->imageView();
-            imageInfos[2].sampler = specularTexture->sampler();
-
-            const auto layerInfo = [this](const std::unique_ptr<Texture>& layers) {
-                const Texture& image = layers ? *layers : *fallbackTerrainLayers_;
-                return VkDescriptorImageInfo{
-                    image.sampler(), image.imageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-                };
-            };
-            // Water uses the same two array slots as terrain, with its own material data.
-            const bool waterMaterial = fragment == "shader_water.frag";
-            const std::array terrainImageInfos = {
-                layerInfo(waterMaterial ? terrainWaterPalette_ :
-                    (grassMaterial ? terrainGrass_.crossAlbedo : terrainAlbedoLayers_)),
-                layerInfo(waterMaterial ? terrainWaterWaves_ :
-                    (terrainMaterial ? terrainMaterialMaps_ :
-                     (grassMaterial ? terrainGrass_.details : fallbackTerrainLayers_)))
-            };
-
-            VkDescriptorImageInfo depthImageInfo{};
-            depthImageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            depthImageInfo.imageView = sceneRenderTargets_[i].depthImageView;
-            depthImageInfo.sampler = sceneRenderTargets_[i].depthSampler;
-
-            const Texture* grassAlbedo = grassMaterial ? terrainGrass_.bladeAlbedo.get() : nullptr;
-            if (terrainMaterial) grassAlbedo = terrainGrass_.groundCover.get();
-            if (!grassAlbedo) grassAlbedo = terrainMaterial ? fallbackTexture_.get() : texture;
-            const VkDescriptorImageInfo grassAlbedoInfo{
-                grassAlbedo->sampler(), grassAlbedo->imageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-            };
-            const auto shadowInfo = sunShadowImageInfo(i);
-            std::array<VkWriteDescriptorSet, kMaterialImageBindingCount> descriptorWrites{};
-            descriptorWrites[10] = {
-                VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, descriptorSets_[descriptorSetIndex],
-                kSkyCloudFieldsBinding, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &cloudInfo, nullptr, nullptr
-            };
-            descriptorWrites[9] = {
-                VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, descriptorSets_[descriptorSetIndex],
-                kSunShadowBinding, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &shadowInfo, nullptr, nullptr
-            };
-            descriptorWrites[7] = {
-                VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, descriptorSets_[descriptorSetIndex],
-                kAlphaMaskBinding, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &maskInfo, nullptr, nullptr
-            };
-            descriptorWrites[8] = {
-                VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, descriptorSets_[descriptorSetIndex],
-                kTerrainGrassAlbedoBinding, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &grassAlbedoInfo, nullptr, nullptr
-            };
-            descriptorWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            descriptorWrites[0].dstSet = descriptorSets_[descriptorSetIndex];
-            descriptorWrites[0].dstBinding = 0;
-            descriptorWrites[0].dstArrayElement = 0;
-            descriptorWrites[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-            descriptorWrites[0].descriptorCount = 1;
-            descriptorWrites[0].pBufferInfo = &bufferInfo;
-
-            descriptorWrites[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            descriptorWrites[1].dstSet = descriptorSets_[descriptorSetIndex];
-            descriptorWrites[1].dstBinding = 1;
-            descriptorWrites[1].dstArrayElement = 0;
-            descriptorWrites[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            descriptorWrites[1].descriptorCount = 1;
-            descriptorWrites[1].pImageInfo = &imageInfos[0];
-
-            descriptorWrites[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            descriptorWrites[2].dstSet = descriptorSets_[descriptorSetIndex];
-            descriptorWrites[2].dstBinding = 3;
-            descriptorWrites[2].dstArrayElement = 0;
-            descriptorWrites[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            descriptorWrites[2].descriptorCount = 1;
-            descriptorWrites[2].pImageInfo = &imageInfos[1];
-
-            descriptorWrites[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            descriptorWrites[3].dstSet = descriptorSets_[descriptorSetIndex];
-            descriptorWrites[3].dstBinding = 4;
-            descriptorWrites[3].dstArrayElement = 0;
-            descriptorWrites[3].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            descriptorWrites[3].descriptorCount = 1;
-            descriptorWrites[3].pImageInfo = &imageInfos[2];
-
-            descriptorWrites[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            descriptorWrites[4].dstSet = descriptorSets_[descriptorSetIndex];
-            descriptorWrites[4].dstBinding = 5;
-            descriptorWrites[4].dstArrayElement = 0;
-            descriptorWrites[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            descriptorWrites[4].descriptorCount = 1;
-            descriptorWrites[4].pImageInfo = &depthImageInfo;
-
-            for (std::size_t layerIndex = 0; layerIndex < terrainImageInfos.size(); ++layerIndex) {
-                auto& write = descriptorWrites[5 + layerIndex];
-                write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-                write.dstSet = descriptorSets_[descriptorSetIndex];
-                write.dstBinding = static_cast<uint32_t>(6 + layerIndex);
-                write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-                write.descriptorCount = 1;
-                write.pImageInfo = &terrainImageInfos[layerIndex];
-            }
-
-            vkUpdateDescriptorSets(
-                context_->device(),
-                static_cast<uint32_t>(descriptorWrites.size()),
-                descriptorWrites.data(),
-                0,
-                nullptr
-            );
-        }
-    }
-    skyboxDescriptorSets_.clear();
-    std::array<VkDescriptorSetLayout, kMaxFramesInFlight> skyboxLayouts{};
-    skyboxLayouts.fill(descriptorSetLayout_);
-    skyboxDescriptorSets_.resize(kMaxFramesInFlight);
-    VkDescriptorSetAllocateInfo skyboxAllocateInfo{};
-    skyboxAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    skyboxAllocateInfo.descriptorPool = descriptorPool_;
-    skyboxAllocateInfo.descriptorSetCount = kMaxFramesInFlight;
-    skyboxAllocateInfo.pSetLayouts = skyboxLayouts.data();
-    if (vkAllocateDescriptorSets(
-            context_->device(),
-            &skyboxAllocateInfo,
-            skyboxDescriptorSets_.data()
-        ) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate skybox descriptor sets");
-    }
-
-    const Texture* skyboxDescriptorTexture = skyboxTexture_ != nullptr
-        ? skyboxTexture_.get()
-        : fallbackTexture_.get();
-    if (skyboxDescriptorTexture == nullptr) {
-        throw std::runtime_error("skybox has no usable texture fallback");
-    }
-    for (std::uint32_t frameIndex = 0; frameIndex < kMaxFramesInFlight; ++frameIndex) {
-        VkDescriptorBufferInfo bufferInfo{};
-        bufferInfo.buffer = uniformBuffers_[frameIndex]->handle();
-        bufferInfo.range = sizeof(UniformBufferObject);
-
-        VkDescriptorImageInfo imageInfo{};
-        imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        imageInfo.imageView = skyboxDescriptorTexture->imageView();
-        imageInfo.sampler = skyboxDescriptorTexture->sampler();
-
-        std::array<VkWriteDescriptorSet, 3> writes{};
-        writes[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, skyboxDescriptorSets_[frameIndex],
-            kSkyCloudFieldsBinding, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &cloudInfo, nullptr, nullptr};
-        writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[0].dstSet = skyboxDescriptorSets_[frameIndex];
-        writes[0].dstBinding = 0;
-        writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-        writes[0].descriptorCount = 1;
-        writes[0].pBufferInfo = &bufferInfo;
-
-        writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[1].dstSet = skyboxDescriptorSets_[frameIndex];
-        writes[1].dstBinding = 1;
-        writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        writes[1].descriptorCount = 1;
-        writes[1].pImageInfo = &imageInfo;
-
-        vkUpdateDescriptorSets(
-            context_->device(),
-            static_cast<std::uint32_t>(writes.size()),
-            writes.data(),
-            0,
-            nullptr
-        );
-    }
-
-    updateSceneTextureDescriptors();
-    particleDescriptorSets_.clear();
+    gpu_.createDescriptorPool(document_.mesh.materials.size(), kMaximumParticleSystems);
+    gpu_.createDescriptorSets(document_.mesh.materials);
     for (const auto& [nodeId, system] : particleSystems_) {
         (void)system;
-        createParticleDescriptorSets(nodeId);
-    }
-}
-
-void Renderer::createParticleDescriptorSets(std::uint32_t nodeId) {
-    if (particleDescriptorSets_.contains(nodeId)) {
-        updateParticleTextureDescriptors(nodeId);
-        return;
-    }
-    if (particleDescriptorSets_.size() >= kMaximumParticleSystems) {
-        std::cerr << "warning: particle descriptor capacity reached; node "
-                  << nodeId << " will not be rendered\n";
-        return;
-    }
-
-    std::array<VkDescriptorSetLayout, kMaxFramesInFlight> layouts{};
-    layouts.fill(descriptorSetLayout_);
-    std::array<VkDescriptorSet, kMaxFramesInFlight> descriptorSets{};
-    VkDescriptorSetAllocateInfo allocateInfo{};
-    allocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocateInfo.descriptorPool = descriptorPool_;
-    allocateInfo.descriptorSetCount = kMaxFramesInFlight;
-    allocateInfo.pSetLayouts = layouts.data();
-    if (vkAllocateDescriptorSets(
-            context_->device(),
-            &allocateInfo,
-            descriptorSets.data()
-        ) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate particle descriptor sets");
-    }
-    particleDescriptorSets_.emplace(nodeId, descriptorSets);
-    updateParticleTextureDescriptors(nodeId);
-}
-
-void Renderer::updateParticleTextureDescriptors(std::uint32_t nodeId) {
-    const auto descriptorIt = particleDescriptorSets_.find(nodeId);
-    if (descriptorIt == particleDescriptorSets_.end()) {
-        return;
-    }
-
-    const Texture* texture = fallbackTexture_.get();
-    const auto textureIt = particleTextures_.find(nodeId);
-    if (textureIt != particleTextures_.end() && textureIt->second != nullptr) {
-        texture = textureIt->second.get();
-    }
-    if (texture == nullptr) {
-        throw std::runtime_error("particle system has no usable texture fallback");
-    }
-
-    for (std::uint32_t frameIndex = 0; frameIndex < kMaxFramesInFlight; ++frameIndex) {
-        VkDescriptorBufferInfo bufferInfo{};
-        bufferInfo.buffer = uniformBuffers_[frameIndex]->handle();
-        bufferInfo.offset = 0;
-        bufferInfo.range = sizeof(UniformBufferObject);
-
-        VkDescriptorImageInfo imageInfo{};
-        imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        imageInfo.imageView = texture->imageView();
-        imageInfo.sampler = texture->sampler();
-
-        const auto shadowInfo = sunShadowImageInfo(frameIndex);
-        std::array<VkWriteDescriptorSet, 3> writes{};
-        writes[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, descriptorIt->second[frameIndex],
-            kSunShadowBinding, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &shadowInfo, nullptr, nullptr};
-        writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[0].dstSet = descriptorIt->second[frameIndex];
-        writes[0].dstBinding = 0;
-        writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-        writes[0].descriptorCount = 1;
-        writes[0].pBufferInfo = &bufferInfo;
-
-        writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[1].dstSet = descriptorIt->second[frameIndex];
-        writes[1].dstBinding = 1;
-        writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        writes[1].descriptorCount = 1;
-        writes[1].pImageInfo = &imageInfo;
-
-        vkUpdateDescriptorSets(
-            context_->device(),
-            static_cast<std::uint32_t>(writes.size()),
-            writes.data(),
-            0,
-            nullptr
-        );
-    }
-}
-
-void Renderer::updateSceneTextureDescriptors() {
-    if (sceneRenderTargets_.size() < kMaxFramesInFlight) {
-        throw std::runtime_error("scene render targets are not initialized");
-    }
-
-    const uint32_t materialCount = static_cast<uint32_t>(document_.mesh.materials.size());
-    for (uint32_t frameIndex = 0; frameIndex < kMaxFramesInFlight; ++frameIndex) {
-        const SceneRenderTarget& target = sceneRenderTargets_[frameIndex];
-        for (uint32_t materialIndex = 0; materialIndex < materialCount; ++materialIndex) {
-            const std::size_t descriptorSetIndex =
-                static_cast<std::size_t>(frameIndex) * materialCount + materialIndex;
-            VkDescriptorImageInfo sceneImageInfo{};
-            sceneImageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            sceneImageInfo.imageView = target.colorImageView;
-            sceneImageInfo.sampler = target.colorSampler;
-
-            VkWriteDescriptorSet sceneWrite{};
-            sceneWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            sceneWrite.dstSet = descriptorSets_[descriptorSetIndex];
-            sceneWrite.dstBinding = 2;
-            sceneWrite.descriptorCount = 1;
-            sceneWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            sceneWrite.pImageInfo = &sceneImageInfo;
-            vkUpdateDescriptorSets(context_->device(), 1, &sceneWrite, 0, nullptr);
-
-            VkDescriptorImageInfo depthImageInfo{};
-            depthImageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            depthImageInfo.imageView = target.depthImageView;
-            depthImageInfo.sampler = target.depthSampler;
-            VkWriteDescriptorSet depthWrite{};
-            depthWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            depthWrite.dstSet = descriptorSets_[descriptorSetIndex];
-            depthWrite.dstBinding = 5;
-            depthWrite.descriptorCount = 1;
-            depthWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            depthWrite.pImageInfo = &depthImageInfo;
-            vkUpdateDescriptorSets(context_->device(), 1, &depthWrite, 0, nullptr);
-        }
+        gpu_.createParticleDescriptorSets(nodeId);
     }
 }
 
@@ -1998,7 +1425,7 @@ std::optional<glm::mat4> Renderer::buildCamera(UniformBufferObject& ubo) {
     ubo.time = glm::vec4(weatherTime, transitionPlayer_.flowTime, hdrSettings_.exposure, weatherTime);
     ubo.view = glm::lookAt(cameraPosition_, cameraTarget_, cameraUp_);
 
-    const VkExtent2D extent = swapChain_->extent();
+    const VkExtent2D extent = gpu_.frames.swapChain_->extent();
     if (extent.height == 0) {
         return std::nullopt;
     }
@@ -2086,7 +1513,7 @@ std::optional<glm::mat4> Renderer::buildCamera(UniformBufferObject& ubo) {
     ubo.cameraPosition = glm::vec4(cameraPosition_, modelScale_);
     ubo.grassBladeWidthRange = glm::vec4(grassGrowth_.minimumBladeWidth, grassGrowth_.maximumBladeWidth, 0.0f, 0.0f);
     if (skyboxEnabled_) {
-        ubo.daylight = glm::vec4(1.0f, weatherTime, skyCloudFields_ ? 1.0f : 0.0f, skyboxTexture_ ? 1.0f : 0.0f);
+        ubo.daylight = glm::vec4(1.0f, weatherTime, gpu_.uploads.skyCloudFields_ ? 1.0f : 0.0f, gpu_.uploads.skyboxTexture_ ? 1.0f : 0.0f);
     }
     if (distanceFogSettings_.enabled) {
         const auto& fog = distanceFogSettings_;
@@ -2117,60 +1544,5 @@ std::optional<glm::mat4> Renderer::buildCamera(UniformBufferObject& ubo) {
     prepareRealtimeEffects(ubo);
     return clipFromWorld;
 }
-
-
-
-void Renderer::createCommandBuffers() {
-    commandBuffers_.resize(kMaxFramesInFlight);
-
-    VkCommandBufferAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    allocInfo.commandPool = context_->commandPool();
-    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    allocInfo.commandBufferCount = static_cast<uint32_t>(commandBuffers_.size());
-
-    if (vkAllocateCommandBuffers(context_->device(), &allocInfo, commandBuffers_.data()) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate command buffers!");
-    }
-}
-
-void Renderer::createSyncObjects() {
-    imageAvailableSemaphores_.resize(kMaxFramesInFlight);
-    inFlightFences_.resize(kMaxFramesInFlight);
-
-    VkSemaphoreCreateInfo semaphoreInfo{};
-    semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-
-    VkFenceCreateInfo fenceInfo{};
-    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-
-    for (uint32_t i = 0; i < kMaxFramesInFlight; ++i) {
-        if (vkCreateSemaphore(context_->device(), &semaphoreInfo, nullptr, &imageAvailableSemaphores_[i]) != VK_SUCCESS ||
-            vkCreateFence(context_->device(), &fenceInfo, nullptr, &inFlightFences_[i]) != VK_SUCCESS) {
-            throw std::runtime_error("failed to create synchronization objects for a frame!");
-        }
-    }
-    recreatePresentSemaphores();
-}
-
-void Renderer::recreatePresentSemaphores() {
-    // A frame fence does not cover presentation. Reacquiring the same swap
-    // chain image guarantees its previous presentation wait has completed.
-    const VkDevice device = context_->device();
-    for (const VkSemaphore semaphore : renderFinishedSemaphores_) {
-        vkDestroySemaphore(device, semaphore, nullptr);
-    }
-    renderFinishedSemaphores_.assign(swapChain_->framebuffers().size(), VK_NULL_HANDLE);
-    VkSemaphoreCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-    for (VkSemaphore& semaphore : renderFinishedSemaphores_) {
-        if (vkCreateSemaphore(device, &info, nullptr, &semaphore) != VK_SUCCESS) {
-            throw std::runtime_error("failed to create a presentation semaphore!");
-        }
-    }
-}
-
-
 
 } // namespace VulkCore

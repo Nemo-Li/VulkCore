@@ -1,3 +1,5 @@
+#include "vulkcore/Render/FramePlan.hpp"
+#include "vulkcore/Renderer/Vulkan/SubmissionTracker.hpp"
 #include "vulkcore/Runtime/FrameCoordinator.hpp"
 #include "vulkcore/Render/RenderExtract.hpp"
 #include <stdexcept>
@@ -7,6 +9,46 @@ using namespace VulkCore;
 namespace {
 void check(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);
+}
+
+void backendProtocol() {
+    for (unsigned bits = 0; bits < 128; ++bits) {
+        const bool loading = bits & 1, hdr = bits & 2, direct = bits & 4, snapshot = bits & 8;
+        const bool post = bits & 16, preview = bits & 32, readback = bits & 64;
+        const auto p = chooseFramePlan(loading, hdr, direct, snapshot, post ? 7 : 0, preview, readback);
+        check(p.readback == readback && p.preview == (preview && !loading), "overlay/readback");
+        if (loading) {
+            check(p.path == FramePath::Loading && !p.snapshot && !p.offscreenOpaque && !p.postEffect, "loading isolation");
+            continue;
+        }
+        check(p.snapshot == snapshot && p.postEffect == (post ? 7u : 0u), "snapshot/post");
+        if (hdr) check(p.path == FramePath::Hdr && p.offscreenOpaque == snapshot, "HDR snapshot pass");
+        else if (snapshot || post || !direct) check(p.path == FramePath::OffscreenSdr && p.offscreenOpaque, "legacy pass");
+        else check(p.path == FramePath::DirectSdr && !p.offscreenOpaque, "direct pass");
+    }
+
+    SubmissionTracker queue;
+    queue.acquired(2, 3);
+    queue.submitted(0, 2);
+    queue.acquired(0, 3);
+    queue.submitted(1, 0);
+    queue.signaled(0);
+    check(queue.completed() == 1 && queue.last() == 2, "fence completion");
+    queue.idle();
+    check(queue.completed() == 2, "drain");
+    const auto rejected = [](auto action) {
+        try { action(); } catch (const std::logic_error&) { return true; }
+        return false;
+    };
+    check(rejected([&] { queue.acquired(2, 2); }), "image count shrank");
+    queue.acquired(1, 2);
+    check(rejected([&] { queue.acquired(0, 2); }), "double acquire");
+    check(rejected([&] { queue.submitted(0, 0); }), "wrong image");
+    queue.submitted(0, 1);
+    check(rejected([&] { queue.submitted(0, 1); }), "double submit");
+    queue.signaled(0);
+    queue.signaled(1);
+    check(queue.completed() == 3, "serial regression");
 }
 
 void extraction() {
@@ -124,6 +166,7 @@ void scheduling() {
 } // namespace
 
 int main() {
+    backendProtocol();
     extraction();
     scheduling();
 }

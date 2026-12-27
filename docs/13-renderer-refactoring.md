@@ -1,12 +1,12 @@
 # VulkCore C++20 引擎重构实施方案
 
-**基线为 `9f7659b`，P0 至 P5 已实施，P6 至 P7 为提案。** [P0 与 P1 验证记录](14-renderer-p0-p1.md)、[P2 场景读写与导出验证](15-scene-io-p2.md)、[P3 场景模拟与蒙皮回归](16-simulation-p3.md)、[P4 场景会话与桌面编辑器](17-session-editor-p4.md) 和 [P5 帧调度与渲染提取](18-frame-protocol-p5.md) 提供复跑命令和测试范围。保留 C++20、Vulkan、GLM、PhysX、ImGui、现有文件格式和三个运行入口。[长期架构](04-scalable-engine-architecture.md) 中的完整 ECS、多后端 RHI、自动 Render Graph 和插件系统暂缓，待下面的边界经实际功能验证后再决定。
+**基线为 `9f7659b`，P0 至 P5 和 P6 的 Vulkan 后端拆分已实施，P7 为提案。** [P0 与 P1 验证记录](14-renderer-p0-p1.md)、[P2 场景读写与导出验证](15-scene-io-p2.md)、[P3 场景模拟与蒙皮回归](16-simulation-p3.md)、[P4 场景会话与桌面编辑器](17-session-editor-p4.md)、[P5 帧调度与渲染提取](18-frame-protocol-p5.md) 和 [P6 Vulkan 后端](19-vulkan-backend-p6.md) 提供复跑命令和测试范围。保留 C++20、Vulkan、GLM、PhysX、ImGui、现有文件格式和三个运行入口。[长期架构](04-scalable-engine-architecture.md) 中的完整 ECS、多后端 RHI、自动 Render Graph 和插件系统暂缓，待下面的边界经实际功能验证后再决定。
 
 **完成标准**：改敌人巡逻无需编译 Vulkan 实现，新增编辑器面板无需修改渲染器，替换交换链无需访问场景加载器内部状态。能用无窗口测试从文件生成一帧的 CPU 数据，也能跳过游戏逻辑，给渲染器提交一个合成场景。
 
 ## 1. 为什么先改数据归属
 
-基线的 [Renderer.hpp](../include/vulkcore/Renderer/Renderer.hpp) 有 946 行，17 个实现文件包含 [RendererImplementation.hpp](../src/Renderer/RendererImplementation.hpp)。分文件已经做过，成员函数仍能读写同一组私有状态。下面四条调用链决定拆分顺序。
+基线的 [Renderer.hpp](../include/vulkcore/Renderer/Renderer.hpp) 有 946 行，17 个实现文件包含 已于 P6 移除的 `RendererImplementation.hpp`。分文件已经做过，成员函数仍能读写同一组私有状态。下面四条调用链决定拆分顺序。
 
 | 入口 | 当前交叉写入 | 造成的约束 |
 |---|---|---|
@@ -157,7 +157,7 @@ PresentStatus submit(FrameTicket&&, const RenderPacket&, const OverlayBatch&);
 
 ### ADR 03 先提取现有命令段，保留同步策略
 
-先把 [recordCommandBuffer](../src/Renderer/RendererFrame.cpp#L400) 中的分支条件做成纯函数 `chooseFramePlan`，对照旧路径记录每帧实际段序列。提取函数接收明确的命令缓冲、只读绘制列表和该段资源。多个绘制段可以共享一次 Vulkan render pass，不能机械地为每段增加 begin/end。
+[recordCommandBuffer](../src/Renderer/Vulkan/DrawPasses.cpp) 使用纯函数 [chooseFramePlan](../include/vulkcore/Render/FramePlan.hpp) 选择路径，对照旧路径记录每帧实际段序列。提取函数接收明确的命令缓冲、只读绘制列表和该段资源。多个绘制段可以共享一次 Vulkan render pass，不能机械地为每段增加 begin/end。
 
 | 段 | 输入 → 输出 | 回归重点 |
 |---|---|---|

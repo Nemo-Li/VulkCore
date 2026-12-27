@@ -20,7 +20,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include <vulkan/vulkan.h>
+#include "vulkcore/Renderer/Vulkan/VulkanRenderer.hpp"
 
 #include "vulkcore/Scene/SceneDocument.hpp"
 #include "vulkcore/Session/SceneSession.hpp"
@@ -77,7 +77,10 @@ public:
 
     // Returns true once the presentation queue accepts the frame.
     bool drawFrame();
-    void notifyResize() { framebufferResized_ = true; }
+    bool loadingScene() const { return sceneLoad_ != nullptr; }
+    bool sceneLoadFailed() const { return sceneStatusFailed_; }
+    std::uint64_t swapchainGeneration() const { return gpu_.swapchainGeneration; }
+    void notifyResize() { gpu_.frames.framebufferResized_ = true; }
     bool saveSceneResource(const std::filesystem::path& path);
     void setFullscreen(bool enabled) {
         fullscreen_ = enabled;
@@ -97,6 +100,7 @@ public:
 
 private:
     friend class FrameCoordinator;
+    VulkanRenderer gpu_;
     FrameCoordinator coordinator_;
     bool frameFailed_ = false;
     void beforeFrame();
@@ -106,7 +110,6 @@ private:
     FrameTiming frameTiming() const;
     void simulateFrame(const FrameTiming&, bool hovered, FrameStorage&);
     RenderPacket extractFrame(const FrameTiming&, bool hovered, FrameStorage&);
-    void uploadFrame(const RenderPacket&);
     PresentStatus submitFrame(FrameTicket&&, const RenderPacket&);
     void abandonFrame() { frameFailed_ = true; }
     void logCapture(bool hdr, bool directSdr, bool needsOpaqueSnapshot,
@@ -120,27 +123,9 @@ private:
 #endif
     }
 
-    struct SceneRenderTarget {
-        VkImage colorImage = VK_NULL_HANDLE;
-        VkDeviceMemory colorMemory = VK_NULL_HANDLE;
-        VkImageView colorImageView = VK_NULL_HANDLE;
-        VkSampler colorSampler = VK_NULL_HANDLE;
-        VkImage depthImage = VK_NULL_HANDLE;
-        VkDeviceMemory depthMemory = VK_NULL_HANDLE;
-        VkImageView depthImageView = VK_NULL_HANDLE;
-        VkSampler depthSampler = VK_NULL_HANDLE;
-        VkFramebuffer framebuffer = VK_NULL_HANDLE;
-    };
 
-    struct ResourcePreview {
+    struct ResourcePreview : PreviewResources {
         MeshData mesh;
-        std::unique_ptr<Buffer> indices;
-        std::unique_ptr<Texture> fallback;
-        std::array<std::unique_ptr<Buffer>, kMaxFramesInFlight> vertices, uniforms;
-        std::vector<std::array<std::unique_ptr<Texture>, 4>> textures;
-        VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
-        std::vector<VkDescriptorSet> descriptorSets;
-        std::array<SceneRenderTarget, kMaxFramesInFlight> targets;
         std::array<VkDescriptorSet, kMaxFramesInFlight> images{};
         std::filesystem::path model, animation, requestedModel;
         std::vector<std::filesystem::path> modelChoices;
@@ -177,7 +162,6 @@ private:
     void destroyResourcePreviewBuffers();
     void createResourcePreviewTargets();
     void destroyResourcePreviewTargets();
-    void recordResourcePreview(VkCommandBuffer commandBuffer, const PreviewPacket&);
     PreviewView previewView() const;
     void applySkyboxTexture(const std::filesystem::path& path);
     struct TerrainMaterialImages {
@@ -224,7 +208,6 @@ private:
     void refreshPlacementInstances();
     void loadPlacementLayout(const std::filesystem::path& path);
     void updateGrassCoverage();
-    void uploadGrass(const RenderPacket&);
     void updatePlayerController(float deltaSeconds, bool viewportHovered);
     void capturePlayerAfterimage();
     void updatePlayerAfterimages(float deltaSeconds);
@@ -259,31 +242,18 @@ private:
     bool loadSceneResource(const std::filesystem::path& path);
     SceneLoadTask loadSceneSteps(std::filesystem::path path, bool incremental);
     void advanceSceneLoad();
-    void createBoundingBoxPipeline();
-    void createParticlePipelines();
-    void createGrassComputePipeline();
-    void destroyGrassComputeResources();
-    void updateGrassCullDescriptorSet(std::uint32_t frameIndex);
-    void logGrassCullDiagnostics(std::uint32_t frameIndex) const;
-    void createPostProcessPipeline();
-    VkPipeline createSkyboxPipeline(VkRenderPass pass);
-    VkPipeline createParticlePipeline(bool additiveBlending, VkRenderPass pass);
     void configureHdrComposition();
     void updateTransition(float seconds);
     void updateCameraOrbit(bool viewportHovered);
     glm::vec3 realtimeEffectSceneUp() const;
     void restoreSceneCamera();
-    void createBoundingBoxBuffers();
     void updateBoundingBoxVertices();
-    void createParticleBuffer();
     void addRealtimeEffect(std::uint32_t id, const std::filesystem::path& path);
     void loadRealtimeEffect(std::uint32_t id, const std::filesystem::path& path, bool autoPlay, bool loop);
     bool realtimeNeedsOpaqueSnapshot() const;
     bool hasActiveRealtimePost(bool afterBloom) const;
     void updateRealtimeEffects(float dt);
     void prepareRealtimeEffects(UniformBufferObject& scene);
-    void drawRealtimeEffects(VkCommandBuffer commands, bool hdr);
-    unsigned drawRealtimePost(VkCommandBuffer commands, unsigned source, bool afterBloom);
     bool hasRealtimePostEffects() const;
     HdrSettings realtimeHdrSettings(bool includeInactive) const;
     void invalidateRealtimeEffectPipelines();
@@ -292,8 +262,6 @@ private:
     std::unordered_map<std::uint32_t, std::shared_ptr<RealtimeEffect>> realtimeEffects_;
     void createParticleTextures();
     void loadParticleTexture(std::uint32_t nodeId);
-    void createParticleDescriptorSets(std::uint32_t nodeId);
-    void updateParticleTextureDescriptors(std::uint32_t nodeId);
     void updateParticleSystems(
         float deltaSeconds,
         const glm::vec3& cameraRight,
@@ -310,18 +278,7 @@ private:
     bool isSceneNodeRenderEnabled(std::uint32_t nodeId) const;
     glm::mat4 particleObjectTransform(const ModelNode& node) const;
     glm::mat4 playerVisualTransform() const;
-    void createRenderPass();
-    void createSceneRenderResources();
-    void destroySceneRenderResources();
-    void createSunShadowResources();
-    void destroySunShadowResources();
     void updateSunShadowUniforms(UniformBufferObject& frame);
-    VkDescriptorImageInfo sunShadowImageInfo(std::uint32_t frame) const;
-    VkPipeline sunShadowPipelineForMaterial(const MaterialData& material);
-    void createSceneRenderTarget(SceneRenderTarget& target, VkExtent2D extent, bool sampleDepth);
-    void destroySceneRenderTarget(SceneRenderTarget& target);
-    void createDescriptorSetLayout();
-    void createGraphicsPipeline();
     void createMeshData();
     void createSunMesh(
         const ModelNode* preservedNode = nullptr,
@@ -331,23 +288,13 @@ private:
     void rebuildSceneGeometryResources();
     void createVertexBuffer();
     SceneLoadTask createVertexBufferSteps();
-    void createIndexBuffer();
     void createMaterialTextures();
+    void bindSceneMaterials();
     SceneLoadTask createMaterialTextureSteps(bool incremental);
     void createSkyboxTexture();
-    void clearMaterialResources();
     void rebuildMaterialResources();
-    void createUniformBuffers();
-    void createDescriptorPool();
-    void createDescriptorSets();
-    void bindRoadIndex(std::uint32_t frame, std::size_t materialCount);
     void updateRoadIndex();
-    void uploadRoadIndex(const RenderPacket&);
     bool terrainEditorActive() const;
-    void updateSceneTextureDescriptors();
-    void createCommandBuffers();
-    void createSyncObjects();
-    void recreatePresentSemaphores();
     void updateCameraBasis();
     std::optional<glm::mat4> buildCamera(UniformBufferObject& ubo);
     bool importModelResource(
@@ -358,61 +305,15 @@ private:
     );
     void discoverModelResources();
     void selectModelResource(const std::filesystem::path& path);
-    void discoverShaderBinaries();
-    VkShaderModule shaderModule(const std::string& shaderName);
-    VkPipeline createMaterialGraphicsPipeline(
-        const ShaderConfiguration& configuration,
-        const MaterialData& material,
-        VkRenderPass pass,
-        VkCullModeFlags cullMode
-    );
-    VkPipeline graphicsPipelineForMaterial(
-        const MaterialData& material, bool hdr, VkCullModeFlags cullMode
-    );
     SceneLoadTask prepareScenePipelines(bool incremental);
-    VkPipeline computePipelineForMaterial(const MaterialData& material);
-    std::string graphicsPipelineKey(
-        const ShaderConfiguration& configuration,
-        const MaterialData& material, bool hdr, VkCullModeFlags cullMode
-    ) const;
     std::uint32_t materialIndexForPart(const MeshPart& part) const;
     std::int32_t inheritedMaterialOverrideForSceneNode(std::uint32_t nodeId) const;
-    void recordLegacySceneTransfer(VkCommandBuffer commandBuffer, uint32_t imageIndex);
-    void recordCommandBuffer(
-        VkCommandBuffer commandBuffer,
-        uint32_t imageIndex,
-        bool captureScreenshot,
-        const RenderPacket& packet
-    );
-    void ensureScreenshotBuffer();
-    void recordScreenshotCopy(VkCommandBuffer commandBuffer, uint32_t imageIndex);
-    void saveScreenshot(const std::filesystem::path& output);
-    void recreateSwapChain();
-
-    VkShaderModule createShaderModule(const std::vector<char>& code) const;
 
 
     Window* window_ = nullptr;
     Mode mode_ = Mode::Scene;
     std::chrono::steady_clock::time_point startTime_;
-    std::unique_ptr<VulkanContext> context_;
-    std::unique_ptr<SwapChain> swapChain_;
 
-    VkRenderPass renderPass_ = VK_NULL_HANDLE;
-    VkRenderPass directSdrRenderPass_ = VK_NULL_HANDLE;
-    VkRenderPass sceneRenderPass_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout descriptorSetLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
-    VkPipeline graphicsPipeline_ = VK_NULL_HANDLE;
-    VkPipeline boundingBoxPipeline_ = VK_NULL_HANDLE;
-    VkPipeline particleAlphaPipeline_ = VK_NULL_HANDLE;
-    VkPipeline particleAdditivePipeline_ = VK_NULL_HANDLE;
-    VkPipeline postProcessPipeline_ = VK_NULL_HANDLE;
-    VkPipeline skyboxPipeline_ = VK_NULL_HANDLE;
-    VkPipeline hdrSkyboxPipeline_ = VK_NULL_HANDLE;
-    VkPipeline hdrParticleAlphaPipeline_ = VK_NULL_HANDLE;
-    VkPipeline hdrParticleAdditivePipeline_ = VK_NULL_HANDLE;
-    std::unique_ptr<HdrComposition> hdrComposition_;
     HdrSettings hdrSettings_;
     DistanceFogSettings distanceFogSettings_;
     AuthoredView authoredView_;
@@ -426,28 +327,7 @@ private:
     float transitionCameraFov_ = 45.0f;
     bool transitionHeld_ = false;
     std::filesystem::path fixedFrameOutput_;
-    std::array<std::vector<std::string>, kShaderStageCount> availableShaders_;
-    std::unordered_map<std::string, VkShaderModule> shaderModules_;
-    std::unordered_map<std::string, VkPipeline> nodeGraphicsPipelines_;
-    std::unordered_map<std::string, VkPipeline> nodeComputePipelines_;
-    std::unordered_set<std::string> failedNodeGraphicsPipelineKeys_;
-    std::unordered_set<std::string> failedNodeComputePipelineKeys_;
-    std::vector<SceneRenderTarget> sceneRenderTargets_;
     static constexpr std::size_t kSunShadowCascadeCount = 3;
-    struct SunShadowTarget {
-        VkImage image = VK_NULL_HANDLE;
-        VkDeviceMemory memory = VK_NULL_HANDLE;
-        VkImageView view = VK_NULL_HANDLE;
-        VkFramebuffer framebuffer = VK_NULL_HANDLE;
-    };
-    std::array<SunShadowTarget, kMaxFramesInFlight> sunShadowTargets_;
-    std::array<glm::mat4, kSunShadowCascadeCount> sunShadowClipFromWorld_{};
-    VkRenderPass sunShadowRenderPass_ = VK_NULL_HANDLE;
-    VkSampler sunShadowSampler_ = VK_NULL_HANDLE;
-    VkPipeline sunShadowParticlePipeline_ = VK_NULL_HANDLE;
-    std::uint32_t sunShadowTileSize_ = 0;
-    std::uint32_t uniformSliceStride_ = 0;
-    bool sunShadowsActive_ = false;
     SceneSession session_;
     // Temporary backend views used by the existing scene loader and draw path.
     SceneDocument& document_ = session_.document_;
@@ -470,54 +350,8 @@ private:
     float ochreDirtRatio_ = kDefaultOchreDirtRatio;
     std::uint64_t roadIndexRevision_ = 0;
     std::vector<std::uint32_t> roadIndex_;
-    struct RoadFrameBuffer {
-        std::unique_ptr<Buffer> buffer;
-        std::uint64_t revision = 0;
-    };
-    std::array<RoadFrameBuffer, kMaxFramesInFlight> roadFrameBuffers_;
     GrassCoverage grassCoverage_;
     std::uint64_t grassRevision_ = 0;
-    struct GrassLodSpan {
-        std::uint32_t firstInstance = 0;
-        std::uint32_t instanceCount = 0;
-    };
-    struct GrassCullUniforms {
-        glm::mat4 model{1.0f};
-        glm::mat4 view{1.0f};
-        std::array<glm::vec4, 6> frustumPlanes{};
-        glm::vec4 cameraPosition{0.0f};
-        glm::vec4 screenParams{0.0f};
-        std::array<glm::vec4, kGrassLodSlotCount> lodFades{};
-        std::array<glm::uvec4, kGrassLodSlotCount> lodRanges{};
-        glm::uvec4 meta{0u};
-    };
-    static_assert(sizeof(GrassInstance) == 56, "GrassInstance must stay 56 bytes to match std430 GpuGrassInstance");
-    static_assert(sizeof(GrassCullUniforms) == 464, "GrassCullUniforms must match std140 CullParams");
-    struct GrassFrameBuffer {
-        std::unique_ptr<Buffer> source;
-        std::unique_ptr<Buffer> compacted;
-        std::unique_ptr<Buffer> staging;
-        std::unique_ptr<Buffer> indirect;
-        std::unique_ptr<Buffer> cullUniform;
-        VkDescriptorSet cullDescriptorSet = VK_NULL_HANDLE;
-        std::uint64_t stagedRevision = 0;
-        std::uint64_t uploadedRevision = 0;
-        VkDeviceSize pendingUploadBytes = 0;
-        std::uint32_t totalInstances = 0;
-        std::array<GrassLodSpan, kGrassLodSlotCount> lodSpans{};
-        bool lodSpansContiguous = false;
-        bool lastFrameComputeActive = false;
-        std::array<bool, kGrassLodSlotCount> lastFrameActiveLods{};
-        std::uint32_t lastFrameIndirectDrawCalls = 0;
-    };
-    std::array<GrassFrameBuffer, kMaxFramesInFlight> grassFrameBuffers_;
-    std::unique_ptr<Buffer> grassIndexBuffer_;
-    std::unique_ptr<Buffer> grassIndirectReadbackBuffer_;
-    VkDescriptorSetLayout grassCullDescriptorSetLayout_ = VK_NULL_HANDLE;
-    VkDescriptorPool grassCullDescriptorPool_ = VK_NULL_HANDLE;
-    VkPipelineLayout grassCullPipelineLayout_ = VK_NULL_HANDLE;
-    VkPipeline grassCullPipeline_ = VK_NULL_HANDLE;
-    bool grassComputeEnabled_ = false;
     bool terrainFrustumCullingEnabled_ = true;
     std::size_t terrainDrawCandidates_ = 0;
     std::size_t terrainDrawCulled_ = 0;
@@ -542,64 +376,19 @@ private:
     float playerModelGroundOffset_ = 0.0f;
     static constexpr float kDashAfterimageInterval = 0.07f;
     std::array<PlayerAfterimage, 8> playerAfterimages_;
-    std::array<std::unique_ptr<Buffer>, kMaxFramesInFlight> playerAfterimageBuffers_;
     float nextPlayerAfterimageSample_ = PlayerController::kDashDurationSeconds;
     std::array<std::optional<PlayerSkillEffect>, kPlayerSkillCount> playerSkillEffects_;
     glm::vec3 modelCenter_{0.0f};
     float modelScale_ = 1.0f;
-    std::vector<std::unique_ptr<Buffer>> vertexBuffers_;
-    std::unique_ptr<Buffer> indexBuffer_;
-    std::vector<std::unique_ptr<Buffer>> particleVertexBuffers_;
     std::vector<ParticleVertex> particleVertices_;
     std::vector<ParticleDrawRange> particleDrawRanges_;
-    std::vector<std::unique_ptr<Buffer>> boundingBoxVertexBuffers_;
-    std::vector<std::unique_ptr<Texture>> materialTextures_;
-    std::vector<std::unique_ptr<Texture>> normalTextures_;
-    std::vector<std::unique_ptr<Texture>> specularTextures_;
-    std::vector<std::unique_ptr<Texture>> alphaMaskTextures_;
-    std::unique_ptr<Texture> terrainAlbedoLayers_;
-    std::unique_ptr<Texture> terrainMaterialMaps_;
-    std::unique_ptr<Texture> terrainWaterPalette_;
-    std::unique_ptr<Texture> terrainWaterWaves_;
-    std::unique_ptr<Texture> terrainMacroAlbedo_;
-    std::unique_ptr<Texture> terrainRockCoverage_;
-    std::unique_ptr<Texture> fallbackTerrainLayers_;
-    glm::ivec3 terrainRoadMaterialLayers_{-1};
-    std::unordered_map<std::uint32_t, std::unique_ptr<Texture>> particleTextures_;
-    std::unique_ptr<Texture> skyboxTexture_;
-    std::unique_ptr<Texture> skyCloudFields_;
-    struct TerrainGrassResources {
-        std::unique_ptr<Texture> bladeAlbedo;
-        std::unique_ptr<Texture> crossAlbedo;
-        std::unique_ptr<Texture> specular;
-        std::unique_ptr<Texture> groundCover;
-        std::unique_ptr<Texture> details;
-    } terrainGrass_;
     std::filesystem::path skyboxTexturePath_;
     bool skyboxEnabled_ = false;
     float grassHeightScale_ = 1.0f;
     bool terrainDetailsEnabled_ = false;
     GrassGrowthSettings grassGrowth_;
-    std::unique_ptr<Texture> fallbackTexture_;
-    std::unique_ptr<Texture> fallbackNormalTexture_;
-    std::vector<std::unique_ptr<Buffer>> uniformBuffers_;
-    std::unique_ptr<Buffer> screenshotBuffer_;
-    VkDeviceSize screenshotBufferSize_ = 0;
     bool screenshotKeyDown_ = false;
-    std::uint64_t screenshotSequence_ = 0;
-    std::string screenshotStatus_ = "F12: Save the current frame";
-    VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
-    std::vector<VkDescriptorSet> descriptorSets_;
-    std::vector<VkDescriptorSet> skyboxDescriptorSets_;
-    std::unordered_map<std::uint32_t, std::array<VkDescriptorSet, kMaxFramesInFlight>>
-        particleDescriptorSets_;
 
-    std::vector<VkCommandBuffer> commandBuffers_;
-    std::vector<VkSemaphore> imageAvailableSemaphores_;
-    std::vector<VkSemaphore> renderFinishedSemaphores_;
-    std::vector<VkFence> inFlightFences_;
-    uint32_t currentFrame_ = 0;
-    bool framebufferResized_ = false;
     bool imguiInitialized_ = false;
     bool toolUiVisible_ = true;
     bool fullscreen_ = false;

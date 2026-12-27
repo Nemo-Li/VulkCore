@@ -539,10 +539,11 @@ VKAPI_ATTR VkBool32 VKAPI_CALL VulkanContext::debugCallback(
     const VkDebugUtilsMessengerCallbackDataEXT* callbackData,
     void* userData
 ) {
-    (void)messageSeverity;
     (void)messageType;
     (void)userData;
-    std::cerr << "validation layer: " << callbackData->pMessage << '\n';
+    const char* severity = messageSeverity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT ? "error" :
+        messageSeverity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT ? "warning" : "verbose";
+    std::cerr << "validation layer [" << severity << "] " << callbackData->pMessage << '\n';
     return VK_FALSE;
 }
 

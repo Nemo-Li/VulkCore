@@ -1,4 +1,8 @@
-#include "../Renderer/RendererImplementation.hpp"
+#include "vulkcore/Renderer/Renderer.hpp"
+#include "../Renderer/RendererPrivate.hpp"
+#include "vulkcore/Utils/ModelLoader.hpp"
+#include <imgui.h>
+#include <glm/gtc/matrix_transform.hpp>
 #include "../Platform/EditorTrash.hpp"
 #include "vulkcore/Terrain/Terrain.hpp"
 #include "vulkcore/Utils/SbfresLoader.hpp"
@@ -7,6 +11,7 @@
 #include <utility>
 
 namespace VulkCore {
+using namespace renderer_detail;
 namespace {
 
 namespace fs = std::filesystem;

@@ -1,10 +1,15 @@
-#include "../Renderer/RendererImplementation.hpp"
+#include "vulkcore/Renderer/Renderer.hpp"
+#include "../Renderer/RendererPrivate.hpp"
+#include "vulkcore/Utils/ModelLoader.hpp"
+#include <imgui.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #ifndef VULKCORE_OHOS
 #include "vulkcore/Terrain/Terrain.hpp"
 #endif
 
 namespace VulkCore {
+using namespace renderer_detail;
 
 namespace {
 

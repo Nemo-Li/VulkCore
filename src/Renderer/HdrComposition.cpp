@@ -2,7 +2,10 @@
 
 #include <stdexcept>
 
-#include "RendererImplementation.hpp"
+#include "vulkcore/Renderer/Vulkan/VulkanRenderer.hpp"
+#include "vulkcore/Utils/FileUtils.hpp"
+#include <cmath>
+#include <iostream>
 #include "vulkcore/Renderer/SceneProjection.hpp"
 
 namespace VulkCore {
@@ -542,30 +545,6 @@ void HdrComposition::cleanup() {
     vkDestroySampler(device, nearestSampler_, nullptr);
     vkDestroyPipelineLayout(device, layout_, nullptr);
     vkDestroyDescriptorSetLayout(device, setLayout_, nullptr);
-}
-
-void Renderer::configureHdrComposition() {
-    invalidateRealtimeEffectPipelines();
-    hdrComposition_.reset();
-    if constexpr (!kHdrCompositionEnabled) return;
-
-    const bool realtimePost = hasRealtimePostEffects();
-    const auto settings = realtimeHdrSettings(true);
-    if (!settings.enabled && !realtimePost) return;
-    if (!HdrComposition::supported(*context_)) {
-        std::cerr << "warning: FP16 HDR blending is unavailable, using the legacy pipeline\n";
-        return;
-    }
-    hdrComposition_ = std::make_unique<HdrComposition>(
-        *context_, *swapChain_, settings, uniformBuffers_,
-        [this](const char* name) { return shaderModule(name); }, realtimePost
-    );
-    if (hdrSkyboxPipeline_ == VK_NULL_HANDLE) {
-        const VkRenderPass pass = hdrComposition_->geometryPass();
-        hdrSkyboxPipeline_ = createSkyboxPipeline(pass);
-        hdrParticleAlphaPipeline_ = createParticlePipeline(false, pass);
-        hdrParticleAdditivePipeline_ = createParticlePipeline(true, pass);
-    }
 }
 
 } // namespace VulkCore

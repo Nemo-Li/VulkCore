@@ -1,4 +1,9 @@
-#include "../Renderer/RendererImplementation.hpp"
+#include "vulkcore/Renderer/Renderer.hpp"
+#include "../Renderer/RendererPrivate.hpp"
+#include "vulkcore/Utils/ModelLoader.hpp"
+#include <imgui.h>
+#include <utility>
+#include <glm/gtc/matrix_transform.hpp>
 
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
 #include "../Platform/EffectEditorView.hpp"
@@ -12,6 +17,7 @@
 #include <imgui_internal.h>
 
 namespace VulkCore {
+using namespace renderer_detail;
 namespace {
 
 constexpr ImVec4 kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
@@ -644,7 +650,7 @@ void DesktopEditor::drawEditorTexture(const char* label, const std::filesystem::
 void DesktopEditor::changeEditorMaterialTexture(std::uint32_t index, const std::filesystem::path& path) {
     if (!path.empty()) {
         // Decode before changing the material so unreadable files leave the current texture intact.
-        const Texture candidate(*backend_.context_, path);
+        const Texture candidate(*backend_.gpu_.frames.context_, path);
     }
     session_.editMaterial(index, [&](MaterialData& material) {
         material.texturePath = path;
@@ -696,7 +702,7 @@ void DesktopEditor::drawEditorMaterial(std::uint32_t index, std::string_view fam
                 drawEditorTexture("Normal texture", material.normalTexturePath, {},
                     [this, index](const auto& path) {
                         if (!path.empty()) {
-                            const Texture candidate(*backend_.context_, path);
+                            const Texture candidate(*backend_.gpu_.frames.context_, path);
                         }
                         session_.editMaterial(index, [&](MaterialData& edited) {
                             edited.normalTexturePath = path;
@@ -847,7 +853,7 @@ void DesktopEditor::drawGameInspector() {
                 session_.changed(ImGui::SliderFloat("Floating mist", &fog.floatingMistOpacity,
                     0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp));
             }
-            if (backend_.hdrComposition_ && ImGui::CollapsingHeader("HDR")) {
+            if (backend_.gpu_.targets.hdrComposition_ && ImGui::CollapsingHeader("HDR")) {
                 auto& hdr = backend_.hdrSettings_;
                 session_.changed(ImGui::DragFloat("Exposure", &hdr.exposure, 0.01f, 0.01f, 10.0f));
                 session_.changed(ImGui::DragFloat("Bloom threshold", &hdr.bloomThreshold, 0.01f, 0.0f, 10.0f));
@@ -907,7 +913,7 @@ void DesktopEditor::drawGameInspector() {
                 "%.2f m", ImGuiSliderFlags_AlwaysClamp));
         };
         const auto drawGrassGround = [&] {
-            if (backend_.terrainMaterialMaps_) {
+            if (backend_.gpu_.uploads.terrainMaterialMaps_) {
                 ImGui::TextUnformatted("MATE material maps");
             } else {
                 ImGui::TextDisabled("Terrain material maps unavailable");

@@ -374,8 +374,37 @@ endif()
 add_library(vulkcore_session STATIC src/Session/SceneSession.cpp)
 target_link_libraries(vulkcore_session PUBLIC vulkcore_simulation)
 
-set(VULKCORE_RUNTIME_SOURCES
+add_library(vulkcore_render_vk OBJECT
     src/Renderer/Buffer.cpp
+    src/Renderer/HdrComposition.cpp
+    src/Renderer/SwapChain.cpp
+    src/Renderer/Texture.cpp
+    src/Renderer/VulkanContext.cpp
+    src/Renderer/Vulkan/ShaderInterface.cpp
+    src/Renderer/Vulkan/ShaderReload.cpp
+    src/Renderer/Vulkan/TargetSet.cpp
+    src/Renderer/Vulkan/Pipelines.cpp
+    src/Renderer/Vulkan/MaterialBindings.cpp
+    src/Renderer/Vulkan/MeshUploader.cpp
+    src/Renderer/Vulkan/FrameScheduler.cpp
+    src/Renderer/Vulkan/VulkanRenderer.cpp
+    src/Renderer/Vulkan/Readback.cpp
+    src/Renderer/Vulkan/GrassCull.cpp
+    src/Renderer/Vulkan/AuxiliaryPasses.cpp
+    src/Renderer/Vulkan/RealtimeEffect.cpp
+    src/Renderer/Vulkan/EffectPasses.cpp
+    src/Renderer/Vulkan/PreviewResources.cpp
+    src/Renderer/Vulkan/DrawPasses.cpp
+)
+target_include_directories(vulkcore_render_vk PRIVATE third_party/stb)
+target_link_libraries(vulkcore_render_vk PUBLIC vulkcore_render_data Vulkan::Vulkan)
+if(VULKCORE_OHOS)
+    target_compile_definitions(vulkcore_render_vk PRIVATE VULKCORE_OHOS VK_USE_PLATFORM_OHOS NDEBUG)
+    set_target_properties(vulkcore_render_vk PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
+set(VULKCORE_RUNTIME_SOURCES
+    $<TARGET_OBJECTS:vulkcore_render_vk>
     src/Renderer/ParticleSystem.cpp
     src/Renderer/Renderer.cpp
     src/Platform/WindowBindings.cpp
@@ -383,7 +412,6 @@ set(VULKCORE_RUNTIME_SOURCES
     src/Renderer/RendererFrame.cpp
     src/Renderer/RendererForest.cpp
     src/Renderer/RendererPlacement.cpp
-    src/Renderer/HdrComposition.cpp
     src/Renderer/RendererPipelines.cpp
     src/Renderer/RendererPrivate.cpp
     src/Renderer/RendererResources.cpp
@@ -393,9 +421,6 @@ set(VULKCORE_RUNTIME_SOURCES
     src/Renderer/RendererSceneGraph.cpp
     src/Renderer/RendererSunShadows.cpp
     src/Renderer/RendererUI.cpp
-    src/Renderer/SwapChain.cpp
-    src/Renderer/Texture.cpp
-    src/Renderer/VulkanContext.cpp
     src/Gameplay/Player.cpp
     src/Terrain/Grass.cpp
     src/Terrain/RoadLayout.cpp
@@ -527,6 +552,7 @@ set(VULKCORE_RUNTIME_PATHS
         VULKCORE_CONFIG_PATH=\"${VULKCORE_CONFIG_PATH}\"
 )
 
+target_compile_definitions(vulkcore_render_vk PRIVATE ${VULKCORE_RUNTIME_PATHS})
 target_compile_definitions(${VULKCORE_RUNTIME_TARGET} PUBLIC ${VULKCORE_RUNTIME_PATHS})
 if(TARGET vulkcore_editor)
     target_compile_definitions(vulkcore_editor PRIVATE ${VULKCORE_RUNTIME_PATHS})
@@ -546,7 +572,7 @@ target_link_libraries(${VULKCORE_RUNTIME_TARGET}
         vulkcore_physics
 )
 
-set(VULKCORE_BUILD_TARGETS ${VULKCORE_RUNTIME_TARGET} vulkcore_session)
+set(VULKCORE_BUILD_TARGETS ${VULKCORE_RUNTIME_TARGET} vulkcore_session vulkcore_render_vk)
 if(NOT VULKCORE_OHOS)
     list(APPEND VULKCORE_BUILD_TARGETS VulkCore sbfres_viewer vulkcore_editor vulkcore_browser)
 endif()
@@ -608,7 +634,8 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     target_link_libraries(vulkcore_cpu_headers PRIVATE ${VULKCORE_GLM_TARGET})
     foreach(header Geometry/Vertex Geometry/ParticleVertex Gameplay/Player Terrain/Terrain
                    Renderer/Mesh Renderer/ParticleSystem Platform/WindowInput
-                   Render/RenderPacket Render/RenderExtract Runtime/FrameCoordinator)
+                   Render/RenderPacket Render/RenderExtract Runtime/FrameCoordinator
+                   Render/FramePlan Renderer/Vulkan/SubmissionTracker)
         set(unit "${CMAKE_CURRENT_BINARY_DIR}/cpu_headers/${header}.cpp")
         file(GENERATE OUTPUT "${unit}" CONTENT
             "#include \"vulkcore/${header}.hpp\"\n#if defined(VK_VERSION_1_0) || defined(IMGUI_VERSION)\n#error CPU header includes Vulkan or ImGui\n#endif\n")

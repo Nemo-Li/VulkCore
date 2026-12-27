@@ -12,6 +12,8 @@
 #include "vulkcore/Terrain/Terrain.hpp"
 
 #include <stdexcept>
+#include <imgui.h>
+#include <backends/imgui_impl_vulkan.h>
 
 #include "vulkcore/Renderer/Buffer.hpp"
 #include "vulkcore/Renderer/SwapChain.hpp"
@@ -34,20 +36,25 @@ Renderer::Renderer(
 
 
     physicsWorld_ = std::make_unique<PhysicsWorld>();
-    context_ = std::make_unique<VulkanContext>(window);
-    swapChain_ = std::make_unique<SwapChain>(*context_);
-
-    createRenderPass();
-    createSceneRenderResources();
-    createSunShadowResources();
-    createDescriptorSetLayout();
-    createGraphicsPipeline();
-    createPostProcessPipeline();
-    skyboxPipeline_ = createSkyboxPipeline(sceneRenderPass_);
-    createBoundingBoxPipeline();
-    createParticlePipelines();
-    createGrassComputePipeline();
-    swapChain_->createFramebuffers(renderPass_);
+    gpu_.hooks.overlay = [](VkCommandBuffer commands) {
+        ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), commands);
+    };
+#ifdef VULKCORE_DESKTOP_EDITOR
+    gpu_.legacyTerrain = true;
+    gpu_.hooks.preview = &resourcePreview_;
+#endif
+    gpu_.hooks.beforeResize = [this] {
+#ifdef VULKCORE_DESKTOP_EDITOR
+        destroyResourcePreviewTargets();
+#endif
+        invalidateRealtimeEffectPipelines();
+    };
+    gpu_.hooks.afterResize = [this](std::uint32_t count) {
+        configureHdrComposition();
+        if (!sceneLoadApplying_) gpu_.updateSceneTextureDescriptors();
+        ImGui_ImplVulkan_SetMinImageCount(std::max(2u, count));
+    };
+    gpu_.initialize(window);
     if (mode_ == Mode::Scene) loadResourceSettings();
     createMeshData();
     if (mode_ == Mode::Scene) {
@@ -57,16 +64,16 @@ Renderer::Renderer(
         ambientLightColor_ = glm::vec3(0.45f, 0.47f, 0.48f);
     }
     createVertexBuffer();
-    createIndexBuffer();
-    createParticleBuffer();
-    createBoundingBoxBuffers();
+    gpu_.commitMesh(document_.mesh.indices);
+    gpu_.createParticleBuffer(static_cast<std::size_t>(ParticleSystem::kMaximumSupportedParticles) *
+        ParticleSystem::kVerticesPerParticle * kMaximumParticleSystems + kMoveMarkerVertexCount);
+    gpu_.createBoundingBoxBuffers(sizeof(boundingBoxVertices_));
     createMaterialTextures();
     createParticleTextures();
-    createUniformBuffers();
-    createDescriptorPool();
-    createDescriptorSets();
-    createCommandBuffers();
-    createSyncObjects();
+    gpu_.createUniformBuffers();
+    bindSceneMaterials();
+    gpu_.frames.createCommandBuffers();
+    gpu_.frames.createSyncObjects();
     initializeImGui();
     toolUiVisible_ = !hideTools;
     if (mode_ == Mode::ModelViewer) return;
@@ -83,11 +90,11 @@ Renderer::Renderer(
 Renderer::~Renderer() {
     sceneLoadCancelled_.store(true, std::memory_order_relaxed);
     sceneLoad_.reset();
-    if (!context_) {
+    if (!gpu_.frames.context_) {
         return;
     }
 
-    context_->waitIdle();
+    gpu_.frames.context_->waitIdle();
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
     effectEditorView_.reset();
 #endif
@@ -97,105 +104,11 @@ Renderer::~Renderer() {
 #endif
     shutdownImGui();
     realtimeEffects_.clear();
-    hdrComposition_.reset();
-    swapChain_->cleanupFramebuffers();
-    destroySceneRenderResources();
-    screenshotBuffer_.reset();
-    uniformBuffers_.clear();
-    materialTextures_.clear();
-    normalTextures_.clear();
-    specularTextures_.clear();
-    alphaMaskTextures_.clear();
-    terrainAlbedoLayers_.reset();
-    terrainMaterialMaps_.reset();
-    terrainWaterPalette_.reset();
-    terrainWaterWaves_.reset();
-    terrainMacroAlbedo_.reset();
-    terrainRockCoverage_.reset();
-    terrainRoadMaterialLayers_ = glm::ivec3(-1);
-    fallbackTerrainLayers_.reset();
-    particleTextures_.clear();
-    skyboxTexture_.reset();
-    skyCloudFields_.reset();
-    terrainGrass_ = {};
-    fallbackTexture_.reset();
-    fallbackNormalTexture_.reset();
-    indexBuffer_.reset();
-    grassIndexBuffer_.reset();
-    destroyGrassComputeResources();
-    for (auto& frame : roadFrameBuffers_) frame.buffer.reset();
-    vertexBuffers_.clear();
-    for (auto& buffer : playerAfterimageBuffers_) buffer.reset();
-    particleVertexBuffers_.clear();
-    boundingBoxVertexBuffers_.clear();
+}
 
-    for (size_t i = 0; i < imageAvailableSemaphores_.size(); ++i) {
-        vkDestroySemaphore(context_->device(), imageAvailableSemaphores_[i], nullptr);
-        vkDestroyFence(context_->device(), inFlightFences_[i], nullptr);
-    }
-    for (const VkSemaphore semaphore : renderFinishedSemaphores_) {
-        vkDestroySemaphore(context_->device(), semaphore, nullptr);
-    }
-
-    for (const auto& [key, pipeline] : nodeGraphicsPipelines_) {
-        (void)key;
-        if (pipeline != VK_NULL_HANDLE) {
-            vkDestroyPipeline(context_->device(), pipeline, nullptr);
-        }
-    }
-    for (const auto& [key, pipeline] : nodeComputePipelines_) {
-        (void)key;
-        if (pipeline != VK_NULL_HANDLE) {
-            vkDestroyPipeline(context_->device(), pipeline, nullptr);
-        }
-    }
-    if (graphicsPipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(context_->device(), graphicsPipeline_, nullptr);
-    }
-    if (boundingBoxPipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(context_->device(), boundingBoxPipeline_, nullptr);
-    }
-    if (particleAlphaPipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(context_->device(), particleAlphaPipeline_, nullptr);
-    }
-    if (particleAdditivePipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(context_->device(), particleAdditivePipeline_, nullptr);
-    }
-    if (postProcessPipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(context_->device(), postProcessPipeline_, nullptr);
-    }
-    for (VkPipeline pipeline : {
-             hdrSkyboxPipeline_, hdrParticleAlphaPipeline_, hdrParticleAdditivePipeline_
-         }) {
-        vkDestroyPipeline(context_->device(), pipeline, nullptr);
-    }
-    if (skyboxPipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(context_->device(), skyboxPipeline_, nullptr);
-    }
-    destroySunShadowResources();
-    if (pipelineLayout_ != VK_NULL_HANDLE) {
-        vkDestroyPipelineLayout(context_->device(), pipelineLayout_, nullptr);
-    }
-    for (const auto& [shaderName, shaderModuleHandle] : shaderModules_) {
-        (void)shaderName;
-        if (shaderModuleHandle != VK_NULL_HANDLE) {
-            vkDestroyShaderModule(context_->device(), shaderModuleHandle, nullptr);
-        }
-    }
-    if (descriptorPool_ != VK_NULL_HANDLE) {
-        vkDestroyDescriptorPool(context_->device(), descriptorPool_, nullptr);
-    }
-    if (descriptorSetLayout_ != VK_NULL_HANDLE) {
-        vkDestroyDescriptorSetLayout(context_->device(), descriptorSetLayout_, nullptr);
-    }
-    vkDestroyRenderPass(context_->device(), directSdrRenderPass_, nullptr);
-    if (renderPass_ != VK_NULL_HANDLE) {
-        vkDestroyRenderPass(context_->device(), renderPass_, nullptr);
-    }
-
-    swapChain_.reset();
-    context_.reset();
-    physicsWorld_.reset();
+void Renderer::configureHdrComposition() {
+    invalidateRealtimeEffectPipelines();
+    gpu_.configureHdrComposition(realtimeHdrSettings(true), hasRealtimePostEffects());
 }
 
 } // namespace VulkCore
