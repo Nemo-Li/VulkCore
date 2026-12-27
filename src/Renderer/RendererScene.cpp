@@ -1,3 +1,4 @@
+#include "vulkcore/Scene/SceneSerializer.hpp"
 #include "RendererImplementation.hpp"
 #include "HdrComposition.hpp"
 #include "SceneLoadTask.hpp"
@@ -62,7 +63,7 @@ void Renderer::discoverModelResources() {
 
     // Keep imported models visible even when they live outside the project's
     // assets directory. Multiple instances can be present in one scene.
-    for (const SceneModelResource& model : sceneModelResources_) {
+    for (const SceneModelResource& model : document_.models) {
         addModelPath(model.path);
     }
 
@@ -134,20 +135,20 @@ void Renderer::synchronizeModelResourceMaterial(
         cacheIt->second.mesh->materials[materialIndex] = material;
     }
 
-    for (const SceneModelResource& model : sceneModelResources_) {
+    for (const SceneModelResource& model : document_.models) {
         if (!pathsEqual(model.path, normalizedModelPath) ||
             materialIndex >= model.materialCount) {
             continue;
         }
         const std::size_t sceneMaterialIndex =
             static_cast<std::size_t>(model.materialStart) + materialIndex;
-        if (sceneMaterialIndex >= meshData_.materials.size()) {
+        if (sceneMaterialIndex >= document_.mesh.materials.size()) {
             continue;
         }
-        if (&meshData_.materials[sceneMaterialIndex] != &material) {
-            meshData_.materials[sceneMaterialIndex] = material;
+        if (&document_.mesh.materials[sceneMaterialIndex] != &material) {
+            document_.mesh.materials[sceneMaterialIndex] = material;
         }
-        meshData_.materials[sceneMaterialIndex].userModified = true;
+        document_.mesh.materials[sceneMaterialIndex].userModified = true;
     }
 }
 
@@ -158,13 +159,13 @@ void Renderer::refreshModelResourceCacheFromScene(const std::filesystem::path& p
         return;
     }
     const auto sceneModelIt = std::find_if(
-        sceneModelResources_.begin(),
-        sceneModelResources_.end(),
+        document_.models.begin(),
+        document_.models.end(),
         [&normalizedModelPath](const SceneModelResource& model) {
             return pathsEqual(model.path, normalizedModelPath);
         }
     );
-    if (sceneModelIt == sceneModelResources_.end()) {
+    if (sceneModelIt == document_.models.end()) {
         return;
     }
     for (std::size_t materialIndex = 0;
@@ -172,12 +173,12 @@ void Renderer::refreshModelResourceCacheFromScene(const std::filesystem::path& p
          ++materialIndex) {
         const std::size_t sceneMaterialIndex =
             static_cast<std::size_t>(sceneModelIt->materialStart) + materialIndex;
-        if (sceneMaterialIndex >= meshData_.materials.size() ||
+        if (sceneMaterialIndex >= document_.mesh.materials.size() ||
             materialIndex >= cacheIt->second.mesh->materials.size()) {
             break;
         }
         cacheIt->second.mesh->materials[materialIndex] =
-            meshData_.materials[sceneMaterialIndex];
+            document_.mesh.materials[sceneMaterialIndex];
     }
 }
 
@@ -189,7 +190,7 @@ void Renderer::selectModelResource(const std::filesystem::path& path) {
     const std::filesystem::path normalizedModelPath = normalizedPath(path);
     selectedResourceType_ = ResourceSelectionType::Model;
     selectedResourceMaterialIndex_ = -1;
-    selectedModelNode_ = nullptr;
+    selectedNode_.reset();
     selectedModelResourcePath_ = normalizedModelPath;
 
     modelImportPathBuffer_.fill('\0');
@@ -228,7 +229,7 @@ void Renderer::selectModelResource(const std::filesystem::path& path) {
 }
 
 void Renderer::initializeEmptyScene() {
-    meshData_ = MeshData{};
+    document_.replaceMesh();
     forestPatch_.reset();
     forestSpecies_.clear();
     forestModels_.clear();
@@ -279,7 +280,7 @@ void Renderer::initializeEmptyScene() {
     playerSkillEffects_.fill(std::nullopt);
     MaterialData defaultMaterial;
     defaultMaterial.name = "DefaultMaterial";
-    meshData_.materials.push_back(std::move(defaultMaterial));
+    document_.mesh.materials.push_back(std::move(defaultMaterial));
     modelCenter_ = glm::vec3(0.0f);
     modelScale_ = 1.0f;
     cameraTarget_ = glm::vec3(0.0f);
@@ -299,15 +300,15 @@ void Renderer::appendTerrainToScene(const TerrainMeshData& terrainMesh) {
         // Reserve the terrain slot so later saved material indices remain stable.
         MaterialData terrainMaterial;
         terrainMaterial.name = "Terrain (.mate)";
-        meshData_.materials.push_back(std::move(terrainMaterial));
+        document_.mesh.materials.push_back(std::move(terrainMaterial));
         return;
     }
     if (terrainMesh.vertices.empty() || terrainMesh.chunks.empty()) {
         throw std::runtime_error("terrain contains indices without heightmap geometry");
     }
-    if (meshData_.vertices.size() > std::numeric_limits<std::uint32_t>::max() -
+    if (document_.mesh.vertices.size() > std::numeric_limits<std::uint32_t>::max() -
             terrainMesh.vertices.size() ||
-        meshData_.indices.size() > std::numeric_limits<std::uint32_t>::max() -
+        document_.mesh.indices.size() > std::numeric_limits<std::uint32_t>::max() -
             terrainMesh.indices.size()) {
         throw std::runtime_error("BOTW terrain exceeds the renderer's 32-bit mesh limits");
     }
@@ -320,29 +321,29 @@ void Renderer::appendTerrainToScene(const TerrainMeshData& terrainMesh) {
     terrainMaterial.shaderConfiguration.shader(ShaderStage::Fragment) =
         "shader_terrain.frag";
     const std::uint32_t terrainMaterialIndex = static_cast<std::uint32_t>(
-        meshData_.materials.size()
+        document_.mesh.materials.size()
     );
-    meshData_.materials.push_back(std::move(terrainMaterial));
+    document_.mesh.materials.push_back(std::move(terrainMaterial));
 
-    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(meshData_.vertices.size());
-    const std::uint32_t indexOffset = static_cast<std::uint32_t>(meshData_.indices.size());
-    meshData_.vertices.insert(
-        meshData_.vertices.end(),
+    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(document_.mesh.vertices.size());
+    const std::uint32_t indexOffset = static_cast<std::uint32_t>(document_.mesh.indices.size());
+    document_.mesh.vertices.insert(
+        document_.mesh.vertices.end(),
         terrainMesh.vertices.begin(),
         terrainMesh.vertices.end()
     );
-    meshData_.bindPoseVertices.insert(
-        meshData_.bindPoseVertices.end(),
+    document_.mesh.bindPoseVertices.insert(
+        document_.mesh.bindPoseVertices.end(),
         terrainMesh.vertices.begin(),
         terrainMesh.vertices.end()
     );
-    meshData_.skinSourceVertices.insert(
-        meshData_.skinSourceVertices.end(),
+    document_.mesh.skinSourceVertices.insert(
+        document_.mesh.skinSourceVertices.end(),
         terrainMesh.vertices.begin(),
         terrainMesh.vertices.end()
     );
     for (const std::uint32_t index : terrainMesh.indices) {
-        meshData_.indices.push_back(index + vertexOffset);
+        document_.mesh.indices.push_back(index + vertexOffset);
     }
 
     ModelNode terrainNode;
@@ -360,8 +361,8 @@ void Renderer::appendTerrainToScene(const TerrainMeshData& terrainMesh) {
         }
         const std::uint32_t chunkNodeId = kTerrainChunkNodeBase +
             static_cast<std::uint32_t>(chunkIndex);
-        const std::uint32_t partIndex = static_cast<std::uint32_t>(meshData_.parts.size());
-        meshData_.parts.push_back({
+        const std::uint32_t partIndex = static_cast<std::uint32_t>(document_.mesh.parts.size());
+        document_.mesh.parts.push_back({
             indexOffset + static_cast<std::uint32_t>(chunkMesh.indexOffset),
             static_cast<std::uint32_t>(chunkMesh.indexCount),
             terrainMaterialIndex,
@@ -402,26 +403,26 @@ void Renderer::appendTerrainToScene(const TerrainMeshData& terrainMesh) {
     if (terrainNode.children.empty()) {
         throw std::runtime_error("BOTW terrain chunks contain no triangles");
     }
-    meshData_.additionalNodes.push_back(std::move(terrainNode));
+    document_.mesh.additionalNodes.push_back(std::move(terrainNode));
 }
 
 void Renderer::appendRoadToScene(const TerrainMeshData& roadMesh) {
     if (roadMesh.indices.empty()) return;
 
-    const auto vertexOffset = static_cast<std::uint32_t>(meshData_.vertices.size());
-    const auto indexOffset = static_cast<std::uint32_t>(meshData_.indices.size());
-    const auto materialIndex = static_cast<std::uint32_t>(meshData_.materials.size());
-    const auto partIndex = static_cast<std::uint32_t>(meshData_.parts.size());
-    meshData_.vertices.insert(meshData_.vertices.end(), roadMesh.vertices.begin(), roadMesh.vertices.end());
-    meshData_.bindPoseVertices.insert(meshData_.bindPoseVertices.end(), roadMesh.vertices.begin(), roadMesh.vertices.end());
-    meshData_.skinSourceVertices.insert(meshData_.skinSourceVertices.end(), roadMesh.vertices.begin(), roadMesh.vertices.end());
-    for (const auto index : roadMesh.indices) meshData_.indices.push_back(vertexOffset + index);
+    const auto vertexOffset = static_cast<std::uint32_t>(document_.mesh.vertices.size());
+    const auto indexOffset = static_cast<std::uint32_t>(document_.mesh.indices.size());
+    const auto materialIndex = static_cast<std::uint32_t>(document_.mesh.materials.size());
+    const auto partIndex = static_cast<std::uint32_t>(document_.mesh.parts.size());
+    document_.mesh.vertices.insert(document_.mesh.vertices.end(), roadMesh.vertices.begin(), roadMesh.vertices.end());
+    document_.mesh.bindPoseVertices.insert(document_.mesh.bindPoseVertices.end(), roadMesh.vertices.begin(), roadMesh.vertices.end());
+    document_.mesh.skinSourceVertices.insert(document_.mesh.skinSourceVertices.end(), roadMesh.vertices.begin(), roadMesh.vertices.end());
+    for (const auto index : roadMesh.indices) document_.mesh.indices.push_back(vertexOffset + index);
 
     MaterialData material;
     material.name = "Terrain Road";
     material.roughness = 1.0f;
-    meshData_.materials.push_back(std::move(material));
-    meshData_.parts.push_back({indexOffset, static_cast<std::uint32_t>(roadMesh.indices.size()),
+    document_.mesh.materials.push_back(std::move(material));
+    document_.mesh.parts.push_back({indexOffset, static_cast<std::uint32_t>(roadMesh.indices.size()),
         materialIndex, kTerrainRoadSceneNodeId});
 
     ModelNode node;
@@ -435,7 +436,7 @@ void Renderer::appendRoadToScene(const TerrainMeshData& roadMesh) {
         node.boundsMinimum = glm::min(node.boundsMinimum, vertex.position);
         node.boundsMaximum = glm::max(node.boundsMaximum, vertex.position);
     }
-    meshData_.additionalNodes.push_back(std::move(node));
+    document_.mesh.additionalNodes.push_back(std::move(node));
 }
 
 void Renderer::appendWaterToScene(const TerrainMeshData& waterMesh) {
@@ -443,9 +444,9 @@ void Renderer::appendWaterToScene(const TerrainMeshData& waterMesh) {
         waterMesh.chunks.empty()) {
         return;
     }
-    if (meshData_.vertices.size() > std::numeric_limits<std::uint32_t>::max() -
+    if (document_.mesh.vertices.size() > std::numeric_limits<std::uint32_t>::max() -
             waterMesh.vertices.size() ||
-        meshData_.indices.size() > std::numeric_limits<std::uint32_t>::max() -
+        document_.mesh.indices.size() > std::numeric_limits<std::uint32_t>::max() -
             waterMesh.indices.size()) {
         throw std::runtime_error("BOTW water exceeds the renderer's 32-bit mesh limits");
     }
@@ -470,31 +471,31 @@ void Renderer::appendWaterToScene(const TerrainMeshData& waterMesh) {
     waterMaterial.waterShaderSettings.waveScale = 1.0f;
     waterMaterial.waterShaderSettings.waveHeight = 0.035f;
     const std::uint32_t waterMaterialIndex = static_cast<std::uint32_t>(
-        meshData_.materials.size()
+        document_.mesh.materials.size()
     );
-    meshData_.materials.push_back(std::move(waterMaterial));
+    document_.mesh.materials.push_back(std::move(waterMaterial));
     // Retain the slot so saved material overrides keep their indices.
     if (!kWaterRenderingEnabled) return;
 
-    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(meshData_.vertices.size());
-    const std::uint32_t indexOffset = static_cast<std::uint32_t>(meshData_.indices.size());
-    meshData_.vertices.insert(
-        meshData_.vertices.end(),
+    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(document_.mesh.vertices.size());
+    const std::uint32_t indexOffset = static_cast<std::uint32_t>(document_.mesh.indices.size());
+    document_.mesh.vertices.insert(
+        document_.mesh.vertices.end(),
         waterMesh.vertices.begin(),
         waterMesh.vertices.end()
     );
-    meshData_.bindPoseVertices.insert(
-        meshData_.bindPoseVertices.end(),
+    document_.mesh.bindPoseVertices.insert(
+        document_.mesh.bindPoseVertices.end(),
         waterMesh.vertices.begin(),
         waterMesh.vertices.end()
     );
-    meshData_.skinSourceVertices.insert(
-        meshData_.skinSourceVertices.end(),
+    document_.mesh.skinSourceVertices.insert(
+        document_.mesh.skinSourceVertices.end(),
         waterMesh.vertices.begin(),
         waterMesh.vertices.end()
     );
     for (const std::uint32_t index : waterMesh.indices) {
-        meshData_.indices.push_back(index + vertexOffset);
+        document_.mesh.indices.push_back(index + vertexOffset);
     }
 
     ModelNode waterNode;
@@ -513,8 +514,8 @@ void Renderer::appendWaterToScene(const TerrainMeshData& waterMesh) {
         }
         const std::uint32_t chunkNodeId = kWaterChunkNodeBase +
             static_cast<std::uint32_t>(chunkIndex);
-        const std::uint32_t partIndex = static_cast<std::uint32_t>(meshData_.parts.size());
-        meshData_.parts.push_back({
+        const std::uint32_t partIndex = static_cast<std::uint32_t>(document_.mesh.parts.size());
+        document_.mesh.parts.push_back({
             indexOffset + static_cast<std::uint32_t>(chunkMesh.indexOffset),
             static_cast<std::uint32_t>(chunkMesh.indexCount),
             waterMaterialIndex,
@@ -551,12 +552,12 @@ void Renderer::appendWaterToScene(const TerrainMeshData& waterMesh) {
     }
 
     if (!waterNode.children.empty()) {
-        meshData_.additionalNodes.push_back(std::move(waterNode));
+        document_.mesh.additionalNodes.push_back(std::move(waterNode));
     }
 }
 
 void Renderer::appendPlayerToScene() {
-    if (!terrainScene_ || findSceneNodeById(meshData_, kPlayerSceneNodeId) != nullptr) {
+    if (!terrainScene_ || findSceneNodeById(document_.mesh, kPlayerSceneNodeId) != nullptr) {
         return;
     }
 
@@ -567,9 +568,9 @@ void Renderer::appendPlayerToScene() {
     if (capsule.vertices.empty() || capsule.indices.empty()) {
         throw std::runtime_error("player capsule mesh contains no renderable triangles");
     }
-    if (meshData_.vertices.size() > std::numeric_limits<std::uint32_t>::max() -
+    if (document_.mesh.vertices.size() > std::numeric_limits<std::uint32_t>::max() -
             capsule.vertices.size() ||
-        meshData_.indices.size() > std::numeric_limits<std::uint32_t>::max() -
+        document_.mesh.indices.size() > std::numeric_limits<std::uint32_t>::max() -
             capsule.indices.size()) {
         throw std::runtime_error("player capsule exceeds the renderer's 32-bit mesh limits");
     }
@@ -580,19 +581,19 @@ void Renderer::appendPlayerToScene() {
     playerMaterial.roughness = 0.7f;
     playerMaterial.doubleSided = true;
     const std::uint32_t materialIndex = static_cast<std::uint32_t>(
-        meshData_.materials.size()
+        document_.mesh.materials.size()
     );
-    meshData_.materials.push_back(std::move(playerMaterial));
+    document_.mesh.materials.push_back(std::move(playerMaterial));
 
-    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(meshData_.vertices.size());
-    const std::uint32_t indexOffset = static_cast<std::uint32_t>(meshData_.indices.size());
+    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(document_.mesh.vertices.size());
+    const std::uint32_t indexOffset = static_cast<std::uint32_t>(document_.mesh.indices.size());
     for (const Vertex& vertex : capsule.vertices) {
-        meshData_.vertices.push_back(vertex);
-        meshData_.bindPoseVertices.push_back(vertex);
-        meshData_.skinSourceVertices.push_back(vertex);
+        document_.mesh.vertices.push_back(vertex);
+        document_.mesh.bindPoseVertices.push_back(vertex);
+        document_.mesh.skinSourceVertices.push_back(vertex);
     }
     for (const std::uint32_t index : capsule.indices) {
-        meshData_.indices.push_back(index + vertexOffset);
+        document_.mesh.indices.push_back(index + vertexOffset);
     }
 
     ModelNode playerNode;
@@ -601,7 +602,7 @@ void Renderer::appendPlayerToScene() {
     playerNode.objectType = SceneObjectType::Player;
     playerNode.meshCount = 1;
     playerNode.globalTransform = glm::mat4(1.0f);
-    playerNode.meshPartIndices.push_back(static_cast<std::uint32_t>(meshData_.parts.size()));
+    playerNode.meshPartIndices.push_back(static_cast<std::uint32_t>(document_.mesh.parts.size()));
     playerNode.hasBounds = true;
     playerNode.boundsMinimum = glm::vec3(
         -PlayerController::kBotwLinkRadius,
@@ -613,13 +614,13 @@ void Renderer::appendPlayerToScene() {
         PlayerController::kBotwLinkHeight,
         PlayerController::kBotwLinkRadius
     );
-    meshData_.parts.push_back({
+    document_.mesh.parts.push_back({
         indexOffset,
         static_cast<std::uint32_t>(capsule.indices.size()),
         materialIndex,
         kPlayerSceneNodeId
     });
-    meshData_.additionalNodes.push_back(std::move(playerNode));
+    document_.mesh.additionalNodes.push_back(std::move(playerNode));
 }
 
 void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetails) {
@@ -632,8 +633,8 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetai
         material.shaderConfiguration.shader(ShaderStage::Vertex) = kGrassVertexShader;
         material.shaderConfiguration.shader(ShaderStage::Fragment) = "shader_grass.frag";
 
-        const auto index = static_cast<std::uint32_t>(meshData_.materials.size());
-        meshData_.materials.push_back(std::move(material));
+        const auto index = static_cast<std::uint32_t>(document_.mesh.materials.size());
+        document_.mesh.materials.push_back(std::move(material));
         return index;
     };
     const auto grassMaterial = makeMaterial("World Grass", nullptr);
@@ -661,16 +662,16 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetai
         node.nodeId = kGrassLodNodeBase + static_cast<std::uint32_t>(lod);
         node.globalTransform = glm::mat4(1.0f);
         node.meshCount = 1;
-        node.meshPartIndices.push_back(static_cast<std::uint32_t>(meshData_.parts.size()));
+        node.meshPartIndices.push_back(static_cast<std::uint32_t>(document_.mesh.parts.size()));
         // Both decoration modes occupy the same material slot for saved scenes.
         const auto material = isGrassVegetation(lod) ? grassMaterial : flowerMaterial;
         // Each layer has a regular scene part for material/visibility controls.
         // Its instance ranges live outside the shared scene mesh.
-        meshData_.parts.push_back({0, 0, material, node.nodeId});
+        document_.mesh.parts.push_back({0, 0, material, node.nodeId});
         grassNode.children.push_back(std::move(node));
         ++grassNode.meshCount;
     }
-    meshData_.additionalNodes.push_back(std::move(grassNode));
+    document_.mesh.additionalNodes.push_back(std::move(grassNode));
 }
 
 void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) {
@@ -772,10 +773,10 @@ void Renderer::updatePlayerCamera() {
     cameraBasisInitialized_ = false;
 }
 
-const Renderer::SceneModelResource* Renderer::sceneModelResourceForNode(
+const SceneModelResource* Renderer::sceneModelResourceForNode(
     const ModelNode& node
 ) const {
-    for (const SceneModelResource& model : sceneModelResources_) {
+    for (const SceneModelResource& model : document_.models) {
         if (node.nodeId >= model.rootNodeId &&
             node.nodeId - model.rootNodeId < kSceneModelNodeStride) {
             return &model;
@@ -786,10 +787,10 @@ const Renderer::SceneModelResource* Renderer::sceneModelResourceForNode(
 
 void Renderer::clearSceneData(bool rebuildResources) {
     context_->waitIdle();
-    selectedModelNode_ = nullptr;
+    selectedNode_.reset();
     editorSelection_ = EditorSelection::None;
     editorPart_.reset();
-    currentScenePath_.clear();
+    document_.path.clear();
     roadPaint_.clear();
     ochreDirtRatio_ = kDefaultOchreDirtRatio;
     roadIndexRevision_ = 0;
@@ -820,7 +821,7 @@ void Renderer::clearSceneData(bool rebuildResources) {
     postProcessStrength_ = 1.0f;
     postProcessParameter_ = 0.5f;
     postProcessSplitPosition_ = 0.5f;
-    removedSceneNodeIds_.clear();
+    document_.removed.clear();
     sceneNodeTransforms_.clear();
     sceneNodeRenderEnabled_.clear();
     particleSystems_.clear();
@@ -837,7 +838,7 @@ void Renderer::clearSceneData(bool rebuildResources) {
     transitionPlayer_ = {};
     configureHdrComposition();
     particleTextures_.clear();
-    sceneModelResources_.clear();
+    document_.models.clear();
     nextSceneModelInstanceIndex_ = 0;
     initializeEmptyScene();
     selectedModelResourcePath_.clear();
@@ -859,7 +860,7 @@ void Renderer::clearSceneData(bool rebuildResources) {
 }
 
 void Renderer::recalculateSceneBounds() {
-    if (authoredView_.enabled || meshData_.vertices.empty() || meshData_.parts.empty()) {
+    if (authoredView_.enabled || document_.mesh.vertices.empty() || document_.mesh.parts.empty()) {
         modelCenter_ = glm::vec3(0.0f);
         modelScale_ = 1.0f;
         return;
@@ -868,22 +869,22 @@ void Renderer::recalculateSceneBounds() {
     glm::vec3 minimum(std::numeric_limits<float>::max());
     glm::vec3 maximum(std::numeric_limits<float>::lowest());
     bool hasVisibleVertex = false;
-    for (const MeshPart& part : meshData_.parts) {
-        if (removedSceneNodeIds_.contains(part.nodeId)) {
+    for (const MeshPart& part : document_.mesh.parts) {
+        if (document_.removed.contains(part.nodeId)) {
             continue;
         }
         const std::size_t firstIndex = part.firstIndex;
         const std::size_t endIndex = std::min<std::size_t>(
-            meshData_.indices.size(),
+            document_.mesh.indices.size(),
             firstIndex + part.indexCount
         );
         for (std::size_t index = firstIndex; index < endIndex; ++index) {
-            const std::uint32_t vertexIndex = meshData_.indices[index];
-            if (vertexIndex >= meshData_.vertices.size()) {
+            const std::uint32_t vertexIndex = document_.mesh.indices[index];
+            if (vertexIndex >= document_.mesh.vertices.size()) {
                 continue;
             }
-            minimum = glm::min(minimum, meshData_.vertices[vertexIndex].position);
-            maximum = glm::max(maximum, meshData_.vertices[vertexIndex].position);
+            minimum = glm::min(minimum, document_.mesh.vertices[vertexIndex].position);
+            maximum = glm::max(maximum, document_.mesh.vertices[vertexIndex].position);
             hasVisibleVertex = true;
         }
     }
@@ -931,14 +932,14 @@ void Renderer::appendImportedModel(
             throw std::runtime_error("a player model cannot use a scene model root node ID");
         }
         const bool duplicatePlayerModel = std::any_of(
-            sceneModelResources_.begin(),
-            sceneModelResources_.end(),
+            document_.models.begin(),
+            document_.models.end(),
             [](const SceneModelResource& model) {
                 return model.playerModel;
             }
         );
         if (duplicatePlayerModel ||
-            findSceneNodeById(meshData_, kPlayerSceneNodeId) != nullptr) {
+            findSceneNodeById(document_.mesh, kPlayerSceneNodeId) != nullptr) {
             throw std::runtime_error("scene already contains a player model");
         }
         nodeOffset = kPlayerSceneNodeId;
@@ -951,8 +952,8 @@ void Renderer::appendImportedModel(
         modelIndex = (rootNodeId - 1u) / kSceneModelNodeStride;
         nodeOffset = rootNodeId;
         const bool duplicateRoot = std::any_of(
-            sceneModelResources_.begin(),
-            sceneModelResources_.end(),
+            document_.models.begin(),
+            document_.models.end(),
             [rootNodeId](const SceneModelResource& model) {
                 return model.rootNodeId == rootNodeId;
             }
@@ -982,15 +983,15 @@ void Renderer::appendImportedModel(
         );
     }
 
-    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(meshData_.vertices.size());
-    const std::uint32_t indexOffset = static_cast<std::uint32_t>(meshData_.indices.size());
-    const std::uint32_t materialOffset = static_cast<std::uint32_t>(meshData_.materials.size());
+    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(document_.mesh.vertices.size());
+    const std::uint32_t indexOffset = static_cast<std::uint32_t>(document_.mesh.indices.size());
+    const std::uint32_t materialOffset = static_cast<std::uint32_t>(document_.mesh.materials.size());
     const std::uint32_t importedMaterialCount =
         static_cast<std::uint32_t>(importedMesh.materials.size());
-    const std::uint32_t partOffset = static_cast<std::uint32_t>(meshData_.parts.size());
-    const std::uint32_t boneOffset = static_cast<std::uint32_t>(meshData_.skeletonBones.size());
+    const std::uint32_t partOffset = static_cast<std::uint32_t>(document_.mesh.parts.size());
+    const std::uint32_t boneOffset = static_cast<std::uint32_t>(document_.mesh.skeletonBones.size());
     const std::uint32_t animationOffset = static_cast<std::uint32_t>(
-        meshData_.skeletalAnimations.size()
+        document_.mesh.skeletalAnimations.size()
     );
     const auto appendVertex = [boneOffset](Vertex vertex) {
         for (int influenceIndex = 0; influenceIndex < 4; ++influenceIndex) {
@@ -1001,46 +1002,46 @@ void Renderer::appendImportedModel(
         return vertex;
     };
     for (const Vertex& sourceVertex : importedMesh.vertices) {
-        meshData_.vertices.push_back(appendVertex(sourceVertex));
+        document_.mesh.vertices.push_back(appendVertex(sourceVertex));
     }
     if (importedMesh.bindPoseVertices.size() == importedMesh.vertices.size()) {
         for (const Vertex& sourceVertex : importedMesh.bindPoseVertices) {
-            meshData_.bindPoseVertices.push_back(appendVertex(sourceVertex));
+            document_.mesh.bindPoseVertices.push_back(appendVertex(sourceVertex));
         }
     } else {
         for (const Vertex& sourceVertex : importedMesh.vertices) {
-            meshData_.bindPoseVertices.push_back(appendVertex(sourceVertex));
+            document_.mesh.bindPoseVertices.push_back(appendVertex(sourceVertex));
         }
     }
     if (importedMesh.skinSourceVertices.size() == importedMesh.vertices.size()) {
         for (const Vertex& sourceVertex : importedMesh.skinSourceVertices) {
-            meshData_.skinSourceVertices.push_back(appendVertex(sourceVertex));
+            document_.mesh.skinSourceVertices.push_back(appendVertex(sourceVertex));
         }
     } else {
         for (const Vertex& sourceVertex : importedMesh.vertices) {
-            meshData_.skinSourceVertices.push_back(appendVertex(sourceVertex));
+            document_.mesh.skinSourceVertices.push_back(appendVertex(sourceVertex));
         }
     }
     for (const std::uint32_t index : importedMesh.indices) {
-        meshData_.indices.push_back(index + vertexOffset);
+        document_.mesh.indices.push_back(index + vertexOffset);
     }
     for (MaterialData& material : importedMesh.materials) {
-        meshData_.materials.push_back(std::move(material));
+        document_.mesh.materials.push_back(std::move(material));
     }
     for (MeshPart part : importedMesh.parts) {
         part.firstIndex += indexOffset;
         part.materialIndex += materialOffset;
         part.nodeId += nodeOffset;
-        meshData_.parts.push_back(part);
+        document_.mesh.parts.push_back(part);
     }
     for (SkeletonBone bone : importedMesh.skeletonBones) {
         if (bone.nodeId != std::numeric_limits<std::uint32_t>::max()) {
             bone.nodeId += nodeOffset;
         }
-        meshData_.skeletonBones.push_back(std::move(bone));
+        document_.mesh.skeletonBones.push_back(std::move(bone));
     }
-    meshData_.skinnedMeshCount += importedMesh.skinnedMeshCount;
-    meshData_.skinWeightCount += importedMesh.skinWeightCount;
+    document_.mesh.skinnedMeshCount += importedMesh.skinnedMeshCount;
+    document_.mesh.skinWeightCount += importedMesh.skinWeightCount;
     for (SkeletalAnimationClip animation : importedMesh.skeletalAnimations) {
         for (SkeletalAnimationChannel& channel : animation.channels) {
             if (channel.nodeId != std::numeric_limits<std::uint32_t>::max()) {
@@ -1050,7 +1051,7 @@ void Renderer::appendImportedModel(
                 channel.boneIndex += static_cast<std::int32_t>(boneOffset);
             }
         }
-        meshData_.skeletalAnimations.push_back(std::move(animation));
+        document_.mesh.skeletalAnimations.push_back(std::move(animation));
     }
 
     const auto remapNode = [nodeOffset, partOffset, materialOffset](
@@ -1077,11 +1078,11 @@ void Renderer::appendImportedModel(
         instance.vertexStart += vertexOffset;
         instance.boneStart += boneOffset;
         instance.animationStart += animationOffset;
-        meshData_.skeletalAnimationInstances.push_back(std::move(instance));
+        document_.mesh.skeletalAnimationInstances.push_back(std::move(instance));
     }
 
-    if (meshData_.hierarchy.name.empty()) {
-        meshData_.hierarchy.name = "Scene";
+    if (document_.mesh.hierarchy.name.empty()) {
+        document_.mesh.hierarchy.name = "Scene";
     }
     if (playerModel) {
         playerModelResourcePath_ = normalizedPath(path);
@@ -1089,11 +1090,11 @@ void Renderer::appendImportedModel(
         playerModelGroundOffset_ = playerGroundOffset;
         importedMesh.hierarchy.name = "Player (" + path.filename().string() + ")";
         importedMesh.hierarchy.objectType = SceneObjectType::Player;
-        meshData_.additionalNodes.push_back(std::move(importedMesh.hierarchy));
+        document_.mesh.additionalNodes.push_back(std::move(importedMesh.hierarchy));
     } else {
-        meshData_.hierarchy.children.push_back(std::move(importedMesh.hierarchy));
+        document_.mesh.hierarchy.children.push_back(std::move(importedMesh.hierarchy));
     }
-    sceneModelResources_.push_back({
+    document_.models.push_back({
         rootNodeId,
         normalizedPath(path),
         materialOffset,
@@ -1114,7 +1115,7 @@ bool Renderer::createNewEmptyScene() {
         std::filesystem::remove(path, error);
         return false;
     }
-    sceneStatus_ = "Created empty scene " + pathUtf8(currentScenePath_.filename()) + ".";
+    sceneStatus_ = "Created empty scene " + pathUtf8(document_.path.filename()) + ".";
     return true;
 }
 
@@ -1198,7 +1199,7 @@ void Renderer::discoverSceneResources() {
         addScenePath(iterator->path());
         error.clear();
     }
-    addScenePath(currentScenePath_);
+    addScenePath(document_.path);
     std::sort(
         sceneResourcePaths_.begin(),
         sceneResourcePaths_.end(),
@@ -1209,6 +1210,7 @@ void Renderer::discoverSceneResources() {
 }
 
 bool Renderer::saveSceneResource(const std::filesystem::path& path) {
+    if (sceneLoad_ || mode_ != Mode::Scene) return false;
     sceneStatusFailed_ = false;
     sceneStatus_.clear();
     const bool untitled = path.empty();
@@ -1234,22 +1236,22 @@ bool Renderer::saveSceneResource(const std::filesystem::path& path) {
         return false;
     }
 
-    const std::filesystem::path previousScenePath = currentScenePath_;
-    currentScenePath_ = resolvedPath;
-    if (!saveTransformSettings()) {
-        currentScenePath_ = previousScenePath;
+    try {
+        sceneSnapshot(resolvedPath).save(resolvedPath);
+    } catch (const std::exception& failure) {
         if (untitled) std::filesystem::remove(resolvedPath, error);
         sceneStatusFailed_ = true;
-        sceneStatus_ = "Failed to save scene: " + resolvedPath.string();
+        sceneStatus_ = "Failed to save scene: " + resolvedPath.string() + " (" + failure.what() + ")";
         return false;
     }
+    document_.path = resolvedPath;
 
     discoverSceneResources();
     scenePathBuffer_.fill('\0');
-    const std::string pathString = currentScenePath_.string();
+    const std::string pathString = document_.path.string();
     const std::size_t copyCount = std::min(pathString.size(), scenePathBuffer_.size() - 1);
     std::copy_n(pathString.data(), copyCount, scenePathBuffer_.data());
-    sceneStatus_ = "Saved scene " + pathUtf8(currentScenePath_.filename()) + ".";
+    sceneStatus_ = "Saved scene " + pathUtf8(document_.path.filename()) + ".";
     return true;
 }
 
@@ -1303,380 +1305,17 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     }
     const bool isTornadoScene = resolvedScenePath.filename() == "tornado.scene";
 
-    struct ModelResourceReference {
-        std::filesystem::path path;
-        std::optional<std::uint32_t> rootNodeId;
-    };
-    std::vector<ModelResourceReference> modelReferences;
-    std::optional<ForestPatch> forestPatch;
-    std::vector<ForestSpecies> forestSpecies;
-    std::filesystem::path terrainPath;
-    std::filesystem::path placementLayoutPath;
-    std::filesystem::path roadLayoutPath;
-    std::filesystem::path waterPath;
-    std::filesystem::path playerModelPath;
-    std::optional<glm::vec3> playerSpawnPosition;
-    bool sceneHasSun = false;
-    std::optional<bool> sceneHasSkybox;
-    std::string skyboxImage;
-    float grassHeightScale = 1.0f;
-    bool terrainDetails = false;
-    GrassGrowthSettings grassGrowth;
-    bool sceneHasPlayer = true;
-    bool sceneClickToMove = false;
-    float playerMoveSpeedMultiplier = PlayerController::kDefaultMoveSpeedMultiplier;
-    std::optional<float> playerCameraFollowDistance;
-    std::optional<float> playerCameraHeight;
-    RoadPaint savedRoadPaint;
-    std::vector<TerrainRoadPath> savedRoadPaths;
-    float savedOchreDirtRatio = kDefaultOchreDirtRatio;
-    std::ifstream sceneFile(resolvedScenePath);
-    if (!sceneFile.is_open()) {
+    SceneResources source;
+    try {
+        source = SceneResources::read(resolvedScenePath);
+    } catch (const std::exception& failure) {
         sceneStatusFailed_ = true;
-        sceneStatus_ = "Scene file could not be opened: " + resolvedScenePath.string();
+        sceneStatus_ = failure.what();
         co_return false;
     }
-    struct SavedAnimation {
-        std::string clipName;
-        std::uint32_t clipIndex = 0;
-        int enabled = 0, looping = 0, playing = 0;
-        float speed = 1.0f;
-    };
-    std::unordered_map<std::uint32_t, SavedAnimation> savedAnimations;
-    std::unordered_map<std::uint32_t, EnemyPatrol> savedPatrols;
-    std::vector<std::uint32_t> gravityNodeIds;
-    std::string key;
-    while (sceneFile >> key) {
-        if (key == "node_patrol") {
-            std::uint32_t id = 0;
-            int enabled = 0;
-            EnemyPatrol patrol;
-            if (!(sceneFile >> id >> enabled >> patrol.offset.x >> patrol.offset.y >> patrol.speed >>
-                  patrol.wait >> patrol.facingOffsetDegrees >> std::quoted(patrol.walkClip) >> std::quoted(patrol.idleClip)) ||
-                !std::isfinite(patrol.offset.x) || !std::isfinite(patrol.offset.y) ||
-                !std::isfinite(patrol.speed) || !std::isfinite(patrol.wait) || !std::isfinite(patrol.facingOffsetDegrees)) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has invalid patrol settings.";
-                co_return false;
-            }
-            patrol.enabled = enabled != 0;
-            patrol.offset = glm::clamp(patrol.offset, glm::vec2(-500.0f), glm::vec2(500.0f));
-            patrol.speed = std::clamp(patrol.speed, 0.1f, 20.0f);
-            patrol.wait = std::clamp(patrol.wait, 0.0f, 30.0f);
-            patrol.facingOffsetDegrees = std::clamp(patrol.facingOffsetDegrees, -180.0f, 180.0f);
-            savedPatrols.insert_or_assign(id, std::move(patrol));
-        } else if (key == "node_skeletal") {
-            std::uint32_t id = 0;
-            SavedAnimation animation;
-            if (!(sceneFile >> id >> animation.clipIndex >> std::quoted(animation.clipName) >>
-                  animation.enabled >> animation.looping >> animation.playing >> animation.speed) ||
-                !std::isfinite(animation.speed)) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has invalid skeletal playback settings.";
-                co_return false;
-            }
-            savedAnimations.insert_or_assign(id, std::move(animation));
-        } else if (key == "node_gravity") {
-            std::uint32_t id = 0;
-            if (!(sceneFile >> id)) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid gravity node ID.";
-                co_return false;
-            }
-            gravityNodeIds.push_back(id);
-        } else if (key == "model_resource_path") {
-            std::string configuredPath;
-            if (!(sceneFile >> std::quoted(configuredPath))) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid model path.";
-                co_return false;
-            }
-            std::string modelReferenceSuffix;
-            std::getline(sceneFile, modelReferenceSuffix);
-            std::istringstream suffixStream(modelReferenceSuffix);
-            std::uint64_t savedRootNodeId = 0;
-            std::optional<std::uint32_t> rootNodeId;
-            if (suffixStream >> savedRootNodeId) {
-                if (savedRootNodeId == 0 ||
-                    savedRootNodeId > std::numeric_limits<std::uint32_t>::max() ||
-                    (savedRootNodeId - 1) % kSceneModelNodeStride != 0) {
-                    sceneStatusFailed_ = true;
-                    sceneStatus_ = "Scene file has an invalid model root node ID.";
-                    co_return false;
-                }
-                rootNodeId = static_cast<std::uint32_t>(savedRootNodeId);
-            }
-            modelReferences.push_back({std::move(configuredPath), rootNodeId});
-        } else if (key == "forest_patch") {
-            std::string record;
-            std::getline(sceneFile, record);
-            if (const auto comment = record.find('#'); comment != std::string::npos) record.resize(comment);
-            std::istringstream settings(record);
-            ForestPatch patch;
-            if (forestPatch || !(settings >> patch.seed >> patch.treeCount >> patch.nearDistance >> patch.farDistance) ||
-                patch.treeCount == 0 || patch.treeCount > 4096 ||
-                !(patch.nearDistance >= 8.0f && patch.nearDistance < patch.farDistance && patch.farDistance <= 4000.0f)) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has invalid forest patch settings.";
-                co_return false;
-            }
-            if (!(settings >> std::ws).eof()) {
-                ForestPatch::LodSplit split;
-                if (!(settings >> split.lod0Count >> split.splitDistance) || !(settings >> std::ws).eof() ||
-                    split.lod0Count > patch.treeCount ||
-                    !(split.splitDistance > patch.nearDistance && split.splitDistance < patch.farDistance)) {
-                    sceneStatusFailed_ = true;
-                    sceneStatus_ = "Scene file has an invalid forest LOD split.";
-                    co_return false;
-                }
-                patch.lodSplit = split;
-            }
-            forestPatch = patch;
-        } else if (key == "forest_species") {
-            ForestSpecies species;
-            std::string configuredPath;
-            if (forestSpecies.size() >= 12 || !(sceneFile >> std::quoted(configuredPath) >> std::quoted(species.group) >>
-                species.minimumScale >> species.maximumScale >> species.weight) ||
-                configuredPath.empty() || !isBfresPath(configuredPath) || species.group.empty() ||
-                !(species.minimumScale >= 0.1f && species.maximumScale >= species.minimumScale &&
-                    species.maximumScale <= 4.0f && species.weight > 0.0f && species.weight <= 100.0f)) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid SBFRES forest species.";
-                co_return false;
-            }
-            species.model = std::move(configuredPath);
-            forestSpecies.push_back(std::move(species));
-        } else if (key == "terrain_resource") {
-            std::string configuredPath;
-            if (!(sceneFile >> std::quoted(configuredPath))) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid terrain path.";
-                co_return false;
-            }
-            terrainPath = std::move(configuredPath);
-        } else if (key == "scene_placements") {
-            std::string record;
-            std::getline(sceneFile, record);
-            std::istringstream data(record);
-            std::string configuredPath, extra;
-            if (!placementLayoutPath.empty() || !(data >> std::quoted(configuredPath)) ||
-                configuredPath.empty() || data >> extra) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid placement layout reference.";
-                co_return false;
-            }
-            placementLayoutPath = std::filesystem::path(std::u8string(configuredPath.begin(), configuredPath.end()));
-        } else if (key == "terrain_road_layout") {
-            std::string record;
-            std::getline(sceneFile, record);
-            std::istringstream data(record);
-            std::string configuredPath, extra;
-            if (!roadLayoutPath.empty() || !(data >> std::quoted(configuredPath)) ||
-                configuredPath.empty() || data >> extra) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid terrain road layout reference.";
-                co_return false;
-            }
-            roadLayoutPath = std::move(configuredPath);
-        } else if (key == "terrain_road_path") {
-            TerrainRoadPath path;
-            std::size_t count = 0;
-            std::string record;
-            std::getline(sceneFile, record);
-            std::istringstream data(record);
-            bool valid = (data >> path.width >> count) && std::isfinite(path.width) &&
-                path.width >= 0.5f && path.width <= 24.0f &&
-                count >= 2 && count <= 256 && savedRoadPaths.size() < 64;
-            float length = 0.0f;
-            for (std::size_t i = 0; valid && i < count; ++i) {
-                glm::vec2 point{};
-                valid = (data >> point.x >> point.y) && std::isfinite(point.x) &&
-                    std::isfinite(point.y) && std::abs(point.x) <= 10000.0f && std::abs(point.y) <= 10000.0f;
-                if (valid && !path.points.empty()) {
-                    const float span = glm::length(point - path.points.back());
-                    length += span;
-                    valid = span >= 0.05f && length <= 2000.0f;
-                }
-                if (valid) path.points.push_back(point);
-            }
-            std::string extra;
-            if (!valid || data >> extra) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid terrain road path.";
-                co_return false;
-            }
-            savedRoadPaths.push_back(std::move(path));
-        } else if (key == "terrain_road") {
-            if (!savedRoadPaint.readStroke(sceneFile)) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid terrain road stroke.";
-                co_return false;
-            }
-        } else if (key == "terrain_road_ochre_ratio") {
-            if (!(sceneFile >> savedOchreDirtRatio) || !std::isfinite(savedOchreDirtRatio) ||
-                savedOchreDirtRatio < 0.0f || savedOchreDirtRatio > 1.0f) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid ochre dirt ratio.";
-                co_return false;
-            }
-        } else if (key == "water_resource") {
-            std::string configuredPath;
-            if (!(sceneFile >> std::quoted(configuredPath))) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid water path.";
-                co_return false;
-            }
-            waterPath = std::move(configuredPath);
-        } else if (key == "player_model_resource") {
-            std::string configuredPath;
-            if (!(sceneFile >> std::quoted(configuredPath)) || configuredPath.empty()) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid player model path.";
-                co_return false;
-            }
-            playerModelPath = std::move(configuredPath);
-        } else if (key == "player_present") {
-            int present = 1;
-            if (!(sceneFile >> present) || (present != 0 && present != 1)) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid player state.";
-                co_return false;
-            }
-            sceneHasPlayer = present != 0;
-        } else if (key == "player_click_to_move") {
-            int enabled = 0;
-            if (!(sceneFile >> enabled) || (enabled != 0 && enabled != 1)) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid player movement setting.";
-                co_return false;
-            }
-            sceneClickToMove = enabled != 0;
-        } else if (key == "player_move_speed_multiplier") {
-            if (!(sceneFile >> playerMoveSpeedMultiplier) || !std::isfinite(playerMoveSpeedMultiplier) ||
-                playerMoveSpeedMultiplier < PlayerController::kMinMoveSpeedMultiplier ||
-                playerMoveSpeedMultiplier > PlayerController::kMaxMoveSpeedMultiplier) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid player move speed multiplier.";
-                co_return false;
-            }
-        } else if (key == "player_camera_follow_distance") {
-            float distance = 0.0f;
-            if (!(sceneFile >> distance) || !std::isfinite(distance) ||
-                distance < PlayerController::kMinCameraFollowDistance ||
-                distance > PlayerController::kMaxCameraFollowDistance) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid player camera follow distance.";
-                co_return false;
-            }
-            playerCameraFollowDistance = distance;
-        } else if (key == "player_camera_height") {
-            float height = 0.0f;
-            if (!(sceneFile >> height) || !std::isfinite(height) ||
-                height < PlayerController::kMinCameraHeight || height > PlayerController::kMaxCameraHeight) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid player camera height.";
-                co_return false;
-            }
-            playerCameraHeight = height;
-        } else if (key == "player_spawn_position") {
-            glm::vec3 configuredPosition(0.0f);
-            if (!(sceneFile >> configuredPosition.x >> configuredPosition.y >> configuredPosition.z) ||
-                !std::isfinite(configuredPosition.x) ||
-                !std::isfinite(configuredPosition.y) ||
-                !std::isfinite(configuredPosition.z)) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid player spawn position.";
-                co_return false;
-            }
-            playerSpawnPosition = configuredPosition;
-        } else if (key == "skybox") {
-            int enabled = 0;
-            if (!(sceneFile >> enabled >> std::quoted(skyboxImage)) ||
-                (enabled != 0 && enabled != 1)) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has invalid skybox settings.";
-                co_return false;
-            }
-            sceneHasSkybox = enabled != 0;
-        } else if (key == "grass_settings") {
-            std::string legacyGroundImage;
-            if (!(sceneFile >> grassHeightScale >> std::quoted(legacyGroundImage)) ||
-                !std::isfinite(grassHeightScale) || grassHeightScale < 0.25f ||
-                grassHeightScale > 3.0f) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has invalid grass settings.";
-                co_return false;
-            }
-        } else if (key == "terrain_details") {
-            int enabled = 0;
-            if (!(sceneFile >> enabled) || (enabled != 0 && enabled != 1)) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has invalid terrain detail settings.";
-                co_return false;
-            }
-            terrainDetails = enabled != 0;
-        } else if (key == "grass_growth") {
-            if (!(sceneFile >> grassGrowth.minimumTilt >> grassGrowth.maximumTilt >> grassGrowth.noiseSize) ||
-                !std::isfinite(grassGrowth.minimumTilt) || !std::isfinite(grassGrowth.maximumTilt) ||
-                !std::isfinite(grassGrowth.noiseSize) || grassGrowth.minimumTilt < 0.0f ||
-                grassGrowth.maximumTilt > GrassGrowthSettings::kMaxTilt ||
-                grassGrowth.minimumTilt > grassGrowth.maximumTilt ||
-                grassGrowth.noiseSize < GrassGrowthSettings::kMinNoiseSize ||
-                grassGrowth.noiseSize > GrassGrowthSettings::kMaxNoiseSize) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has invalid grass growth settings.";
-                co_return false;
-            }
-        } else if (key == "grass_blade_width") {
-            if (!(sceneFile >> grassGrowth.minimumBladeWidth >> grassGrowth.maximumBladeWidth) ||
-                !std::isfinite(grassGrowth.minimumBladeWidth) || !std::isfinite(grassGrowth.maximumBladeWidth) ||
-                grassGrowth.minimumBladeWidth < GrassGrowthSettings::kMinBladeWidth ||
-                grassGrowth.maximumBladeWidth > GrassGrowthSettings::kMaxBladeWidth ||
-                grassGrowth.minimumBladeWidth > grassGrowth.maximumBladeWidth) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has invalid grass blade widths.";
-                co_return false;
-            }
-        } else if (key == "sun_present") {
-            int present = 0;
-            if (!(sceneFile >> present) || (present != 0 && present != 1)) {
-                sceneStatusFailed_ = true;
-                sceneStatus_ = "Scene file has an invalid sun state.";
-                co_return false;
-            }
-            sceneHasSun = present != 0;
-        } else {
-            std::string ignoredLine;
-            std::getline(sceneFile, ignoredLine);
-        }
-    }
-
-    // Ignore old unnumbered model references from the standalone VFX preview.
-    // Saved editor instances have stable root IDs and still belong to the scene.
-    if (isTornadoScene) {
-        std::erase_if(modelReferences, [](const auto& model) { return !model.rootNodeId; });
-        terrainPath.clear();
-        roadLayoutPath.clear();
-        waterPath.clear();
-        playerModelPath.clear();
-        playerSpawnPosition.reset();
-        sceneHasPlayer = false;
-        sceneHasSun = false;
-    }
-
     sceneResourceWarnings_.clear();
-    enum class AssetType { File, Directory, FileOrDirectory };
     const auto resolveSceneAsset = [&](const std::filesystem::path& asset, AssetType type = AssetType::File) {
-        if (!asset.is_relative() || asset.empty()) return normalizedPath(asset);
-        const auto relative = normalizedPath(resolvedScenePath.parent_path() / asset);
-        const auto exists = [&](const std::filesystem::path& candidate) {
-            return (type != AssetType::File && std::filesystem::is_directory(candidate, error)) ||
-                (type != AssetType::Directory && std::filesystem::is_regular_file(candidate, error));
-        };
-        if (exists(relative)) return relative;
-        // Older scenes can also contain paths relative to the working directory.
-        const auto workingPath = normalizedPath(asset);
-        return exists(workingPath) ? workingPath : relative;
+        return resolveScenePath(resolvedScenePath, asset, type);
     };
     const auto warnResource = [&](std::string_view label, const std::filesystem::path& asset,
                                   std::string_view detail = "file not found") {
@@ -1689,24 +1328,24 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         }
     };
 
-    terrainPath = resolveSceneAsset(terrainPath, AssetType::Directory);
-    const bool terrainReferenced = !terrainPath.empty();
-    roadLayoutPath = resolveSceneAsset(roadLayoutPath, AssetType::FileOrDirectory);
+    source.terrainPath = resolveSceneAsset(source.terrainPath, AssetType::Directory);
+    const bool terrainReferenced = !source.terrainPath.empty();
+    source.roadLayoutPath = resolveSceneAsset(source.roadLayoutPath, AssetType::FileOrDirectory);
     bool waterSkipped = false;
-    if (!waterPath.empty()) {
-        waterPath = resolveSceneAsset(waterPath, AssetType::Directory);
-        if (!std::filesystem::is_directory(waterPath, error)) {
-            warnResource("Water", waterPath, "directory not found");
-            waterPath.clear();
+    if (!source.waterPath.empty()) {
+        source.waterPath = resolveSceneAsset(source.waterPath, AssetType::Directory);
+        if (!std::filesystem::is_directory(source.waterPath, error)) {
+            warnResource("Water", source.waterPath, "directory not found");
+            source.waterPath.clear();
             waterSkipped = true;
         }
-    } else if (terrainReferenced && std::filesystem::is_directory(terrainPath / "terrain_water", error)) {
-        waterPath = terrainPath / "terrain_water";
+    } else if (terrainReferenced && std::filesystem::is_directory(source.terrainPath / "terrain_water", error)) {
+        source.waterPath = source.terrainPath / "terrain_water";
     }
 
-    for (auto& model : modelReferences) model.path = resolveSceneAsset(model.path);
-    for (auto& species : forestSpecies) species.model = resolveSceneAsset(species.model);
-    playerModelPath = resolveSceneAsset(playerModelPath);
+    for (auto& model : source.modelReferences) model.path = resolveSceneAsset(model.path);
+    for (auto& species : source.forestSpecies) species.model = resolveSceneAsset(species.model);
+    source.playerModelPath = resolveSceneAsset(source.playerModelPath);
     std::vector<std::filesystem::path> modelsToPrepare;
     if (incremental) {
         const auto enqueueModel = [&](const std::filesystem::path& modelPath) {
@@ -1716,8 +1355,8 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 modelsToPrepare.push_back(modelPath);
             }
         };
-        for (const auto& model : modelReferences) enqueueModel(model.path);
-        if (sceneHasPlayer && terrainReferenced) enqueueModel(playerModelPath);
+        for (const auto& model : source.modelReferences) enqueueModel(model.path);
+        if (source.sceneHasPlayer && terrainReferenced) enqueueModel(source.playerModelPath);
     }
 
     struct PreparedAssets {
@@ -1737,9 +1376,10 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     };
     std::atomic<int> preparationProgress{4};
     const auto* cancelled = incremental ? &sceneLoadCancelled_ : nullptr;
-    const auto inlineRoadPathCount = savedRoadPaths.size();
-    auto prepare = [terrainPath, roadLayoutPath, waterPath, terrainDetails, models = std::move(modelsToPrepare),
-                    paths = std::move(savedRoadPaths), &preparationProgress, cancelled]() mutable {
+    const auto inlineRoadPathCount = source.savedRoadPaths.size();
+    auto prepare = [terrainPath = source.terrainPath, roadLayoutPath = source.roadLayoutPath,
+                    waterPath = source.waterPath, terrainDetails = source.terrainDetails, models = std::move(modelsToPrepare),
+                    paths = std::move(source.savedRoadPaths), &preparationProgress, cancelled]() mutable {
         const auto stopping = [cancelled] {
             return cancelled && cancelled->load(std::memory_order_relaxed);
         };
@@ -1833,12 +1473,12 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     } else {
         assets = prepare();
     }
-    if (!assets.terrainError.empty()) warnResource("Terrain", terrainPath, assets.terrainError);
-    if (!assets.roadLayoutError.empty()) warnResource("Road layout", roadLayoutPath, assets.roadLayoutError);
+    if (!assets.terrainError.empty()) warnResource("Terrain", source.terrainPath, assets.terrainError);
+    if (!assets.roadLayoutError.empty()) warnResource("Road layout", source.roadLayoutPath, assets.roadLayoutError);
     if (!assets.terrainMaterialError.empty()) {
-        warnResource("Terrain material library", terrainPath, assets.terrainMaterialError);
+        warnResource("Terrain material library", source.terrainPath, assets.terrainMaterialError);
     }
-    if (!assets.grassError.empty()) warnResource("Terrain grass resources", terrainPath / "source", assets.grassError);
+    if (!assets.grassError.empty()) warnResource("Terrain grass resources", source.terrainPath / "source", assets.grassError);
     for (auto& [modelPath, entry] : assets.models) {
         if (entry.mesh) discoverModelTextureResources(modelPath, entry);
         modelResourceCache_.try_emplace(modelPath, std::move(entry));
@@ -1862,7 +1502,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 terrainMaterialMaps_ = std::move(maps);
                 terrainRoadMaterialLayers_ = images.roadMaterialLayers;
             } catch (const std::exception& error) {
-                warnResource("Terrain material textures", terrainPath, error.what());
+                warnResource("Terrain material textures", source.terrainPath, error.what());
             }
         }
         if (terrainMaterialMaps_ && !images.macroAlbedo.rgba.empty()) {
@@ -1873,7 +1513,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 std::cerr << "Terrain macro albedo: " << images.macroAlbedo.width
                           << 'x' << images.macroAlbedo.height << '\n';
             } catch (const std::exception& error) {
-                warnResource("Terrain macro albedo", terrainPath, error.what());
+                warnResource("Terrain macro albedo", source.terrainPath, error.what());
             }
         }
         if (terrainMacroAlbedo_ && !images.rockCoverage.rgba.empty()) {
@@ -1882,22 +1522,22 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 terrainRockCoverage_ = std::make_unique<Texture>(*context_, images.rockCoverage, false,
                     TextureColorSpace::Linear, clamp, clamp);
             } catch (const std::exception& error) {
-                warnResource("Terrain rock coverage", terrainPath, error.what());
+                warnResource("Terrain rock coverage", source.terrainPath, error.what());
             }
         }
         std::cerr << "Terrain material maps: " << assets.terrain->materialTileCount() << " valid, "
                   << (terrainMaterialMaps_ ? images.maps.layers : 0) << " renderable\n";
     }
-    playerSpawnPosition_ = playerSpawnPosition;
-    playerClickToMove_ = sceneClickToMove;
+    playerSpawnPosition_ = source.playerSpawnPosition;
+    playerClickToMove_ = source.sceneClickToMove;
     const auto assemble = [&] {
         std::size_t firstUnmappedMaterial = std::numeric_limits<std::size_t>::max();
         const auto markMissingMaterialSlots = [&] {
             // Saved material overrides use positional indices. The slots owned by
             // a missing resource cannot be reconstructed from its path alone.
-            firstUnmappedMaterial = std::min(firstUnmappedMaterial, meshData_.materials.size());
+            firstUnmappedMaterial = std::min(firstUnmappedMaterial, document_.mesh.materials.size());
         };
-        for (const auto& modelReference : modelReferences) {
+        for (const auto& modelReference : source.modelReferences) {
             const auto& modelPath = modelReference.path;
             if (!std::filesystem::is_regular_file(modelPath, error)) {
                 warnResource("Model", modelPath);
@@ -1918,9 +1558,9 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
             }
         }
 
-        const bool playerModelMissing = !playerModelPath.empty() &&
-            !std::filesystem::is_regular_file(playerModelPath, error);
-        if (playerModelMissing) warnResource("Player model", playerModelPath);
+        const bool playerModelMissing = !source.playerModelPath.empty() &&
+            !std::filesystem::is_regular_file(source.playerModelPath, error);
+        if (playerModelMissing) warnResource("Player model", source.playerModelPath);
         if (terrainReferenced && !assets.terrain) markMissingMaterialSlots();
 
         if (assets.terrain) {
@@ -1936,40 +1576,40 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 assets.waterMesh = {};
                 terrainScene_ = std::move(assets.terrain);
                 if (!terrainScene_->hasRoadMesh()) {
-                    roadPaint_ = std::move(savedRoadPaint);
-                    ochreDirtRatio_ = savedOchreDirtRatio;
+                    roadPaint_ = std::move(source.savedRoadPaint);
+                    ochreDirtRatio_ = source.savedOchreDirtRatio;
                 }
-                terrainResourcePath_ = terrainPath;
-                roadLayoutPath_ = roadLayoutPath;
+                terrainResourcePath_ = source.terrainPath;
+                roadLayoutPath_ = source.roadLayoutPath;
                 inlineRoadPathCount_ = inlineRoadPathCount;
                 if (terrainScene_->hasRoadMesh()) {
                     std::cerr << "Loaded " << terrainScene_->roadPaths().size() << " road centerlines, "
                               << assets.roadMesh.indices.size() / 3 << " road triangles\n";
                 }
-                waterResourcePath_ = waterPath;
-                if (sceneHasPlayer) {
+                waterResourcePath_ = source.waterPath;
+                if (source.sceneHasPlayer) {
 #ifdef VULKCORE_OHOS
                     constexpr bool useClickToMove = false;
 #else
                     const bool useClickToMove = playerClickToMove_;
 #endif
                     playerController_.reset(*terrainScene_, *physicsWorld_, playerSpawnPosition_, useClickToMove);
-                    playerController_.setMoveSpeedMultiplier(playerMoveSpeedMultiplier);
-                    if (playerCameraFollowDistance) {
-                        playerController_.setCameraFollowDistance(*playerCameraFollowDistance);
+                    playerController_.setMoveSpeedMultiplier(source.playerMoveSpeedMultiplier);
+                    if (source.playerCameraFollowDistance) {
+                        playerController_.setCameraFollowDistance(*source.playerCameraFollowDistance);
                     }
-                    if (playerCameraHeight) {
-                        playerController_.setCameraHeight(*playerCameraHeight);
+                    if (source.playerCameraHeight) {
+                        playerController_.setCameraHeight(*source.playerCameraHeight);
                     }
-                    if (playerModelPath.empty()) {
+                    if (source.playerModelPath.empty()) {
                         appendPlayerToScene();
                     } else if (playerModelMissing) {
                         markMissingMaterialSlots();
-                    } else if (!importModelResource(playerModelPath, std::nullopt, true, false)) {
-                        warnResource("Player model", playerModelPath, resourceImportStatus_);
+                    } else if (!importModelResource(source.playerModelPath, std::nullopt, true, false)) {
+                        warnResource("Player model", source.playerModelPath, resourceImportStatus_);
                         markMissingMaterialSlots();
                     }
-                    appendGrassToScene(*terrainScene_, terrainDetails);
+                    appendGrassToScene(*terrainScene_, source.terrainDetails);
                 }
                 std::cerr << "Loaded BOTW terrain: " << terrainScene_->tileCount()
                           << " tiles in " << terrainScene_->chunks().size()
@@ -1982,16 +1622,16 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         }
 
         recalculateSceneBounds();
-        if (sceneHasSun) createSunMesh();
-        if (terrainScene_ && !sceneHasPlayer) {
+        if (source.sceneHasSun) createSunMesh();
+        if (terrainScene_ && !source.sceneHasPlayer) {
             // Keep the authored material indices for terrain-only scenes.
-            appendGrassToScene(*terrainScene_, terrainDetails);
+            appendGrassToScene(*terrainScene_, source.terrainDetails);
         }
         appendRoadToScene(assets.roadMesh);
         assets.roadMesh = {};
-        if (terrainScene_ && playerController_.active() && forestPatch) {
-            forestPatch_ = forestPatch;
-            forestSpecies_ = std::move(forestSpecies);
+        if (terrainScene_ && playerController_.active() && source.forestPatch) {
+            forestPatch_ = source.forestPatch;
+            forestSpecies_ = std::move(source.forestSpecies);
             buildForest(*terrainScene_);
         }
         return firstUnmappedMaterial;
@@ -2014,7 +1654,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         co_return false;
     }
     if (!assets.waterTextureError.empty()) {
-        warnResource("Terrain water textures", terrainPath / "source", assets.waterTextureError);
+        warnResource("Terrain water textures", source.terrainPath / "source", assets.waterTextureError);
     }
     if (assets.waterTextures) {
         try {
@@ -2026,11 +1666,11 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
             terrainWaterPalette_ = std::move(palette);
             terrainWaterWaves_ = std::move(waves);
         } catch (const std::exception& error) {
-            warnResource("Terrain water textures", terrainPath / "source", error.what());
+            warnResource("Terrain water textures", source.terrainPath / "source", error.what());
         }
         assets.waterTextures.reset();
     }
-    if (terrainDetails) {
+    if (source.terrainDetails) {
         grassCoverage_.setTerrainDetails({});
         if (assets.terrainMaterials) {
             grassCoverage_.setDetailSurfaceMaterials(assets.terrainMaterials->detailMaterials);
@@ -2038,7 +1678,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     }
     if (assets.grass) {
         if (!assets.grass->detailWarning.empty()) {
-            warnResource("Terrain detail textures", terrainPath / "source", assets.grass->detailWarning);
+            warnResource("Terrain detail textures", source.terrainPath / "source", assets.grass->detailWarning);
         }
         try {
             auto upload = uploadTerrainGrass(std::move(*assets.grass));
@@ -2046,21 +1686,17 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 if (incremental) co_yield 69 + upload.progress();
             }
         } catch (const std::exception& error) {
-            warnResource("Terrain grass resources", terrainPath / "source", error.what());
+            warnResource("Terrain grass resources", source.terrainPath / "source", error.what());
         }
     }
     if (incremental) co_yield 75;
 
-    currentScenePath_ = resolvedScenePath;
-    skyboxEnabled_ = sceneHasSkybox.value_or(resolvedScenePath.filename() == "game.scene");
-    grassHeightScale_ = grassHeightScale;
-    terrainDetailsEnabled_ = terrainDetails;
-    grassGrowth_ = grassGrowth;
-    const auto sceneImagePath = [&](const std::string& image) {
-        return image.empty() ? std::filesystem::path{} :
-            normalizedPath(resolvedScenePath.parent_path() / std::filesystem::path(std::u8string(image.begin(), image.end())));
-    };
-    skyboxTexturePath_ = sceneImagePath(skyboxImage);
+    document_.path = resolvedScenePath;
+    skyboxEnabled_ = source.sceneHasSkybox.value_or(resolvedScenePath.filename() == "game.scene");
+    grassHeightScale_ = source.grassHeightScale;
+    terrainDetailsEnabled_ = source.terrainDetails;
+    grassGrowth_ = source.grassGrowth;
+    skyboxTexturePath_ = resolveScenePath(resolvedScenePath, std::u8string(source.skyboxImage.begin(), source.skyboxImage.end()));
     if (skyboxEnabled_) {
         createSkyboxTexture();
         if (!skyboxTexturePath_.empty() && !skyboxTexture_) {
@@ -2070,20 +1706,20 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         skyboxTexture_.reset();
     }
     if (incremental) co_yield 77;
-    loadTransformSettings(firstUnmappedMaterial);
-    if (!placementLayoutPath.empty()) {
-        placementLayoutPath = resolveSceneAsset(placementLayoutPath);
+    applySceneSettings(source.settingsLines, firstUnmappedMaterial);
+    if (!source.placementLayoutPath.empty()) {
+        source.placementLayoutPath = resolveSceneAsset(source.placementLayoutPath);
         try {
-            loadPlacementLayout(placementLayoutPath);
+            loadPlacementLayout(source.placementLayoutPath);
         } catch (const std::exception& failure) {
-            warnResource("Scene placements", placementLayoutPath, failure.what());
+            warnResource("Scene placements", source.placementLayoutPath, failure.what());
             refreshPlacementInstances();
         }
     } else if (terrainDetailsEnabled_) {
         refreshPlacementInstances();
     }
     if (incremental) co_yield 79;
-    for (auto& material : meshData_.materials) {
+    for (auto& material : document_.mesh.materials) {
         bool shaderMissing = false;
         for (const auto& shaderName : material.shaderConfiguration.shaderNames) {
             if (shaderName.empty()) continue;
@@ -2098,23 +1734,23 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
             material.shaderConfiguration = {};
         }
     }
-    for (const auto& resource : sceneModelResources_) {
-        if (!resource.playerModel && std::find(gravityNodeIds.begin(), gravityNodeIds.end(),
-            resource.rootNodeId) != gravityNodeIds.end()) {
+    for (const auto& resource : document_.models) {
+        if (!resource.playerModel && std::find(source.gravityNodeIds.begin(), source.gravityNodeIds.end(),
+            resource.rootNodeId) != source.gravityNodeIds.end()) {
             modelGravity_.try_emplace(resource.rootNodeId);
         }
         if (!resource.playerModel) {
-            if (auto patrol = savedPatrols.find(resource.rootNodeId); patrol != savedPatrols.end()) {
+            if (auto patrol = source.savedPatrols.find(resource.rootNodeId); patrol != source.savedPatrols.end()) {
                 enemyPatrols_.emplace(resource.rootNodeId, std::move(patrol->second));
             }
         }
-        const auto saved = savedAnimations.find(resource.rootNodeId);
-        if (saved == savedAnimations.end()) continue;
+        const auto saved = source.savedAnimations.find(resource.rootNodeId);
+        if (saved == source.savedAnimations.end()) continue;
         if (auto* animation = sceneAnimation(resource.rootNodeId)) {
             const auto& settings = saved->second;
             const auto index = std::min(settings.clipIndex, animation->animationCount - 1);
-            animation->activeClip = meshData_.skeletalAnimations[animation->animationStart + index].name == settings.clipName
-                ? index : findAnimationClip(meshData_, *animation, settings.clipName).value_or(index);
+            animation->activeClip = document_.mesh.skeletalAnimations[animation->animationStart + index].name == settings.clipName
+                ? index : findAnimationClip(document_.mesh, *animation, settings.clipName).value_or(index);
             animation->enabled = settings.enabled != 0;
             animation->looping = settings.looping != 0;
             animation->playing = settings.playing != 0;
@@ -2180,17 +1816,17 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
             warnResource(label, texturePath);
         }
     };
-    for (const auto& material : meshData_.materials) {
+    for (const auto& material : document_.mesh.materials) {
         checkTexture("Base color texture", material.texturePath, material.embeddedTexture);
         checkTexture("Normal texture", material.normalTexturePath, material.embeddedNormalTexture);
         checkTexture("Specular texture", material.specularTexturePath, material.embeddedSpecularTexture);
     }
     discoverSceneResources();
     scenePathBuffer_.fill('\0');
-    const std::string pathString = currentScenePath_.string();
+    const std::string pathString = document_.path.string();
     const std::size_t copyCount = std::min(pathString.size(), scenePathBuffer_.size() - 1);
     std::copy_n(pathString.data(), copyCount, scenePathBuffer_.data());
-    selectedModelNode_ = nullptr;
+    selectedNode_.reset();
     selectedResourceType_ = ResourceSelectionType::Model;
     selectedResourceMaterialIndex_ = -1;
     updateBoundingBoxVertices();
@@ -2202,15 +1838,15 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     lastFrameElapsedSeconds_ = std::chrono::duration<float>(
         std::chrono::steady_clock::now() - startTime_
     ).count();
-    sceneStatus_ = "Loaded scene " + pathUtf8(currentScenePath_.filename()) + ".";
+    sceneStatus_ = "Loaded scene " + pathUtf8(document_.path.filename()) + ".";
     co_return true;
 }
 
 void Renderer::loadResourceSettings() {
     // Models are scene content now. Start with a blank scene instead of
     // implicitly importing the compile-time demo model or legacy ini entry.
-    sceneModelResources_.clear();
-    currentScenePath_.clear();
+    document_.models.clear();
+    document_.path.clear();
     sceneStatus_.clear();
     sceneStatusFailed_ = false;
 
@@ -2218,722 +1854,82 @@ void Renderer::loadResourceSettings() {
     scenePathBuffer_.fill('\0');
 }
 
-void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
-    if (currentScenePath_.empty()) {
+void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::size_t firstUnmappedMaterial) {
+    SceneSettings parsed;
+    parsed.cameraPosition = cameraPosition_;
+    parsed.ambientLightColor = ambientLightColor_;
+    parsed.ambientLightIntensity = ambientLightIntensity_;
+    parsed.sunLightDirection = sunLightDirection_;
+    parsed.sunLightColor = sunLightColor_;
+    parsed.sunLightIntensity = sunLightIntensity_;
+    parsed.postProcessEffect = postProcessEffect_;
+    parsed.postProcessStrength = postProcessStrength_;
+    parsed.postProcessParameter = postProcessParameter_;
+    parsed.postProcessSplitPosition = postProcessSplitPosition_;
+    parsed.postProcessSplitView = postProcessSplitView_;
+    if (!parsed.parse(lines, document_.path)) {
+        sceneResourceWarnings_.push_back("Invalid transform settings in " + document_.path.string());
+        std::cerr << "warning: " << sceneResourceWarnings_.back() << '\n';
         return;
     }
-
-    const std::filesystem::path configPath(currentScenePath_);
-    std::ifstream file(configPath);
-    if (!file.is_open()) {
-        return;
-    }
-
-    const auto resolveResourcePath = [&configPath](const std::string& value) {
-        std::filesystem::path resourcePath(value);
-        if (!resourcePath.empty() && resourcePath.is_relative()) {
-            resourcePath = configPath.parent_path() / resourcePath;
-        }
-        return normalizedPath(resourcePath);
-    };
-
-    removedSceneNodeIds_.clear();
-
-    glm::vec3 legacyTranslation(0.0f);
-    glm::vec3 legacyRotationDegrees(0.0f);
-    float legacyScaleFactor = 1.0f;
-    bool hasLegacyTransformSettings = false;
-    glm::vec3 cameraPosition = cameraPosition_;
-    glm::vec3 ambientLightColor = ambientLightColor_;
-    float ambientLightIntensity = ambientLightIntensity_;
-    glm::vec3 sunLightDirection = sunLightDirection_;
-    glm::vec3 sunLightColor = sunLightColor_;
-    float sunLightIntensity = sunLightIntensity_;
-    std::uint32_t postProcessEffect = postProcessEffect_;
-    float postProcessStrength = postProcessStrength_;
-    float postProcessParameter = postProcessParameter_;
-    float postProcessSplitPosition = postProcessSplitPosition_;
-    int postProcessSplitView = postProcessSplitView_ ? 1 : 0;
-    struct PendingNodeAnimation {
-        std::uint32_t nodeId = 0;
-        bool enabled = false;
-        glm::vec3 initialDegrees{0.0f};
-        glm::vec3 speedDegrees{0.0f};
-    };
-    struct PendingNodeTransform {
-        std::uint32_t nodeId = 0;
-        glm::vec3 translation{0.0f};
-        glm::vec3 rotationDegrees{0.0f};
-        float scaleFactor = 1.0f;
-    };
-    struct PendingNodeRender {
-        std::uint32_t nodeId = 0;
-        bool enabled = true;
-    };
-    struct PendingRemovedNode {
-        std::uint32_t nodeId = 0;
-    };
-    struct PendingNodeShaders {
-        std::uint32_t nodeId = 0;
-        ShaderConfiguration configuration;
-    };
-    struct PendingNodeWater {
-        std::uint32_t nodeId = 0;
-        WaterShaderSettings settings;
-    };
-    struct PendingMaterial {
-        std::uint32_t materialIndex = 0;
-        MaterialData material;
-        bool keepEmbeddedBaseColor = false;
-    };
-    struct PendingMaterialTextures {
-        std::uint32_t materialIndex = 0;
-        std::filesystem::path normalTexturePath;
-        std::filesystem::path specularTexturePath;
-    };
-    struct PendingNodeMaterial {
-        std::uint32_t nodeId = 0;
-        std::int32_t materialIndex = -1;
-    };
-    struct PendingParticleSystem {
-        std::uint32_t nodeId = 0;
-        ParticleSystemSettings settings;
-    };
-    std::vector<PendingNodeAnimation> pendingNodeAnimations;
-    std::vector<PendingNodeTransform> pendingNodeTransforms;
-    std::vector<PendingNodeRender> pendingNodeRenderSettings;
-    std::vector<PendingRemovedNode> pendingRemovedNodes;
-    std::vector<PendingNodeShaders> pendingNodeShaders;
-    std::vector<PendingNodeWater> pendingNodeWater;
-    std::vector<PendingMaterial> pendingMaterials;
-    std::vector<PendingMaterialTextures> pendingMaterialTextures;
-    struct MaterialEffect {
-        std::uint32_t index;
-        MaterialData settings;
-    };
-    std::vector<MaterialEffect> materialEffects;
-    HdrSettings hdr;
-    DistanceFogSettings fog;
-    const auto validFogColor = [](const glm::vec3& color) {
-        return glm::all(glm::greaterThanEqual(color, glm::vec3(0.0f))) &&
-            glm::all(glm::lessThanEqual(color, glm::vec3(1.0f)));
-    };
-    AuthoredView authored;
-    std::optional<EffectCamera> effectCamera;
-    glm::vec3 effectCameraTarget{0.0f};
-    TransitionSettings transition;
-    std::vector<PendingNodeMaterial> pendingNodeMaterials;
-    std::vector<PendingParticleSystem> pendingParticleSystems;
-    struct PendingRealtimeEffect {
-        std::uint32_t id{};
-        std::string path;
-        bool autoPlay{}, loop{};
-        std::optional<std::size_t> skillIndex;
-        PlayerSkillEffect skill;
-    };
-    std::vector<PendingRealtimeEffect> pendingRealtimeEffects;
-    bool valid = true;
-    std::string key;
-    while (file >> key) {
-        if (key == "position") {
-            if (!(file >> legacyTranslation.x >> legacyTranslation.y >> legacyTranslation.z)) {
-                valid = false;
-                break;
-            }
-            hasLegacyTransformSettings = true;
-        } else if (key == "rotation_degrees") {
-            if (!(file >> legacyRotationDegrees.x >> legacyRotationDegrees.y >>
-                  legacyRotationDegrees.z)) {
-                valid = false;
-                break;
-            }
-            hasLegacyTransformSettings = true;
-        } else if (key == "scale") {
-            if (!(file >> legacyScaleFactor)) {
-                valid = false;
-                break;
-            }
-            hasLegacyTransformSettings = true;
-        } else if (key == "node_transform") {
-            PendingNodeTransform transform;
-            if (!(file >> transform.nodeId >> transform.translation.x >>
-                  transform.translation.y >> transform.translation.z >>
-                  transform.rotationDegrees.x >> transform.rotationDegrees.y >>
-                  transform.rotationDegrees.z >> transform.scaleFactor) ||
-                transform.scaleFactor <= 0.0f) {
-                valid = false;
-                break;
-            }
-            pendingNodeTransforms.push_back(transform);
-        } else if (key == "node_render") {
-            PendingNodeRender render;
-            int enabled = 1;
-            if (!(file >> render.nodeId >> enabled) || (enabled != 0 && enabled != 1)) {
-                valid = false;
-                break;
-            }
-            render.enabled = enabled != 0;
-            pendingNodeRenderSettings.push_back(render);
-        } else if (key == "node_removed") {
-            PendingRemovedNode removed;
-            if (!(file >> removed.nodeId)) {
-                valid = false;
-                break;
-            }
-            pendingRemovedNodes.push_back(removed);
-        } else if (key == "node_animation") {
-            PendingNodeAnimation animation;
-            int enabled = 0;
-            if (!(file >> animation.nodeId >> enabled >>
-                  animation.initialDegrees.x >> animation.initialDegrees.y >>
-                  animation.initialDegrees.z >> animation.speedDegrees.x >>
-                  animation.speedDegrees.y >> animation.speedDegrees.z)) {
-                valid = false;
-                break;
-            }
-            if (enabled != 0 && enabled != 1) {
-                valid = false;
-                break;
-            }
-            animation.enabled = enabled != 0;
-            pendingNodeAnimations.push_back(animation);
-        } else if (key == "node_shaders") {
-            PendingNodeShaders shaders;
-            if (!(file >> shaders.nodeId)) {
-                valid = false;
-                break;
-            }
-            for (std::string& shaderName : shaders.configuration.shaderNames) {
-                std::string token;
-                if (!(file >> token)) {
-                    valid = false;
-                    break;
-                }
-                shaderName = shaderConfigToken(token);
-            }
-            if (!valid) {
-                break;
-            }
-            pendingNodeShaders.push_back(std::move(shaders));
-        } else if (key == "node_water") {
-            PendingNodeWater water;
-            if (!(file >> water.nodeId >> water.settings.flowDirection.x >>
-                  water.settings.flowDirection.y >> water.settings.flowSpeed >>
-                  water.settings.flowStrength >> water.settings.flowTurbulence >>
-                  water.settings.waveScale >> water.settings.waveHeight)) {
-                valid = false;
-                break;
-            }
-            pendingNodeWater.push_back(water);
-        } else if (key == "material") {
-            PendingMaterial pending;
-            int blendMode = 0;
-            int depthWrite = 1;
-            int doubleSided = 0;
-            std::string texturePath;
-            std::string materialLine;
-            std::getline(file, materialLine);
-            std::istringstream materialStream(materialLine);
-            if (!(materialStream >> pending.materialIndex >>
-                  std::quoted(pending.material.name) >>
-                  pending.material.baseColor.r >> pending.material.baseColor.g >>
-                  pending.material.baseColor.b >> pending.material.baseColor.a >>
-                  pending.material.metallic >> pending.material.roughness >>
-                  pending.material.opacity >> blendMode >> depthWrite >> doubleSided >>
-                  std::quoted(texturePath))) {
-                valid = false;
-                break;
-            }
-            if (blendMode < 0 || blendMode > 3 ||
-                (depthWrite != 0 && depthWrite != 1) ||
-                (doubleSided != 0 && doubleSided != 1)) {
-                valid = false;
-                break;
-            }
-            pending.material.blendMode = static_cast<MaterialData::BlendMode>(blendMode);
-            pending.material.depthWrite = depthWrite != 0;
-            pending.material.doubleSided = doubleSided != 0;
-            pending.keepEmbeddedBaseColor = texturePath == "@embedded";
-            if (!pending.keepEmbeddedBaseColor) {
-                pending.material.texturePath = resolveResourcePath(texturePath);
-            }
-            pending.material.userCreated = true;
-            // Material lines written by the first Material implementation did
-            // not contain shader/water fields. Keep those materials valid and
-            // use default shader/water settings when the optional suffix is
-            // absent.
-            std::string firstOptionalToken;
-            if (materialStream >> firstOptionalToken) {
-                pending.material.shaderConfiguration.shader(ShaderStage::Vertex) =
-                    shaderConfigToken(firstOptionalToken);
-                for (std::size_t stageIndex = 1; stageIndex < kShaderStageCount; ++stageIndex) {
-                    std::string token;
-                    if (!(materialStream >> token)) {
-                        valid = false;
-                        break;
-                    }
-                    pending.material.shaderConfiguration.shader(
-                        static_cast<ShaderStage>(stageIndex)
-                    ) = shaderConfigToken(token);
-                }
-                if (!valid || !(materialStream >> pending.material.waterShaderSettings.flowDirection.x >>
-                                pending.material.waterShaderSettings.flowDirection.y >>
-                                pending.material.waterShaderSettings.flowSpeed >>
-                                pending.material.waterShaderSettings.flowStrength >>
-                                pending.material.waterShaderSettings.flowTurbulence >>
-                                pending.material.waterShaderSettings.waveScale >>
-                                pending.material.waterShaderSettings.waveHeight)) {
-                    valid = false;
-                    break;
-                }
-                // Emission was added after the original material settings.
-                // Keep older config files valid when this optional suffix is
-                // absent.
-                if (materialStream >> pending.material.emissionColor.r) {
-                    if (!(materialStream >> pending.material.emissionColor.g >>
-                          pending.material.emissionColor.b >>
-                          pending.material.emissionStrength)) {
-                        valid = false;
-                        break;
-                    }
-                }
-            }
-            pendingMaterials.push_back(std::move(pending));
-        } else if (key == "hdr_composition") {
-            std::string line;
-            std::getline(file, line);
-            std::istringstream hdrStream(line);
-            int smaa = 0;
-            if (!(hdrStream >> hdr.bloomLevels >> hdr.bloomThreshold >> hdr.bloomSmoothing >>
-                               hdr.bloomIntensity >> hdr.bloomRadius >> hdr.exposure >> smaa >>
-                               hdr.clearColor.r >> hdr.clearColor.g >> hdr.clearColor.b) ||
-                hdr.bloomLevels < 0 || hdr.bloomLevels > 8 || hdr.bloomThreshold < 0 ||
-                hdr.bloomSmoothing < 0 || hdr.bloomIntensity < 0 || hdr.bloomRadius < 0 ||
-                hdr.bloomRadius > 1 || hdr.exposure <= 0 || (smaa != 0 && smaa != 1)) {
-                valid = false;
-                break;
-            }
-            hdr.enabled = true;
-            hdr.smaa = smaa != 0;
-            hdr.toneMap = false;
-            int toneMap = 0;
-            if (hdrStream >> toneMap) {
-                if (toneMap != 0 && toneMap != 1) {
-                    valid = false;
-                    break;
-                }
-                hdr.toneMap = toneMap != 0;
-            }
-        } else if (key == "distance_fog") {
-            if (!(file >> fog.startDistance >> fog.halfDistance >> fog.maxOpacity >>
-                         fog.horizonColor.r >> fog.horizonColor.g >> fog.horizonColor.b >>
-                         fog.upperColor.r >> fog.upperColor.g >> fog.upperColor.b) ||
-                !std::isfinite(fog.startDistance) || fog.startDistance < 0.0f ||
-                !std::isfinite(fog.halfDistance) || fog.halfDistance <= 0.0f ||
-                !std::isfinite(fog.maxOpacity) || fog.maxOpacity < 0.0f || fog.maxOpacity > 1.0f ||
-                !validFogColor(fog.horizonColor) || !validFogColor(fog.upperColor)) {
-                valid = false;
-                break;
-            }
-            fog.enabled = true;
-        } else if (key == "environment_fog") {
-            auto& env = fog.environment;
-            if (!(file >> env.startDistance >> env.endDistance >> env.opacity >>
-                         env.color.r >> env.color.g >> env.color.b >>
-                         env.baseHeight >> env.topHeight >> env.heightOpacity >>
-                         env.heightColor.r >> env.heightColor.g >> env.heightColor.b) ||
-                !std::isfinite(env.startDistance) || !std::isfinite(env.endDistance) ||
-                env.startDistance < 0.0f || env.endDistance <= env.startDistance ||
-                !std::isfinite(env.baseHeight) || !std::isfinite(env.topHeight) ||
-                env.topHeight <= env.baseHeight || !std::isfinite(env.opacity) ||
-                env.opacity < 0.0f || env.opacity > 1.0f || !std::isfinite(env.heightOpacity) ||
-                env.heightOpacity < 0.0f || env.heightOpacity > 1.0f ||
-                !validFogColor(env.color) || !validFogColor(env.heightColor)) {
-                valid = false;
-                break;
-            }
-            env.enabled = true;
-        } else if (key == "floating_mist") {
-            if (!(file >> fog.floatingMistOpacity) || !std::isfinite(fog.floatingMistOpacity) ||
-                fog.floatingMistOpacity < 0.0f || fog.floatingMistOpacity > 1.0f) {
-                valid = false;
-                break;
-            }
-        } else if (key == "authored_view") {
-            if (!(file >> authored.target.x >> authored.target.y >> authored.target.z >>
-                         authored.up.x >> authored.up.y >> authored.up.z >>
-                         authored.fov >> authored.minimumAspect) ||
-                glm::length(authored.up) < 0.001f || authored.fov <= 0 || authored.fov >= 179 ||
-                authored.minimumAspect < 0) {
-                valid = false;
-                break;
-            }
-            authored.enabled = true;
-            authored.up = glm::normalize(authored.up);
-        } else if (key == "effect_camera") {
-            EffectCamera framing;
-            if (!(file >> effectCameraTarget.x >> effectCameraTarget.y >> effectCameraTarget.z >>
-                  framing.up.x >> framing.up.y >> framing.up.z >> framing.fov >> framing.aspect) ||
-                !std::isfinite(glm::length(effectCameraTarget)) ||
-                !std::isfinite(glm::length(framing.up)) || glm::length(framing.up) < 0.001f ||
-                framing.fov <= 0.0f || framing.fov >= 179.0f || framing.aspect < 0.01f || framing.aspect > 100.0f) {
-                valid = false;
-                break;
-            }
-            framing.up = glm::normalize(framing.up);
-            effectCamera = framing;
-        } else if (key == "camera_orbit") {
-            auto& limits = authored.orbitPitchLimits;
-            if (!(file >> limits.x >> limits.y) || !std::isfinite(limits.x) ||
-                !std::isfinite(limits.y) || limits.x <= -90.0f ||
-                limits.y >= 90.0f || limits.x >= limits.y) {
-                valid = false;
-                break;
-            }
-            authored.orbitEnabled = true;
-        } else if (key == "material_transition") {
-            int autoplay = 0;
-            if (!(file >> transition.delay >> transition.duration >> transition.dwell >>
-                         autoplay >> transition.activeFov >> transition.distanceOffset) ||
-                transition.delay < 0 || transition.duration <= 0 || transition.dwell < 0 ||
-                (autoplay != 0 && autoplay != 1) || transition.activeFov < 0 ||
-                transition.activeFov >= 179) {
-                valid = false;
-                break;
-            }
-            transition.enabled = true;
-            transition.autoplay = autoplay != 0;
-        } else if (key == "material_effect") {
-            MaterialEffect effect{};
-            int twoPass = 0, lessEqual = 0, samplesOpaque = 0, hasProgress = 0, custom = 0;
-            auto& m = effect.settings;
-            if (!(file >> effect.index >> twoPass >> lessEqual >> samplesOpaque >> hasProgress >>
-                         m.transitionVisibleFrom >> m.transitionVisibleUntil >> custom >>
-                         m.shaderParameters0.x >> m.shaderParameters0.y >> m.shaderParameters0.z >> m.shaderParameters0.w >>
-                         m.shaderParameters1.x >> m.shaderParameters1.y >> m.shaderParameters1.z >> m.shaderParameters1.w) ||
-                (twoPass & ~1) || (lessEqual & ~1) || (samplesOpaque & ~1) || (hasProgress & ~1) ||
-                (custom & ~1) || m.transitionVisibleFrom < 0 || m.transitionVisibleUntil > 1 ||
-                m.transitionVisibleFrom > m.transitionVisibleUntil) {
-                valid = false;
-                break;
-            }
-            m.drawBackFacesFirst = twoPass != 0;
-            m.depthLessEqual = lessEqual != 0;
-            m.samplesOpaqueScene = samplesOpaque != 0;
-            m.transitionOpacity = hasProgress != 0;
-            m.customParameters = custom != 0;
-            materialEffects.push_back(std::move(effect));
-        } else if (key == "material_textures") {
-            PendingMaterialTextures pending;
-            std::string normalTexturePath;
-            std::string specularTexturePath;
-            if (!(file >> pending.materialIndex >> std::quoted(normalTexturePath) >>
-                  std::quoted(specularTexturePath))) {
-                valid = false;
-                break;
-            }
-            pending.normalTexturePath = resolveResourcePath(normalTexturePath);
-            pending.specularTexturePath = resolveResourcePath(specularTexturePath);
-            pendingMaterialTextures.push_back(std::move(pending));
-        } else if (key == "node_material") {
-            PendingNodeMaterial material;
-            if (!(file >> material.nodeId >> material.materialIndex) ||
-                material.materialIndex < -1) {
-                valid = false;
-                break;
-            }
-            pendingNodeMaterials.push_back(material);
-        } else if (key == "camera_position") {
-            if (!(file >> cameraPosition.x >> cameraPosition.y >> cameraPosition.z)) {
-                valid = false;
-                break;
-            }
-        } else if (key == "ambient_color") {
-            if (!(file >> ambientLightColor.r >> ambientLightColor.g >> ambientLightColor.b)) {
-                valid = false;
-                break;
-            }
-        } else if (key == "ambient_intensity") {
-            if (!(file >> ambientLightIntensity)) {
-                valid = false;
-                break;
-            }
-        } else if (key == "sun_light_direction") {
-            if (!(file >> sunLightDirection.x >> sunLightDirection.y >> sunLightDirection.z)) {
-                valid = false;
-                break;
-            }
-        } else if (key == "sun_light_color") {
-            if (!(file >> sunLightColor.r >> sunLightColor.g >> sunLightColor.b)) {
-                valid = false;
-                break;
-            }
-        } else if (key == "sun_light_intensity") {
-            if (!(file >> sunLightIntensity)) {
-                valid = false;
-                break;
-            }
-        } else if (key == "shader_demo") {
-            if (!(file >> postProcessEffect >> postProcessStrength >> postProcessParameter >>
-                  postProcessSplitPosition >> postProcessSplitView) ||
-                (postProcessSplitView != 0 && postProcessSplitView != 1)) {
-                valid = false;
-                break;
-            }
-        } else if (key == "realtime_effect") {
-            PendingRealtimeEffect effect;
-            std::string effectRecord;
-            std::getline(file, effectRecord);
-            std::istringstream effectStream(effectRecord);
-            if (!(effectStream >> effect.id >> std::quoted(effect.path) >> effect.autoPlay >> effect.loop)) {
-                continue;
-            }
-            std::string modifier;
-            if (effectStream >> modifier; modifier == "skill") {
-                char skillKey{};
-                auto& skill = effect.skill;
-                if (!(effectStream >> skillKey >> skill.forwardOffset >> skill.heightOffset >> skill.followPlayer) ||
-                    kPlayerSkillKeys.find(skillKey) == std::string_view::npos ||
-                    !std::isfinite(skill.forwardOffset) || !std::isfinite(skill.heightOffset)) {
-                    sceneResourceWarnings_.push_back("Invalid player skill binding: " + effect.path);
-                    continue;
-                }
-                if (effectStream >> modifier; modifier == "travel" &&
-                    (!(effectStream >> skill.travelSpeed >> skill.travelDelay) ||
-                     !std::isfinite(skill.travelSpeed) || skill.travelSpeed <= 0.0f ||
-                     !std::isfinite(skill.travelDelay) || skill.travelDelay < 0.0f || skill.followPlayer)) {
-                    sceneResourceWarnings_.push_back("Invalid player skill travel: " + effect.path);
-                    continue;
-                }
-                effect.skillIndex = kPlayerSkillKeys.find(skillKey);
-                skill.nodeId = effect.id;
-                effect.autoPlay = effect.loop = false;
-            }
-            pendingRealtimeEffects.push_back(std::move(effect));
-        } else if (key == "particle_system_object") {
-            int enabled = 0;
-            int playOnAwake = 0;
-            int looping = 0;
-            int shape = 0;
-            int blendMode = 0;
-            PendingParticleSystem pending;
-            ParticleSystemSettings& settings = pending.settings;
-            std::string particleLine;
-            std::getline(file, particleLine);
-            std::istringstream particleStream(particleLine);
-            if (!(particleStream >> pending.nodeId >> enabled >> playOnAwake >> looping
-                  >> settings.maxParticles >> settings.duration >> settings.emissionRate
-                  >> settings.startLifetime >> settings.lifetimeRandomness >> settings.startSpeed
-                  >> settings.speedRandomness >> settings.startSize >> settings.endSize
-                  >> settings.rotationSpeedDegrees >> settings.gravityModifier
-                  >> settings.position.x >> settings.position.y >> settings.position.z
-                  >> settings.emissionDirection.x >> settings.emissionDirection.y
-                  >> settings.emissionDirection.z >> settings.spreadDegrees >> settings.shapeRadius
-                  >> shape >> blendMode >> settings.startColor.r >> settings.startColor.g
-                  >> settings.startColor.b >> settings.startColor.a >> settings.endColor.r
-                  >> settings.endColor.g >> settings.endColor.b >> settings.endColor.a) ||
-                (enabled != 0 && enabled != 1) ||
-                (playOnAwake != 0 && playOnAwake != 1) ||
-                (looping != 0 && looping != 1) ||
-                shape < 0 || shape > static_cast<int>(ParticleSystemSettings::Shape::Ring) ||
-                blendMode < 0 ||
-                blendMode > static_cast<int>(ParticleSystemSettings::BlendMode::Additive)) {
-                valid = false;
-                break;
-            }
-            std::string texturePath;
-            if (particleStream >> std::quoted(texturePath)) {
-                settings.texturePath = resolveResourcePath(texturePath);
-            }
-            std::string mode;
-            if (particleStream >> mode; mode == "flipbook") {
-                // Retired atlas records must never turn into ordinary emitters.
-                const auto message = "Skipped retired atlas effect for node " + std::to_string(pending.nodeId);
-                sceneResourceWarnings_.push_back(message);
-                std::cerr << "warning: " << message << '\n';
-                continue;
-            }
-            settings.enabled = enabled != 0;
-            settings.playOnAwake = playOnAwake != 0;
-            settings.looping = looping != 0;
-            settings.shape = static_cast<ParticleSystemSettings::Shape>(shape);
-            settings.blendMode = static_cast<ParticleSystemSettings::BlendMode>(blendMode);
-            pendingParticleSystems.push_back(std::move(pending));
-        } else {
-            std::string ignoredLine;
-            std::getline(file, ignoredLine);
-        }
-    }
-
-    const bool finiteValues =
-        std::isfinite(legacyTranslation.x) && std::isfinite(legacyTranslation.y) &&
-        std::isfinite(legacyTranslation.z) && std::isfinite(legacyRotationDegrees.x) &&
-        std::isfinite(legacyRotationDegrees.y) && std::isfinite(legacyRotationDegrees.z) &&
-        std::isfinite(legacyScaleFactor);
-    const bool finiteLightingValues =
-        std::isfinite(cameraPosition.x) && std::isfinite(cameraPosition.y) &&
-        std::isfinite(cameraPosition.z) &&
-        std::isfinite(ambientLightColor.r) && std::isfinite(ambientLightColor.g) &&
-        std::isfinite(ambientLightColor.b) && std::isfinite(ambientLightIntensity) &&
-        std::isfinite(sunLightDirection.x) && std::isfinite(sunLightDirection.y) &&
-        std::isfinite(sunLightDirection.z) && std::isfinite(sunLightColor.r) &&
-        std::isfinite(sunLightColor.g) && std::isfinite(sunLightColor.b) &&
-        std::isfinite(sunLightIntensity) && std::isfinite(postProcessStrength) &&
-        std::isfinite(postProcessParameter) && std::isfinite(postProcessSplitPosition);
-    const bool finiteNodeValues = std::all_of(
-        pendingNodeAnimations.begin(),
-        pendingNodeAnimations.end(),
-        [](const PendingNodeAnimation& animation) {
-            return std::isfinite(animation.initialDegrees.x) &&
-                std::isfinite(animation.initialDegrees.y) &&
-                std::isfinite(animation.initialDegrees.z) &&
-                std::isfinite(animation.speedDegrees.x) &&
-                std::isfinite(animation.speedDegrees.y) &&
-                std::isfinite(animation.speedDegrees.z);
-        }
-    );
-    const bool finiteNodeTransformValues = std::all_of(
-        pendingNodeTransforms.begin(),
-        pendingNodeTransforms.end(),
-        [](const PendingNodeTransform& transform) {
-            return std::isfinite(transform.translation.x) &&
-                std::isfinite(transform.translation.y) &&
-                std::isfinite(transform.translation.z) &&
-                std::isfinite(transform.rotationDegrees.x) &&
-                std::isfinite(transform.rotationDegrees.y) &&
-                std::isfinite(transform.rotationDegrees.z) &&
-                std::isfinite(transform.scaleFactor);
-        }
-    );
-    const bool finiteWaterValues = std::all_of(
-        pendingNodeWater.begin(),
-        pendingNodeWater.end(),
-        [](const PendingNodeWater& water) {
-            return std::isfinite(water.settings.flowDirection.x) &&
-                std::isfinite(water.settings.flowDirection.y) &&
-                std::isfinite(water.settings.flowSpeed) &&
-                std::isfinite(water.settings.flowStrength) &&
-                std::isfinite(water.settings.flowTurbulence) &&
-                std::isfinite(water.settings.waveScale) &&
-                std::isfinite(water.settings.waveHeight);
-        }
-    );
-    const bool finiteMaterialValues = std::all_of(
-        pendingMaterials.begin(),
-        pendingMaterials.end(),
-        [](const PendingMaterial& pending) {
-            const glm::vec4& color = pending.material.baseColor;
-            return std::isfinite(color.r) && std::isfinite(color.g) &&
-                std::isfinite(color.b) && std::isfinite(color.a) &&
-                std::isfinite(pending.material.metallic) &&
-                std::isfinite(pending.material.roughness) &&
-                std::isfinite(pending.material.opacity) &&
-                std::isfinite(pending.material.emissionColor.r) &&
-                std::isfinite(pending.material.emissionColor.g) &&
-                std::isfinite(pending.material.emissionColor.b) &&
-                std::isfinite(pending.material.emissionStrength) &&
-                std::isfinite(pending.material.waterShaderSettings.flowDirection.x) &&
-                std::isfinite(pending.material.waterShaderSettings.flowDirection.y) &&
-                std::isfinite(pending.material.waterShaderSettings.flowSpeed) &&
-                std::isfinite(pending.material.waterShaderSettings.flowStrength) &&
-                std::isfinite(pending.material.waterShaderSettings.flowTurbulence) &&
-                std::isfinite(pending.material.waterShaderSettings.waveScale) &&
-                std::isfinite(pending.material.waterShaderSettings.waveHeight);
-        }
-    );
-    const auto finiteVector = [](const glm::vec3& value) {
-        return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
-    };
-    const auto finiteColor = [](const glm::vec4& value) {
-        return std::isfinite(value.r) && std::isfinite(value.g) &&
-            std::isfinite(value.b) && std::isfinite(value.a);
-    };
-    const bool finiteParticleValues = std::all_of(
-        pendingParticleSystems.begin(),
-        pendingParticleSystems.end(),
-        [&finiteVector, &finiteColor](const PendingParticleSystem& pending) {
-            const ParticleSystemSettings& settings = pending.settings;
-            return std::isfinite(settings.duration) &&
-                std::isfinite(settings.emissionRate) &&
-                std::isfinite(settings.startLifetime) &&
-                std::isfinite(settings.lifetimeRandomness) &&
-                std::isfinite(settings.startSpeed) &&
-                std::isfinite(settings.speedRandomness) &&
-                std::isfinite(settings.startSize) &&
-                std::isfinite(settings.endSize) &&
-                std::isfinite(settings.rotationSpeedDegrees) &&
-                std::isfinite(settings.gravityModifier) &&
-                finiteVector(settings.position) &&
-                finiteVector(settings.emissionDirection) &&
-                std::isfinite(settings.spreadDegrees) &&
-                std::isfinite(settings.shapeRadius) &&
-                finiteColor(settings.startColor) &&
-                finiteColor(settings.endColor);
-        }
-    );
-    if (!valid || !finiteValues || !finiteLightingValues || !finiteNodeValues ||
-        !finiteNodeTransformValues || !finiteWaterValues || !finiteMaterialValues ||
-        !finiteParticleValues) {
-        std::cerr << "warning: ignoring invalid VulkCore transform settings in '"
-                  << configPath.string() << "'\n";
-        return;
-    }
-
-    for (const PendingRemovedNode& removed : pendingRemovedNodes) {
+    document_.extraRecords = std::move(parsed.extraRecords);
+    sceneResourceWarnings_.insert(sceneResourceWarnings_.end(), parsed.warnings.begin(), parsed.warnings.end());
+    document_.removed.clear();
+    for (const SceneSettings::PendingRemovedNode& removed : parsed.pendingRemovedNodes) {
         if (!removeSceneNodeById(removed.nodeId) && removed.nodeId >= kParticleSceneNodeBase) {
             // Generated objects can be created after this pass. Missing imported
             // instances are already absent and their IDs can be reused later.
-            removedSceneNodeIds_.insert(removed.nodeId);
+            document_.removed.insert(removed.nodeId);
         }
     }
 
-    ambientLightColor_ = glm::clamp(ambientLightColor, glm::vec3(0.0f), glm::vec3(1.0f));
-    effectCamera_ = !playerController_.active() && !transition.enabled ? effectCamera : std::nullopt;
+    ambientLightColor_ = glm::clamp(parsed.ambientLightColor, glm::vec3(0.0f), glm::vec3(1.0f));
+    effectCamera_ = !playerController_.active() && !parsed.transition.enabled ? parsed.effectCamera : std::nullopt;
     previousSceneCamera_.reset();
-    cameraPosition_ = !effectCamera_ && glm::length(cameraPosition) < 0.05f
+    cameraPosition_ = !effectCamera_ && glm::length(parsed.cameraPosition) < 0.05f
         ? glm::vec3(0.0f, 0.0f, 4.0f)
-        : cameraPosition;
-    hdrSettings_ = hdr;
-    distanceFogSettings_ = fog;
-    authoredView_ = authored;
+        : parsed.cameraPosition;
+    hdrSettings_ = parsed.hdr;
+    distanceFogSettings_ = parsed.fog;
+    authoredView_ = parsed.authored;
     cameraOrbitDragging_ = false;
-    if (authored.enabled) cameraTarget_ = authored.target;
-    if (effectCamera_) cameraTarget_ = effectCameraTarget;
-    transitionSettings_ = transition;
+    if (parsed.authored.enabled) cameraTarget_ = parsed.authored.target;
+    if (effectCamera_) cameraTarget_ = parsed.effectCameraTarget;
+    transitionSettings_ = parsed.transition;
     transitionPlayer_ = {};
-    transitionPlayer_.loop = transition.autoplay;
+    transitionPlayer_.loop = parsed.transition.autoplay;
     transitionCameraStart_ = cameraPosition_;
     transitionCameraBaseDistance_ = glm::distance(cameraTarget_, cameraPosition_);
     transitionCameraDistance_ = transitionCameraBaseDistance_;
     transitionCameraOffset_ = 0.0f;
-    transitionCameraFov_ = authored.fov;
+    transitionCameraFov_ = parsed.authored.fov;
     transitionHeld_ = false;
     // A loaded scene may replace the camera while another scene was already
     // active. Reinitialize the roll once for the new saved camera position;
     // subsequent position edits remain continuous through updateCameraBasis().
     cameraBasisInitialized_ = false;
-    ambientLightIntensity_ = std::clamp(ambientLightIntensity, 0.0f, 4.0f);
-    sunLightDirection_ = sunLightDirection;
+    ambientLightIntensity_ = std::clamp(parsed.ambientLightIntensity, 0.0f, 4.0f);
+    sunLightDirection_ = parsed.sunLightDirection;
     if (glm::length(sunLightDirection_) < 0.001f) {
         sunLightDirection_ = glm::vec3(0.45f, 0.55f, 0.75f);
     } else {
         sunLightDirection_ = glm::normalize(sunLightDirection_);
     }
-    sunLightColor_ = glm::clamp(sunLightColor, glm::vec3(0.0f), glm::vec3(1.0f));
-    sunLightIntensity_ = std::clamp(sunLightIntensity, 0.0f, 4.0f);
+    sunLightColor_ = glm::clamp(parsed.sunLightColor, glm::vec3(0.0f), glm::vec3(1.0f));
+    sunLightIntensity_ = std::clamp(parsed.sunLightIntensity, 0.0f, 4.0f);
     postProcessEffect_ = std::min<std::uint32_t>(
-        postProcessEffect_, static_cast<std::uint32_t>(kPostProcessDemos.size() - 1)
+        parsed.postProcessEffect, static_cast<std::uint32_t>(kPostProcessDemos.size() - 1)
     );
-    postProcessStrength_ = std::clamp(postProcessStrength, 0.0f, 2.0f);
-    postProcessParameter_ = std::clamp(postProcessParameter, 0.0f, 1.0f);
-    postProcessSplitPosition_ = std::clamp(postProcessSplitPosition, 0.1f, 0.9f);
-    postProcessSplitView_ = postProcessSplitView != 0;
-    for (PendingParticleSystem& pending : pendingParticleSystems) {
-        if (removedSceneNodeIds_.contains(pending.nodeId) ||
+    postProcessStrength_ = std::clamp(parsed.postProcessStrength, 0.0f, 2.0f);
+    postProcessParameter_ = std::clamp(parsed.postProcessParameter, 0.0f, 1.0f);
+    postProcessSplitPosition_ = std::clamp(parsed.postProcessSplitPosition, 0.1f, 0.9f);
+    postProcessSplitView_ = parsed.postProcessSplitView != 0;
+    for (SceneSettings::PendingParticleSystem& pending : parsed.pendingParticleSystems) {
+        if (document_.removed.contains(pending.nodeId) ||
             (pending.nodeId >= kLegacyPlayerEffectNodeBase && pending.nodeId < kTornadoPreviewNodeId)) {
             continue;
         }
-        ModelNode* node = findSceneNodeById(meshData_, pending.nodeId);
+        ModelNode* node = findSceneNodeById(document_.mesh, pending.nodeId);
         if (!node) {
             if (particleSystems_.size() >= kMaximumParticleSystems) {
                 continue;
@@ -2942,8 +1938,8 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
             particleNode.name = "Particle System " + std::to_string(pending.nodeId);
             particleNode.nodeId = pending.nodeId;
             particleNode.objectType = SceneObjectType::ParticleSystem;
-            meshData_.additionalNodes.push_back(std::move(particleNode));
-            node = &meshData_.additionalNodes.back();
+            document_.mesh.additionalNodes.push_back(std::move(particleNode));
+            node = &document_.mesh.additionalNodes.back();
         }
         if (node && node->objectType != SceneObjectType::ParticleSystem) continue;
         if (!particleSystems_.contains(pending.nodeId) &&
@@ -2959,9 +1955,9 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
             systemIt->second.stop();
         }
     }
-    for (const auto& effect : pendingRealtimeEffects) {
-        if (removedSceneNodeIds_.contains(effect.id)) continue;
-        auto path = resolveResourcePath(effect.path);
+    for (const auto& effect : parsed.pendingRealtimeEffects) {
+        if (document_.removed.contains(effect.id)) continue;
+        auto path = resolveScenePath(document_.path, std::u8string(effect.path.begin(), effect.path.end()));
         std::error_code error;
         if (!std::filesystem::is_regular_file(path, error) && std::filesystem::path(effect.path).is_relative()) {
             const auto legacy = normalizedPath(effect.path);
@@ -2979,7 +1975,7 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
             std::cerr << "warning: " << message << '\n';
         }
     }
-    for (PendingMaterial& pending : pendingMaterials) {
+    for (SceneSettings::PendingMaterial& pending : parsed.pendingMaterials) {
         if (pending.materialIndex >= firstUnmappedMaterial) continue;
         pending.material.baseColor = glm::clamp(
             pending.material.baseColor,
@@ -3012,11 +2008,11 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
             pending.material.waterShaderSettings.waveScale, 0.1f, 8.0f);
         pending.material.waterShaderSettings.waveHeight = std::clamp(
             pending.material.waterShaderSettings.waveHeight, 0.0f, 0.2f);
-        if (pending.materialIndex < meshData_.materials.size()) {
+        if (pending.materialIndex < document_.mesh.materials.size()) {
             // Older material records predate the normal/specular texture
             // fields. Preserve the imported defaults unless a separate
             // material_textures record explicitly overrides them.
-            const MaterialData& importedMaterial = meshData_.materials[pending.materialIndex];
+            const MaterialData& importedMaterial = document_.mesh.materials[pending.materialIndex];
             pending.material.alphaCutoff = importedMaterial.alphaCutoff;
             pending.material.embeddedAlphaMask = importedMaterial.embeddedAlphaMask;
             if (pending.keepEmbeddedBaseColor) {
@@ -3032,14 +2028,14 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
                 pending.material.specularTexturePath = importedMaterial.specularTexturePath;
                 pending.material.embeddedSpecularTexture = importedMaterial.embeddedSpecularTexture;
             }
-            meshData_.materials[pending.materialIndex] = pending.material;
-        } else if (pending.materialIndex == meshData_.materials.size()) {
-            meshData_.materials.push_back(std::move(pending.material));
+            document_.mesh.materials[pending.materialIndex] = pending.material;
+        } else if (pending.materialIndex == document_.mesh.materials.size()) {
+            document_.mesh.materials.push_back(std::move(pending.material));
         }
     }
-    for (const MaterialEffect& effect : materialEffects) {
-        if (effect.index >= firstUnmappedMaterial || effect.index >= meshData_.materials.size()) continue;
-        auto& material = meshData_.materials[effect.index];
+    for (const SceneSettings::MaterialEffect& effect : parsed.materialEffects) {
+        if (effect.index >= firstUnmappedMaterial || effect.index >= document_.mesh.materials.size()) continue;
+        auto& material = document_.mesh.materials[effect.index];
         const auto& source = effect.settings;
         material.drawBackFacesFirst = source.drawBackFacesFirst;
         material.depthLessEqual = source.depthLessEqual;
@@ -3051,36 +2047,36 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
         material.shaderParameters0 = source.shaderParameters0;
         material.shaderParameters1 = source.shaderParameters1;
     }
-    for (const PendingMaterialTextures& pending : pendingMaterialTextures) {
+    for (const SceneSettings::PendingMaterialTextures& pending : parsed.pendingMaterialTextures) {
         if (pending.materialIndex >= firstUnmappedMaterial ||
-            pending.materialIndex >= meshData_.materials.size()) {
+            pending.materialIndex >= document_.mesh.materials.size()) {
             continue;
         }
-        MaterialData& material = meshData_.materials[pending.materialIndex];
+        MaterialData& material = document_.mesh.materials[pending.materialIndex];
         material.normalTexturePath = pending.normalTexturePath;
         material.specularTexturePath = pending.specularTexturePath;
         material.embeddedNormalTexture = EmbeddedTextureData{};
         material.embeddedSpecularTexture = EmbeddedTextureData{};
     }
     const bool hasRootNodeTransform = std::any_of(
-        pendingNodeTransforms.begin(),
-        pendingNodeTransforms.end(),
-        [this](const PendingNodeTransform& transform) {
-            return transform.nodeId == meshData_.hierarchy.nodeId;
+        parsed.pendingNodeTransforms.begin(),
+        parsed.pendingNodeTransforms.end(),
+        [this](const SceneSettings::PendingNodeTransform& transform) {
+            return transform.nodeId == document_.mesh.hierarchy.nodeId;
         }
     );
-    if (hasLegacyTransformSettings && !hasRootNodeTransform) {
-        ModelNode& rootNode = meshData_.hierarchy;
-        rootNode.transformTranslation = legacyTranslation;
-        rootNode.transformRotationDegrees = legacyRotationDegrees;
+    if (parsed.hasLegacyTransformSettings && !hasRootNodeTransform) {
+        ModelNode& rootNode = document_.mesh.hierarchy;
+        rootNode.transformTranslation = parsed.legacyTranslation;
+        rootNode.transformRotationDegrees = parsed.legacyRotationDegrees;
         rootNode.transformScaleFactor = std::clamp(
-            legacyScaleFactor,
+            parsed.legacyScaleFactor,
             kMinimumModelScaleFactor,
             kMaximumModelScaleFactor
         );
     }
-    for (const PendingNodeTransform& transform : pendingNodeTransforms) {
-        ModelNode* node = findSceneNodeById(meshData_, transform.nodeId);
+    for (const SceneSettings::PendingNodeTransform& transform : parsed.pendingNodeTransforms) {
+        ModelNode* node = findSceneNodeById(document_.mesh, transform.nodeId);
         if (node == nullptr) {
             continue;
         }
@@ -3092,15 +2088,15 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
             node->objectType == SceneObjectType::RealtimeEffect ? kMaximumRealtimeEffectScale : kMaximumModelScaleFactor
         );
     }
-    for (const PendingNodeRender& render : pendingNodeRenderSettings) {
-        ModelNode* node = findSceneNodeById(meshData_, render.nodeId);
+    for (const SceneSettings::PendingNodeRender& render : parsed.pendingNodeRenderSettings) {
+        ModelNode* node = findSceneNodeById(document_.mesh, render.nodeId);
         if (node == nullptr) {
             continue;
         }
         node->renderEnabled = render.enabled;
     }
-    for (const PendingNodeAnimation& animation : pendingNodeAnimations) {
-        ModelNode* node = findSceneNodeById(meshData_, animation.nodeId);
+    for (const SceneSettings::PendingNodeAnimation& animation : parsed.pendingNodeAnimations) {
+        ModelNode* node = findSceneNodeById(document_.mesh, animation.nodeId);
         if (node == nullptr) {
             continue;
         }
@@ -3108,14 +2104,14 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
         node->rotationAnimationInitialDegrees = animation.initialDegrees;
         node->rotationAnimationSpeedDegrees = animation.speedDegrees;
     }
-    for (const PendingNodeMaterial& material : pendingNodeMaterials) {
-        ModelNode* node = findSceneNodeById(meshData_, material.nodeId);
+    for (const SceneSettings::PendingNodeMaterial& material : parsed.pendingNodeMaterials) {
+        ModelNode* node = findSceneNodeById(document_.mesh, material.nodeId);
         if (node == nullptr) {
             continue;
         }
         if (material.materialIndex >= 0 &&
             static_cast<std::size_t>(material.materialIndex) >=
-                std::min(firstUnmappedMaterial, meshData_.materials.size())) {
+                std::min(firstUnmappedMaterial, document_.mesh.materials.size())) {
             continue;
         }
         node->materialOverride = material.materialIndex;
@@ -3125,248 +2121,112 @@ void Renderer::loadTransformSettings(std::size_t firstUnmappedMaterial) {
     // so existing projects keep their appearance after shader ownership moves
     // from ModelNode to MaterialData.
     std::unordered_set<std::uint32_t> legacyNodeIds;
-    for (const PendingNodeShaders& shaders : pendingNodeShaders) {
+    for (const SceneSettings::PendingNodeShaders& shaders : parsed.pendingNodeShaders) {
         legacyNodeIds.insert(shaders.nodeId);
     }
-    for (const PendingNodeWater& water : pendingNodeWater) {
+    for (const SceneSettings::PendingNodeWater& water : parsed.pendingNodeWater) {
         legacyNodeIds.insert(water.nodeId);
     }
     for (const std::uint32_t nodeId : legacyNodeIds) {
-        ModelNode* node = findSceneNodeById(meshData_, nodeId);
+        ModelNode* node = findSceneNodeById(document_.mesh, nodeId);
         if (node == nullptr) {
             continue;
         }
         const auto shaderIt = std::find_if(
-            pendingNodeShaders.begin(),
-            pendingNodeShaders.end(),
-            [nodeId](const PendingNodeShaders& shaders) {
+            parsed.pendingNodeShaders.begin(),
+            parsed.pendingNodeShaders.end(),
+            [nodeId](const SceneSettings::PendingNodeShaders& shaders) {
                 return shaders.nodeId == nodeId;
             }
         );
         const auto waterIt = std::find_if(
-            pendingNodeWater.begin(),
-            pendingNodeWater.end(),
-            [nodeId](const PendingNodeWater& water) {
+            parsed.pendingNodeWater.begin(),
+            parsed.pendingNodeWater.end(),
+            [nodeId](const SceneSettings::PendingNodeWater& water) {
                 return water.nodeId == nodeId;
             }
         );
 
         std::int32_t materialIndex = node->materialOverride;
         if (materialIndex < 0 ||
-            static_cast<std::size_t>(materialIndex) >= meshData_.materials.size()) {
+            static_cast<std::size_t>(materialIndex) >= document_.mesh.materials.size()) {
             const bool hasSourcePart = !node->meshPartIndices.empty() &&
-                node->meshPartIndices.front() < meshData_.parts.size();
+                node->meshPartIndices.front() < document_.mesh.parts.size();
             const std::uint32_t sourceMaterialIndex = hasSourcePart
-                ? meshData_.parts[node->meshPartIndices.front()].materialIndex
+                ? document_.mesh.parts[node->meshPartIndices.front()].materialIndex
                 : 0;
-            MaterialData migratedMaterial = sourceMaterialIndex < meshData_.materials.size()
-                ? meshData_.materials[sourceMaterialIndex]
+            MaterialData migratedMaterial = sourceMaterialIndex < document_.mesh.materials.size()
+                ? document_.mesh.materials[sourceMaterialIndex]
                 : MaterialData{};
             migratedMaterial.name = "MigratedMaterial_" + std::to_string(nodeId);
             migratedMaterial.userCreated = true;
             migratedMaterial.userModified = false;
-            meshData_.materials.push_back(std::move(migratedMaterial));
-            materialIndex = static_cast<std::int32_t>(meshData_.materials.size() - 1);
+            document_.mesh.materials.push_back(std::move(migratedMaterial));
+            materialIndex = static_cast<std::int32_t>(document_.mesh.materials.size() - 1);
             node->materialOverride = materialIndex;
         }
 
-        MaterialData& material = meshData_.materials[materialIndex];
-        if (shaderIt != pendingNodeShaders.end() && material.shaderConfiguration.empty()) {
+        MaterialData& material = document_.mesh.materials[materialIndex];
+        if (shaderIt != parsed.pendingNodeShaders.end() && material.shaderConfiguration.empty()) {
             material.shaderConfiguration = shaderIt->configuration;
         }
-        if (waterIt != pendingNodeWater.end()) {
+        if (waterIt != parsed.pendingNodeWater.end()) {
             material.waterShaderSettings = waterIt->settings;
         }
     }
 }
 
-bool Renderer::saveTransformSettings() const {
-    if (currentScenePath_.empty()) {
-        return false;
-    }
-
-    const std::filesystem::path configPath(currentScenePath_);
-    const auto suffix = ".tmp-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-    auto pendingScene = configPath;
-    pendingScene += suffix;
-    std::filesystem::path placementReference;
-    if (!placementBatches_.empty()) {
-        placementReference = configPath.stem();
-        placementReference += ".placements.yml";
-    }
-    std::ofstream file(pendingScene, std::ios::trunc);
-    if (!file.is_open()) {
-        std::cerr << "warning: failed to stage VulkCore scene settings for '"
-                  << configPath.string() << "'\n";
-        return false;
-    }
-
-    file << "# VulkCore scene\n"
-         << std::setprecision(9);
-    const auto sceneReference = [&](const std::filesystem::path& path) {
-        if (path.empty()) return std::string{};
-        std::error_code error;
-        const auto relative = std::filesystem::relative(path, configPath.parent_path(), error);
-        return (error || relative.empty() ? path : relative).generic_string();
-    };
-    if (!placementReference.empty()) {
-        const auto reference = placementReference.generic_u8string();
-        file << "scene_placements " << std::quoted(std::string(reference.begin(), reference.end())) << '\n';
-    }
-    file << "skybox " << skyboxEnabled_ << ' '
-         << std::quoted(sceneReference(skyboxTexturePath_)) << '\n';
+SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const {
+    SceneSnapshot snapshot{document_};
+    auto& resources = snapshot.resources;
+    resources.sceneHasSkybox = skyboxEnabled_;
+    const auto skybox = skyboxTexturePath_.generic_u8string();
+    resources.skyboxImage.assign(skybox.begin(), skybox.end());
+    resources.sceneHasSun = sunPresent_;
+    resources.terrainPath = terrainResourcePath_;
+    resources.waterPath = waterResourcePath_;
+    resources.playerModelPath = playerModelResourcePath_;
+    resources.playerSpawnPosition = playerSpawnPosition_;
+    resources.sceneHasPlayer = playerController_.active();
+    resources.sceneClickToMove = playerClickToMove_;
+    resources.playerMoveSpeedMultiplier = playerController_.moveSpeedMultiplier();
+    resources.playerCameraFollowDistance = playerController_.cameraFollowDistance();
+    resources.playerCameraHeight = playerController_.configuredCameraHeight();
+    resources.forestPatch = forestPatch_;
+    resources.forestSpecies = forestSpecies_;
+    resources.savedPatrols = enemyPatrols_;
+    for (const auto& entry : modelGravity_) resources.gravityNodeIds.push_back(entry.first);
+    for (const auto& batch : placementBatches_) snapshot.placements.push_back(batch.layout);
     if (terrainScene_) {
-        file << "grass_settings " << grassHeightScale_ << " \"\"\n"
-             << "grass_growth " << grassGrowth_.minimumTilt << ' '
-             << grassGrowth_.maximumTilt << ' ' << grassGrowth_.noiseSize << '\n'
-             << "grass_blade_width " << grassGrowth_.minimumBladeWidth << ' '
-             << grassGrowth_.maximumBladeWidth << '\n';
-        if (terrainDetailsEnabled_) file << "terrain_details 1\n";
-        if (!terrainScene_->hasRoadMesh()) {
-            file << "terrain_road_ochre_ratio " << ochreDirtRatio_ << '\n';
-            roadPaint_.writeStrokes(file);
-        }
-        if (!roadLayoutPath_.empty()) {
-            file << "terrain_road_layout " << std::quoted(sceneReference(roadLayoutPath_)) << '\n';
-        }
-        for (std::size_t i = 0; i < inlineRoadPathCount_; ++i) {
-            const auto& path = terrainScene_->roadPaths()[i];
-            file << "terrain_road_path " << path.width << ' ' << path.points.size();
-            for (const auto& point : path.points) file << ' ' << point.x << ' ' << point.y;
-            file << '\n';
-        }
+        snapshot.hasTerrain = true;
+        snapshot.hasRoadMesh = terrainScene_->hasRoadMesh();
+        resources.terrainDetails = terrainDetailsEnabled_;
+        resources.grassHeightScale = grassHeightScale_;
+        resources.grassGrowth = grassGrowth_;
+        resources.savedOchreDirtRatio = ochreDirtRatio_;
+        resources.savedRoadPaint = roadPaint_;
+        resources.roadLayoutPath = roadLayoutPath_;
+        const auto& paths = terrainScene_->roadPaths();
+        resources.savedRoadPaths.assign(paths.begin(), paths.begin() + std::min(paths.size(), inlineRoadPathCount_));
     }
-    if (!terrainResourcePath_.empty()) {
-        std::error_code relativeError;
-        std::filesystem::path terrainReference = std::filesystem::relative(
-            terrainResourcePath_,
-            configPath.parent_path(),
-            relativeError
-        );
-        if (relativeError || terrainReference.empty()) {
-            terrainReference = terrainResourcePath_;
-        }
-        file << "terrain_resource " << std::quoted(terrainReference.generic_string()) << "\n"
-             << "player_present " << (playerController_.active() ? 1 : 0) << "\n";
-        if (playerClickToMove_) file << "player_click_to_move 1\n";
-        if (playerController_.active()) {
-            file << "player_move_speed_multiplier " << playerController_.moveSpeedMultiplier() << '\n';
-            if (const auto distance = playerController_.cameraFollowDistance()) {
-                file << "player_camera_follow_distance " << *distance << '\n';
-            }
-            if (const auto height = playerController_.configuredCameraHeight()) {
-                file << "player_camera_height " << *height << '\n';
-            }
-        }
-        if (playerSpawnPosition_.has_value()) {
-            file << "player_spawn_position " << playerSpawnPosition_->x << ' '
-                 << playerSpawnPosition_->y << ' ' << playerSpawnPosition_->z << "\n";
-        }
-        if (playerController_.active() && !playerModelResourcePath_.empty()) {
-            relativeError.clear();
-            std::filesystem::path playerModelReference = std::filesystem::relative(
-                playerModelResourcePath_,
-                configPath.parent_path(),
-                relativeError
-            );
-            if (relativeError || playerModelReference.empty()) {
-                playerModelReference = playerModelResourcePath_;
-            }
-            file << "player_model_resource "
-                 << std::quoted(playerModelReference.generic_string()) << "\n";
-        }
-        if (!waterResourcePath_.empty()) {
-            relativeError.clear();
-            std::filesystem::path waterReference = std::filesystem::relative(
-                waterResourcePath_,
-                configPath.parent_path(),
-                relativeError
-            );
-            if (relativeError || waterReference.empty()) {
-                waterReference = waterResourcePath_;
-            }
-            file << "water_resource " << std::quoted(waterReference.generic_string())
-                 << "\n";
-        }
-    }
-    if (forestPatch_) {
-        const auto& patch = *forestPatch_;
-        file << "forest_patch " << patch.seed << ' ' << patch.treeCount << ' '
-             << patch.nearDistance << ' ' << patch.farDistance;
-        if (patch.lodSplit) {
-            file << ' ' << patch.lodSplit->lod0Count << ' ' << patch.lodSplit->splitDistance;
-        }
-        file << '\n';
-        for (const auto& species : forestSpecies_) {
-            file << "forest_species " << std::quoted(sceneReference(species.model)) << ' '
-                 << std::quoted(species.group) << ' ' << species.minimumScale << ' '
-                 << species.maximumScale << ' ' << species.weight << '\n';
-        }
-    }
-    for (const SceneModelResource& model : sceneModelResources_) {
-        if (model.playerModel) {
-            continue;
-        }
-        std::error_code relativeError;
-        const auto relativePath = std::filesystem::relative(model.path, configPath.parent_path(), relativeError);
-        file << "model_resource_path "
-             << std::quoted((relativeError || relativePath.empty() ? model.path : relativePath).generic_string())
-             << ' ' << model.rootNodeId << "\n";
-        if (modelGravity_.contains(model.rootNodeId)) file << "node_gravity " << model.rootNodeId << '\n';
-        if (const auto entry = enemyPatrols_.find(model.rootNodeId); entry != enemyPatrols_.end()) {
-            const auto& patrol = entry->second;
-            file << "node_patrol " << model.rootNodeId << ' ' << patrol.enabled << ' '
-                 << patrol.offset.x << ' ' << patrol.offset.y << ' ' << patrol.speed << ' '
-                 << patrol.wait << ' ' << patrol.facingOffsetDegrees << ' '
-                 << std::quoted(patrol.walkClip) << ' ' << std::quoted(patrol.idleClip) << '\n';
-        }
-    }
-    for (const auto& animation : meshData_.skeletalAnimationInstances) {
-        if (!animation.settingsEdited || animation.activeClip >= animation.animationCount) continue;
-        const auto& clip = meshData_.skeletalAnimations[animation.animationStart + animation.activeClip];
-        file << "node_skeletal " << animation.ownerNodeId << ' ' << animation.activeClip << ' '
-             << std::quoted(clip.name) << ' ' << animation.enabled << ' ' << animation.looping << ' '
-             << animation.playing << ' ' << animation.playbackSpeed << '\n';
-    }
-    if (hdrSettings_.enabled) {
-        const auto& h = hdrSettings_;
-        file << "hdr_composition " << h.bloomLevels << ' ' << h.bloomThreshold << ' '
-             << h.bloomSmoothing << ' ' << h.bloomIntensity << ' ' << h.bloomRadius << ' '
-             << h.exposure << ' ' << h.smaa << ' ' << h.clearColor.r << ' '
-             << h.clearColor.g << ' ' << h.clearColor.b;
-        if (h.toneMap) file << ' ' << 1;
-        file << "\n";
-    }
-    if (distanceFogSettings_.enabled) {
-        const auto& fog = distanceFogSettings_;
-        file << "distance_fog " << fog.startDistance << ' ' << fog.halfDistance << ' '
-             << fog.maxOpacity << ' ' << fog.horizonColor.r << ' ' << fog.horizonColor.g << ' '
-             << fog.horizonColor.b << ' ' << fog.upperColor.r << ' ' << fog.upperColor.g << ' '
-             << fog.upperColor.b << "\n";
-    }
-    const auto& env = distanceFogSettings_.environment;
-    if (env.enabled) {
-        file << "environment_fog " << env.startDistance << ' ' << env.endDistance << ' ' << env.opacity << ' '
-             << env.color.r << ' ' << env.color.g << ' ' << env.color.b << ' '
-             << env.baseHeight << ' ' << env.topHeight << ' ' << env.heightOpacity << ' '
-             << env.heightColor.r << ' ' << env.heightColor.g << ' ' << env.heightColor.b << '\n';
-    }
-    if (distanceFogSettings_.floatingMistOpacity > 0.0f) {
-        file << "floating_mist " << distanceFogSettings_.floatingMistOpacity << '\n';
-    }
+
+    auto& parsed = snapshot.settings;
+    parsed.cameraPosition = cameraPosition_;
+    parsed.ambientLightColor = ambientLightColor_;
+    parsed.ambientLightIntensity = ambientLightIntensity_;
+    parsed.sunLightDirection = sunLightDirection_;
+    parsed.sunLightColor = sunLightColor_;
+    parsed.sunLightIntensity = sunLightIntensity_;
+    parsed.postProcessEffect = postProcessEffect_;
+    parsed.postProcessStrength = postProcessStrength_;
+    parsed.postProcessParameter = postProcessParameter_;
+    parsed.postProcessSplitPosition = postProcessSplitPosition_;
+    parsed.postProcessSplitView = postProcessSplitView_;
+    parsed.hdr = hdrSettings_;
+    parsed.fog = distanceFogSettings_;
+    parsed.authored = authoredView_;
+    parsed.transition = transitionSettings_;
     const auto& view = authoredView_;
-    if (view.enabled) {
-        file << "authored_view " << view.target.x << ' ' << view.target.y << ' ' << view.target.z << ' '
-             << view.up.x << ' ' << view.up.y << ' ' << view.up.z << ' ' << view.fov << ' ' << view.minimumAspect << "\n";
-    }
-    if (view.orbitEnabled) {
-        file << "camera_orbit " << view.orbitPitchLimits.x << ' ' << view.orbitPitchLimits.y << "\n";
-    }
-    if (transitionSettings_.enabled) {
-        const auto& t = transitionSettings_;
-        file << "material_transition " << t.delay << ' ' << t.duration << ' ' << t.dwell << ' '
-             << t.autoplay << ' ' << t.activeFov << ' ' << t.distanceOffset << "\n";
-    }
     const bool saveEffectFraming = effectCamera_ && !playerController_.active() && !transitionSettings_.enabled;
     const bool saveInitialCamera = !saveEffectFraming && (transitionSettings_.enabled || view.orbitEnabled);
     glm::vec3 savedCamera = saveInitialCamera ? transitionCameraStart_ : cameraPosition_;
@@ -3380,77 +2240,58 @@ bool Renderer::saveTransformSettings() const {
         savedTarget = terrainEditorCamera_->originalTarget;
     }
 #endif
+    parsed.cameraPosition = savedCamera;
     if (saveEffectFraming) {
-        const auto& framing = *effectCamera_;
-        file << "effect_camera " << savedTarget.x << ' ' << savedTarget.y << ' ' << savedTarget.z << ' '
-             << framing.up.x << ' ' << framing.up.y << ' ' << framing.up.z << ' '
-             << framing.fov << ' ' << framing.aspect << '\n';
+        parsed.effectCamera = effectCamera_;
+        parsed.effectCameraTarget = savedTarget;
     }
-    file << "sun_present " << (sunPresent_ ? 1 : 0) << "\n"
-         << "camera_position " << savedCamera.x << ' '
-         << savedCamera.y << ' ' << savedCamera.z << "\n"
-         << "ambient_color " << ambientLightColor_.r << ' '
-         << ambientLightColor_.g << ' ' << ambientLightColor_.b << "\n"
-         << "ambient_intensity " << ambientLightIntensity_ << "\n"
-         << "sun_light_direction " << sunLightDirection_.x << ' '
-         << sunLightDirection_.y << ' ' << sunLightDirection_.z << "\n"
-         << "sun_light_color " << sunLightColor_.r << ' '
-         << sunLightColor_.g << ' ' << sunLightColor_.b << "\n"
-         << "sun_light_intensity " << sunLightIntensity_ << "\n"
-         << "shader_demo " << postProcessEffect_ << ' '
-         << postProcessStrength_ << ' ' << postProcessParameter_ << ' '
-         << postProcessSplitPosition_ << ' ' << (postProcessSplitView_ ? 1 : 0) << "\n";
-    for (const std::uint32_t nodeId : removedSceneNodeIds_) {
-        file << "node_removed " << nodeId << "\n";
-    }
-    for (const ModelNode& node : meshData_.additionalNodes) {
+    for (const ModelNode& node : document_.mesh.additionalNodes) {
         if (node.objectType != SceneObjectType::ParticleSystem) {
             continue;
         }
         const auto systemIt = particleSystems_.find(node.nodeId);
         if (systemIt != particleSystems_.end()) {
-            saveParticleSystemSettings(file, node.nodeId, systemIt->second.settings());
+            parsed.pendingParticleSystems.push_back({node.nodeId, systemIt->second.settings()});
         }
     }
-
-    saveRealtimeEffects(file, sceneReference);
+    collectRealtimeEffects(parsed, target);
 
     std::unordered_set<std::size_t> activeMaterialIndices;
-    if (!meshData_.materials.empty()) {
+    if (!document_.mesh.materials.empty()) {
         activeMaterialIndices.insert(0);
     }
-    for (const SceneModelResource& model : sceneModelResources_) {
+    for (const SceneModelResource& model : document_.models) {
         for (std::size_t materialIndex = 0;
              materialIndex < model.materialCount;
              ++materialIndex) {
             const std::size_t sceneMaterialIndex =
                 static_cast<std::size_t>(model.materialStart) + materialIndex;
-            if (sceneMaterialIndex < meshData_.materials.size()) {
+            if (sceneMaterialIndex < document_.mesh.materials.size()) {
                 activeMaterialIndices.insert(sceneMaterialIndex);
             }
         }
     }
-    for (const MeshPart& part : meshData_.parts) {
+    for (const MeshPart& part : document_.mesh.parts) {
         // Generated surfaces are present before node removals are loaded.
         // Preserve their material slots for saved overrides.
         const bool regenerated = part.nodeId == kTerrainRoadSceneNodeId ||
             (part.nodeId >= kWaterSceneNodeId && part.nodeId < kGrassSceneNodeId) ||
             grassLodForLayer(part.nodeId - kGrassLodNodeBase).has_value();
-        if (part.materialIndex < meshData_.materials.size() &&
-            (regenerated || !removedSceneNodeIds_.contains(part.nodeId))) {
+        if (part.materialIndex < document_.mesh.materials.size() &&
+            (regenerated || !document_.removed.contains(part.nodeId))) {
             activeMaterialIndices.insert(part.materialIndex);
         }
     }
-    if (sunPresent_ && sunMaterialIndex_ < meshData_.materials.size()) {
+    if (sunPresent_ && sunMaterialIndex_ < document_.mesh.materials.size()) {
         activeMaterialIndices.insert(sunMaterialIndex_);
     }
     const auto collectActiveNodeMaterials =
         [this, &activeMaterialIndices](const auto& self, const ModelNode& node) -> void {
-            if (removedSceneNodeIds_.contains(node.nodeId)) {
+            if (document_.removed.contains(node.nodeId)) {
                 return;
             }
             if (node.materialOverride >= 0 &&
-                static_cast<std::size_t>(node.materialOverride) < meshData_.materials.size()) {
+                static_cast<std::size_t>(node.materialOverride) < document_.mesh.materials.size()) {
                 activeMaterialIndices.insert(
                     static_cast<std::size_t>(node.materialOverride)
                 );
@@ -3459,134 +2300,62 @@ bool Renderer::saveTransformSettings() const {
                 self(self, child);
             }
         };
-    collectActiveNodeMaterials(collectActiveNodeMaterials, meshData_.hierarchy);
-    for (const ModelNode& node : meshData_.additionalNodes) {
+    collectActiveNodeMaterials(collectActiveNodeMaterials, document_.mesh.hierarchy);
+    for (const ModelNode& node : document_.mesh.additionalNodes) {
         collectActiveNodeMaterials(collectActiveNodeMaterials, node);
     }
-    MaterialIndexRemap materialIndexRemap;
+    auto& materialIndexRemap = snapshot.materialIndices;
     const auto addMaterial = [&](std::size_t index) {
         if (activeMaterialIndices.contains(index)) materialIndexRemap.try_emplace(index, materialIndexRemap.size());
     };
     addMaterial(0);
     // The loader creates regular model materials before terrain and player materials,
     // including models added after those objects were created in the editor.
-    for (const auto& model : sceneModelResources_) {
+    for (const auto& model : document_.models) {
         if (model.playerModel) continue;
         for (std::size_t index = 0; index < model.materialCount; ++index) {
             addMaterial(model.materialStart + index);
         }
     }
-    for (std::size_t index = 1; index < meshData_.materials.size(); ++index) {
+    for (std::size_t index = 1; index < document_.mesh.materials.size(); ++index) {
         addMaterial(index);
     }
-    saveNodeTransformSettings(file, meshData_.hierarchy);
-    for (const ModelNode& node : meshData_.additionalNodes) {
-        saveNodeTransformSettings(file, node);
-    }
-    saveNodeRenderSettings(file, meshData_.hierarchy);
-    for (const ModelNode& node : meshData_.additionalNodes) {
-        saveNodeRenderSettings(file, node);
-    }
-    saveNodeAnimationSettings(file, meshData_.hierarchy);
-    for (const ModelNode& node : meshData_.additionalNodes) {
-        saveNodeAnimationSettings(file, node);
-    }
-    saveUserMaterials(file, meshData_.materials, materialIndexRemap);
-    for (std::size_t index = 0; index < meshData_.materials.size(); ++index) {
-        const auto remap = materialIndexRemap.find(index);
-        if (remap == materialIndexRemap.end()) continue;
-        const auto& m = meshData_.materials[index];
-        if (!m.drawBackFacesFirst && !m.depthLessEqual && !m.samplesOpaqueScene &&
-            !m.transitionOpacity && !m.customParameters) continue;
-        const auto& a = m.shaderParameters0;
-        const auto& b = m.shaderParameters1;
-        file << "material_effect " << remap->second << ' ' << m.drawBackFacesFirst << ' '
-             << m.depthLessEqual << ' ' << m.samplesOpaqueScene << ' ' << m.transitionOpacity << ' '
-             << m.transitionVisibleFrom << ' ' << m.transitionVisibleUntil << ' ' << m.customParameters << ' '
-             << a.x << ' ' << a.y << ' ' << a.z << ' ' << a.w << ' '
-             << b.x << ' ' << b.y << ' ' << b.z << ' ' << b.w << "\n";
-    }
-    saveNodeMaterialSettings(file, meshData_.hierarchy, materialIndexRemap);
-    for (const ModelNode& node : meshData_.additionalNodes) {
-        saveNodeMaterialSettings(file, node, materialIndexRemap);
-    }
-    file.close();
-    std::error_code ignored;
-    if (!file) {
-        std::filesystem::remove(pendingScene, ignored);
-        return false;
-    }
-
-    const auto layoutPath = configPath.parent_path() / placementReference;
-    auto backup = layoutPath;
-    backup += suffix;
-    bool backedUp = false;
-    bool layoutPublished = false;
-    try {
-        if (!placementReference.empty()) {
-            if (std::filesystem::exists(layoutPath)) {
-                backedUp = std::filesystem::copy_file(layoutPath, backup);
-            }
-            std::vector<PlacementBatch> layouts;
-            layouts.reserve(placementBatches_.size());
-            for (const auto& batch : placementBatches_) layouts.push_back(batch.layout);
-            saveScenePlacements(layoutPath, layouts);
-            layoutPublished = true;
-        }
-        std::filesystem::rename(pendingScene, configPath);
-    } catch (const std::exception& error) {
-        if (layoutPublished) {
-            std::error_code restoreError;
-            if (backedUp) std::filesystem::rename(backup, layoutPath, restoreError);
-            else std::filesystem::remove(layoutPath, restoreError);
-            if (restoreError) {
-                std::cerr << "warning: failed to restore placement layout: " << restoreError.message() << '\n';
-                // Leave the backup available if the filesystem prevented rollback.
-                backedUp = false;
-            }
-        }
-        std::filesystem::remove(pendingScene, ignored);
-        if (backedUp) std::filesystem::remove(backup, ignored);
-        std::cerr << "warning: failed to save scene: " << error.what() << '\n';
-        return false;
-    }
-    if (backedUp) std::filesystem::remove(backup, ignored);
-    return true;
+    return snapshot;
 }
 
 bool Renderer::removeSceneNodeById(std::uint32_t nodeId) {
     std::vector<std::uint32_t> removedNodeIds;
     bool removed = false;
     const bool removingSun = sunPresent_ && nodeId == sunNodeId_;
-    if (meshData_.hierarchy.nodeId == nodeId) {
-        if (meshData_.hierarchy.name == "Scene") {
+    if (document_.mesh.hierarchy.nodeId == nodeId) {
+        if (document_.mesh.hierarchy.name == "Scene") {
             clearSceneData();
-            selectedModelNode_ = nullptr;
+            selectedNode_.reset();
             updateBoundingBoxVertices();
             return true;
         }
-        collectModelNodeIds(meshData_.hierarchy, removedNodeIds);
+        collectModelNodeIds(document_.mesh.hierarchy, removedNodeIds);
         ModelNode replacement;
         replacement.nodeId = nodeId;
         replacement.renderEnabled = false;
-        meshData_.hierarchy = std::move(replacement);
+        document_.mesh.hierarchy = std::move(replacement);
         removed = true;
-    } else if (removeModelNodeFromChildren(meshData_.hierarchy, nodeId, removedNodeIds)) {
+    } else if (removeModelNodeFromChildren(document_.mesh.hierarchy, nodeId, removedNodeIds)) {
         removed = true;
     } else {
         const auto nodeIt = std::find_if(
-            meshData_.additionalNodes.begin(),
-            meshData_.additionalNodes.end(),
+            document_.mesh.additionalNodes.begin(),
+            document_.mesh.additionalNodes.end(),
             [nodeId](const ModelNode& node) {
                 return node.nodeId == nodeId;
             }
         );
-        if (nodeIt != meshData_.additionalNodes.end()) {
+        if (nodeIt != document_.mesh.additionalNodes.end()) {
             collectModelNodeIds(*nodeIt, removedNodeIds);
-            meshData_.additionalNodes.erase(nodeIt);
+            document_.mesh.additionalNodes.erase(nodeIt);
             removed = true;
         } else {
-            for (auto& object : meshData_.additionalNodes) {
+            for (auto& object : document_.mesh.additionalNodes) {
                 if (removeModelNodeFromChildren(object, nodeId, removedNodeIds)) {
                     removed = true;
                     break;
@@ -3597,7 +2366,9 @@ bool Renderer::removeSceneNodeById(std::uint32_t nodeId) {
     if (!removed) {
         return false;
     }
-    selectedModelNode_ = nullptr;
+    selectedNode_.reset();
+
+    for (const auto id : removedNodeIds) document_.invalidate(id);
 
     const bool removingPlayer = std::find(removedNodeIds.begin(), removedNodeIds.end(),
         kPlayerSceneNodeId) != removedNodeIds.end();
@@ -3623,7 +2394,7 @@ bool Renderer::removeSceneNodeById(std::uint32_t nodeId) {
     }
 
     for (const std::uint32_t removedNodeId : removedNodeIds) {
-        removedSceneNodeIds_.insert(removedNodeId);
+        document_.removed.insert(removedNodeId);
         if (modelGravity_.erase(removedNodeId)) physicsWorld_->removeGravityBox(removedNodeId);
         enemyPatrols_.erase(removedNodeId);
         particleSystems_.erase(removedNodeId);
@@ -3661,13 +2432,13 @@ bool Renderer::removeSceneNodeById(std::uint32_t nodeId) {
         particleTexturePathBuffer_.fill('\0');
     }
 
-    std::erase_if(meshData_.skeletalAnimationInstances, [&removedNodeIds](const auto& instance) {
+    std::erase_if(document_.mesh.skeletalAnimationInstances, [&removedNodeIds](const auto& instance) {
         return std::find(removedNodeIds.begin(), removedNodeIds.end(), instance.rootNodeId) != removedNodeIds.end();
     });
-    sceneModelResources_.erase(
+    document_.models.erase(
         std::remove_if(
-            sceneModelResources_.begin(),
-            sceneModelResources_.end(),
+            document_.models.begin(),
+            document_.models.end(),
             [&removedNodeIds](const SceneModelResource& model) {
                 return std::find(
                     removedNodeIds.begin(),
@@ -3676,7 +2447,7 @@ bool Renderer::removeSceneNodeById(std::uint32_t nodeId) {
                 ) != removedNodeIds.end();
             }
         ),
-        sceneModelResources_.end()
+        document_.models.end()
     );
 
     recalculateSceneBounds();

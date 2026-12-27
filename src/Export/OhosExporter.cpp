@@ -1,3 +1,4 @@
+#include "vulkcore/Scene/SceneSerializer.hpp"
 #include "vulkcore/Export/OhosExporter.hpp"
 #include "vulkcore/Terrain/ScenePlacement.hpp"
 
@@ -8,6 +9,7 @@
 #include <regex>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -24,7 +26,25 @@ void writeText(const fs::path& path, const std::string& text) {
     fs::create_directories(path.parent_path());
     std::ofstream stream(path, std::ios::binary);
     stream << text;
+    stream.close();
     if (!stream) throw std::runtime_error("Cannot write " + path.string());
+}
+
+void publishProject(const fs::path& staging, const fs::path& output) {
+#ifdef _WIN32
+    // A newly copied file can still have a short-lived handle blocking directory rename.
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        std::error_code error;
+        fs::rename(staging, output, error);
+        if (!error) return;
+        if ((error != std::errc::permission_denied && error != std::errc::device_or_resource_busy)
+            || fs::exists(output)) {
+            throw fs::filesystem_error("Cannot publish HarmonyOS project", staging, output, error);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50 << attempt));
+    }
+#endif
+    fs::rename(staging, output);
 }
 
 void copyTree(const fs::path& source, const fs::path& destination) {
@@ -69,32 +89,6 @@ void replaceAll(std::string& text, const std::string& token, const std::string& 
         text.replace(offset, token.size(), value);
         offset += value.size();
     }
-}
-
-struct QuotedField {
-    std::size_t start;
-    std::size_t length;
-    std::string value;
-};
-
-std::vector<QuotedField> quotedFields(const std::string& line) {
-    std::vector<QuotedField> fields;
-    for (std::size_t index = 0; index < line.size(); ++index) {
-        if (line[index] != '"') continue;
-        const auto start = index++;
-        std::string value;
-        bool closed = false;
-        for (; index < line.size(); ++index) {
-            if (line[index] == '"') { closed = true; break; }
-            if (line[index] == '\\') {
-                if (++index == line.size()) break;
-            }
-            value += line[index];
-        }
-        if (!closed) throw std::runtime_error("Unterminated quoted scene field: " + line);
-        fields.push_back({start, index - start + 1, std::move(value)});
-    }
-    return fields;
 }
 
 class ResourceCollector {
@@ -177,46 +171,11 @@ private:
 };
 
 std::string rewriteScene(const std::string& input, ResourceCollector& collector, bool omitRoads) {
-    std::istringstream stream(input);
-    std::ostringstream result;
-    std::string line;
-    while (std::getline(stream, line)) {
-        std::istringstream tokens(line);
-        std::string key;
-        tokens >> key;
-        if (omitRoads && (key == "terrain_road" || key == "terrain_road_ochre_ratio")) continue;
-        const bool placements = key == "scene_placements";
-        const bool forest = key == "forest_species";
-        const bool model = key == "model_resource_path" || key == "player_model_resource" || forest;
-        const bool reference = placements || model || key == "terrain_resource" || key == "water_resource" ||
-            key == "terrain_road_layout" || key == "realtime_effect";
-        const bool material = key == "material";
-        const bool textures = key == "material_textures";
-        const bool particle = key == "particle_system_object" || key == "particle_system";
-        if (reference || material || textures || particle) {
-            auto fields = quotedFields(line);
-            const std::size_t first = material ? 1 : 0;
-            const std::size_t count = textures ? 2 : 1;
-            if (fields.size() != first + count + (forest ? 1 : 0)) {
-                throw std::runtime_error("Invalid path fields in scene record: " + key);
-            }
-            if (key == "particle_system_object") {
-                const auto& texture = fields.front();
-                std::istringstream suffix(line.substr(texture.start + texture.length));
-                std::string mode;
-                if (suffix >> mode; mode == "flipbook") continue;
-            }
-            for (std::size_t index = first + count; index-- > first;) {
-                auto& field = fields[index];
-                std::ostringstream encoded;
-                encoded << std::quoted(placements ? collector.placements(field.value) :
-                    collector.path(field.value, reference, model && !forest, forest));
-                line.replace(field.start, field.length, encoded.str());
-            }
-        }
-        result << line << '\n';
-    }
-    return result.str();
+    return rewriteSceneReferences(input, [&](SceneReferenceKind kind, const std::string& value) {
+        if (kind == SceneReferenceKind::Placement) return collector.placements(value);
+        return collector.path(value, kind != SceneReferenceKind::Texture,
+            kind == SceneReferenceKind::Model, kind == SceneReferenceKind::Forest);
+    }, omitRoads);
 }
 } // namespace
 
@@ -304,7 +263,7 @@ std::filesystem::path exportOhosProject(const OhosExportOptions& options) {
         std::ostringstream manifest;
         for (const auto& name : files) manifest << name << '\n';
         writeText(payload / "manifest.txt", manifest.str());
-        fs::rename(staging, output);
+        publishProject(staging, output);
     } catch (...) {
         std::error_code ignored;
         fs::remove_all(staging, ignored);

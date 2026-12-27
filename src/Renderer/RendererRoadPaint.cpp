@@ -21,7 +21,7 @@ bool Renderer::terrainEditorActive() const {
 void Renderer::bindRoadIndex(std::uint32_t frame) {
     const auto& buffer = *roadFrameBuffers_[frame].buffer;
     const VkDescriptorBufferInfo info{buffer.handle(), 0, buffer.size()};
-    const auto materialCount = meshData_.materials.size();
+    const auto materialCount = document_.mesh.materials.size();
     for (std::size_t i = 0; i < materialCount; ++i) {
         const VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr,
             descriptorSets_[frame * materialCount + i], kTerrainRoadBinding, 0, 1,

@@ -33,14 +33,14 @@ float groveDensity(glm::vec2 position, float cellSize, std::uint32_t seed) {
 } // namespace
 
 std::size_t Renderer::appendStaticModel(MeshData mesh) {
-    const auto vertexOffset = static_cast<std::uint32_t>(meshData_.vertices.size());
-    const auto indexOffset = static_cast<std::uint32_t>(meshData_.indices.size());
-    const auto materialOffset = static_cast<std::uint32_t>(meshData_.materials.size());
-    meshData_.vertices.insert(meshData_.vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
-    meshData_.bindPoseVertices.insert(meshData_.bindPoseVertices.end(), mesh.vertices.begin(), mesh.vertices.end());
-    meshData_.skinSourceVertices.insert(meshData_.skinSourceVertices.end(), mesh.vertices.begin(), mesh.vertices.end());
-    for (const auto index : mesh.indices) meshData_.indices.push_back(vertexOffset + index);
-    meshData_.materials.insert(meshData_.materials.end(), std::make_move_iterator(mesh.materials.begin()),
+    const auto vertexOffset = static_cast<std::uint32_t>(document_.mesh.vertices.size());
+    const auto indexOffset = static_cast<std::uint32_t>(document_.mesh.indices.size());
+    const auto materialOffset = static_cast<std::uint32_t>(document_.mesh.materials.size());
+    document_.mesh.vertices.insert(document_.mesh.vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
+    document_.mesh.bindPoseVertices.insert(document_.mesh.bindPoseVertices.end(), mesh.vertices.begin(), mesh.vertices.end());
+    document_.mesh.skinSourceVertices.insert(document_.mesh.skinSourceVertices.end(), mesh.vertices.begin(), mesh.vertices.end());
+    for (const auto index : mesh.indices) document_.mesh.indices.push_back(vertexOffset + index);
+    document_.mesh.materials.insert(document_.mesh.materials.end(), std::make_move_iterator(mesh.materials.begin()),
         std::make_move_iterator(mesh.materials.end()));
     for (auto& part : mesh.parts) {
         part.firstIndex += indexOffset;

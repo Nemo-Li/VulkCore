@@ -788,11 +788,11 @@ VkPipeline Renderer::sunShadowPipelineForMaterial(const MaterialData& material) 
 SceneLoadTask Renderer::prepareScenePipelines(bool incremental) {
     // Warm visible and off-camera materials while the loading UI can still draw.
     std::unordered_set<std::uint32_t> preparedMaterials;
-    for (const MeshPart& part : meshData_.parts) {
+    for (const MeshPart& part : document_.mesh.parts) {
         if (!incremental && !part.terrainBounds && !grassLodForLayer(part.nodeId - kGrassLodNodeBase)) continue;
         const std::uint32_t index = materialIndexForPart(part);
-        if (index >= meshData_.materials.size() || !preparedMaterials.insert(index).second) continue;
-        const MaterialData& material = meshData_.materials[index];
+        if (index >= document_.mesh.materials.size() || !preparedMaterials.insert(index).second) continue;
+        const MaterialData& material = document_.mesh.materials[index];
         const bool hdr = hdrComposition_ != nullptr;
         if (material.doubleSided && material.drawBackFacesFirst && isTransparentMaterial(material)) {
             graphicsPipelineForMaterial(material, hdr, VK_CULL_MODE_FRONT_BIT);
@@ -809,7 +809,7 @@ SceneLoadTask Renderer::prepareScenePipelines(bool incremental) {
 std::uint32_t Renderer::materialIndexForPart(const MeshPart& part) const {
     const std::int32_t overrideIndex = inheritedMaterialOverrideForSceneNode(part.nodeId);
     if (overrideIndex >= 0 &&
-        static_cast<std::size_t>(overrideIndex) < meshData_.materials.size()) {
+        static_cast<std::size_t>(overrideIndex) < document_.mesh.materials.size()) {
         return static_cast<std::uint32_t>(overrideIndex);
     }
     return part.materialIndex;

@@ -36,7 +36,7 @@ void Renderer::queueSceneOpen(const std::filesystem::path& path) {
 
 void Renderer::queueSceneClose() {
     if (pendingSceneChange_ != EditorSceneChange::None || !fixedFrameOutput_.empty() ||
-        (currentScenePath_.empty() && !editorDirty_)) {
+        (document_.path.empty() && !editorDirty_)) {
         return;
     }
     pendingSceneChange_ = EditorSceneChange::Close;
@@ -190,13 +190,13 @@ bool Renderer::drawGameEditor() {
         editorSceneChangeConfirmed_ = false;
     };
     const auto openScene = [&] {
-        openEditorFilePicker("Open Scene", EditorFileType::Scene, currentScenePath_.empty() ?
-            scenesDirectory_ : currentScenePath_.parent_path(),
+        openEditorFilePicker("Open Scene", EditorFileType::Scene, document_.path.empty() ?
+            scenesDirectory_ : document_.path.parent_path(),
             [this](const auto& path) { queueSceneOpen(path); });
     };
-    const bool canSave = editorDirty_ || !currentScenePath_.empty();
+    const bool canSave = editorDirty_ || !document_.path.empty();
     const auto saveScene = [&] {
-        if (saveSceneResource(currentScenePath_)) editorDirty_ = false;
+        if (saveSceneResource(document_.path)) editorDirty_ = false;
     };
     const bool modalOpen = ImGui::IsPopupOpen(nullptr,
         ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
@@ -226,7 +226,7 @@ bool Renderer::drawGameEditor() {
         if (ImGui::MenuItem("Save", nullptr, false, canSave)) saveScene();
         if (ImGui::MenuItem("Import Realtime Effect...")) {
             openEditorFilePicker("Select the exported .vfx3d file", EditorFileType::RealtimeEffect,
-                currentScenePath_.empty() ? scenesDirectory_ : currentScenePath_.parent_path(),
+                document_.path.empty() ? scenesDirectory_ : document_.path.parent_path(),
                 [this](const auto& path) { importRealtimeEffect(path); });
         }
         if (ImGui::MenuItem("Edit Mode", "F5", sceneEditMode_)) setSceneEditMode(!sceneEditMode_);
@@ -260,9 +260,9 @@ bool Renderer::drawGameEditor() {
             ImGui::EndMenu();
         }
         ImGui::Separator();
-        const std::string sceneName = currentScenePath_.empty()
+        const std::string sceneName = document_.path.empty()
             ? (editorDirty_ ? "Untitled" : "Drop a .scene file to open")
-            : pathUtf8(currentScenePath_.filename());
+            : pathUtf8(document_.path.filename());
         const std::string title = sceneName + (editorDirty_ ? " *" : "");
         ImGui::TextDisabled("%s", title.c_str());
         ImGui::EndMenuBar();
@@ -363,19 +363,19 @@ bool Renderer::movePlayerSpawn(const glm::vec2& position) {
 
 glm::vec3 Renderer::updateGameEditorSelection(float deltaSeconds, bool viewportHovered) {
     const auto& io = ImGui::GetIO();
-    if (!sceneEditMode_ || terrainEditorActive() || editorSelection_ != EditorSelection::Node || !selectedModelNode_ ||
+    if (!sceneEditMode_ || terrainEditorActive() || editorSelection_ != EditorSelection::Node || !selectedModelNode() ||
         pendingSceneChange_ != EditorSceneChange::None || pendingSceneNodeRemoval_ ||
         io.KeyMods != 0 || io.WantTextInput || ImGui::IsAnyItemActive() || ImGui::GetDragDropPayload() ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
         return glm::vec3(0.0f);
     }
 
-    auto& node = *selectedModelNode_;
+    auto& node = *selectedModelNode();
     const auto id = node.nodeId;
     const bool terrain = id >= kTerrainSceneNodeId && id < kPlayerSceneNodeId;
     const bool grass = id == kGrassSceneNodeId || grassLodForLayer(id - kGrassLodNodeBase).has_value();
     if (terrain || grass || id == kTerrainRoadSceneNodeId || id == kTornadoPreviewNodeId ||
-        (&node == &meshData_.hierarchy && node.name == "Scene")) {
+        (&node == &document_.mesh.hierarchy && node.name == "Scene")) {
         return glm::vec3(0.0f);
     }
 
@@ -433,20 +433,20 @@ glm::vec3 Renderer::updateGameEditorSelection(float deltaSeconds, bool viewportH
 }
 
 void Renderer::drawGameSelectionOutline(const glm::mat4& clipFromScene) {
-    if (!sceneEditMode_ || editorSelection_ != EditorSelection::Node || !selectedModelNode_) return;
-    const auto& node = *selectedModelNode_;
+    if (!sceneEditMode_ || editorSelection_ != EditorSelection::Node || !selectedModelNode()) return;
+    const auto& node = *selectedModelNode();
     if (!isSceneNodeRenderEnabled(node.nodeId)) return;
 
     glm::vec3 minimum = node.boundsMinimum;
     glm::vec3 maximum = node.boundsMaximum;
     glm::mat4 transform = transformForSceneNode(node.nodeId);
-    if (editorPart_ && *editorPart_ < meshData_.parts.size()) {
-        const auto& part = meshData_.parts[*editorPart_];
+    if (editorPart_ && *editorPart_ < document_.mesh.parts.size()) {
+        const auto& part = document_.mesh.parts[*editorPart_];
         if (part.indexCount > 0) {
             minimum = glm::vec3(std::numeric_limits<float>::max());
             maximum = -minimum;
             for (std::size_t i = part.firstIndex, end = i + part.indexCount; i < end; ++i) {
-                const auto& position = meshData_.vertices[meshData_.indices[i]].position;
+                const auto& position = document_.mesh.vertices[document_.mesh.indices[i]].position;
                 minimum = glm::min(minimum, position);
                 maximum = glm::max(maximum, position);
             }
@@ -537,31 +537,31 @@ void Renderer::drawGameOutliner() {
     const auto select = [&](const char* label, EditorSelection selection) {
         if (ImGui::Selectable(label, editorSelection_ == selection)) {
             editorSelection_ = selection;
-            selectedModelNode_ = nullptr;
+            selectedNode_.reset();
             editorPart_.reset();
         }
     };
     select("Environment", EditorSelection::Environment);
-    if (!currentScenePath_.empty()) select("Skybox", EditorSelection::Skybox);
+    if (!document_.path.empty()) select("Skybox", EditorSelection::Skybox);
     if (playerController_.active()) select("Player Settings", EditorSelection::PlayerSettings);
 
     const auto selectNode = [&](ModelNode& node, std::optional<std::uint32_t> part = std::nullopt) {
         editorSelection_ = EditorSelection::Node;
         editorPart_ = part;
-        selectedModelNode_ = &node;
+        selectedNode_ = document_.reference(node.nodeId);
     };
     const auto drawRoot = [&](const auto& self, ModelNode& root) -> void {
-        if (removedSceneNodeIds_.contains(root.nodeId) || root.name.empty() ||
+        if (document_.removed.contains(root.nodeId) || root.name.empty() ||
             (root.children.empty() && root.meshPartIndices.empty() &&
                 root.objectType != SceneObjectType::ParticleSystem &&
                 root.objectType != SceneObjectType::RealtimeEffect)) return;
         ImGui::PushID(static_cast<int>(root.nodeId));
-        const bool sceneRoot = &root == &meshData_.hierarchy && root.name == "Scene";
+        const bool sceneRoot = &root == &document_.mesh.hierarchy && root.name == "Scene";
         const bool grass = root.nodeId == kGrassSceneNodeId;
         const bool expand = grass || !root.children.empty() || !root.meshPartIndices.empty();
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow;
         if (!expand) flags |= ImGuiTreeNodeFlags_Leaf;
-        if (editorSelection_ == EditorSelection::Node && selectedModelNode_ == &root && !editorPart_) {
+        if (editorSelection_ == EditorSelection::Node && selectedNode_ == document_.reference(root.nodeId) && !editorPart_) {
             flags |= ImGuiTreeNodeFlags_Selected;
         }
         const auto* resource = sceneModelResourceForNode(root);
@@ -578,12 +578,12 @@ void Renderer::drawGameOutliner() {
             // Flatten deep authoring hierarchies into mesh rows. Every mesh remains reachable.
             const auto drawParts = [&](const auto& self, ModelNode& node) -> void {
                 for (const auto part : node.meshPartIndices) {
-                    if (part >= meshData_.parts.size() || removedSceneNodeIds_.contains(node.nodeId)) continue;
+                    if (part >= document_.mesh.parts.size() || document_.removed.contains(node.nodeId)) continue;
                     ImGui::PushID(static_cast<int>(part));
                     std::string label = node.name.empty() ? "Mesh" : node.name;
                     if (node.meshPartIndices.size() > 1) {
-                        const auto index = materialIndexForPart(meshData_.parts[part]);
-                        if (index < meshData_.materials.size()) label += " / " + meshData_.materials[index].name;
+                        const auto index = materialIndexForPart(document_.mesh.parts[part]);
+                        if (index < document_.mesh.materials.size()) label += " / " + document_.mesh.materials[index].name;
                     }
                     if (ImGui::Selectable(label.c_str(), editorPart_ == part)) selectNode(node, part);
                     ImGui::PopID();
@@ -596,13 +596,13 @@ void Renderer::drawGameOutliner() {
         }
         ImGui::PopID();
     };
-    drawRoot(drawRoot, meshData_.hierarchy);
-    for (auto& object : meshData_.additionalNodes) drawRoot(drawRoot, object);
+    drawRoot(drawRoot, document_.mesh.hierarchy);
+    for (auto& object : document_.mesh.additionalNodes) drawRoot(drawRoot, object);
 
     if (pendingSceneChange_ == EditorSceneChange::None && ImGui::IsWindowFocused() &&
-        editorSelection_ == EditorSelection::Node && selectedModelNode_ && editorDeletePressed()) {
-        const auto id = selectedModelNode_->nodeId;
-        if (selectedModelNode_ == &meshData_.hierarchy) {
+        editorSelection_ == EditorSelection::Node && selectedModelNode() && editorDeletePressed()) {
+        const auto id = selectedModelNode()->nodeId;
+        if (selectedModelNode() == &document_.mesh.hierarchy) {
             sceneStatusFailed_ = true;
             sceneStatus_ = "Select an object inside the scene group to remove it.";
         } else if (id >= kTerrainSceneNodeId && id < kPlayerSceneNodeId) {
@@ -612,7 +612,7 @@ void Renderer::drawGameOutliner() {
             sceneStatusFailed_ = true;
             sceneStatus_ = "Edit the terrain_road_layout or terrain_road_path records to remove the road.";
         } else {
-            pendingSceneNodeRemoval_ = id;
+            pendingSceneNodeRemoval_ = document_.reference(id);
         }
     }
 }
@@ -650,7 +650,7 @@ void Renderer::changeEditorMaterialTexture(std::uint32_t index, const std::files
         // Decode before changing the material so unreadable files leave the current texture intact.
         const Texture candidate(*context_, path);
     }
-    auto& material = meshData_.materials.at(index);
+    auto& material = document_.mesh.materials.at(index);
     material.texturePath = path;
     material.embeddedTexture = {};
     material.userModified = true;
@@ -658,9 +658,9 @@ void Renderer::changeEditorMaterialTexture(std::uint32_t index, const std::files
 }
 
 void Renderer::drawEditorMaterial(std::uint32_t index, std::string_view family) {
-    if (index >= meshData_.materials.size()) return;
+    if (index >= document_.mesh.materials.size()) return;
     ImGui::PushID(static_cast<int>(index));
-    MaterialData& material = meshData_.materials[index];
+    MaterialData& material = document_.mesh.materials[index];
     ImGui::SeparatorText("Graphics Pipeline");
     for (const auto stage : {ShaderStage::Vertex, ShaderStage::TessellationControl,
             ShaderStage::TessellationEvaluation, ShaderStage::Geometry, ShaderStage::Fragment}) {
@@ -699,7 +699,7 @@ void Renderer::drawEditorMaterial(std::uint32_t index, std::string_view family) 
                     if (!path.empty()) {
                         const Texture candidate(*context_, path);
                     }
-                    auto& edited = meshData_.materials.at(index);
+                    auto& edited = document_.mesh.materials.at(index);
                     edited.normalTexturePath = path;
                     edited.embeddedNormalTexture = {};
                     edited.userModified = true;
@@ -741,8 +741,8 @@ void Renderer::drawEnemyPatrol(const ModelNode& modelRoot) {
 
     if (auto* animation = sceneAnimation(modelRoot.nodeId)) {
         const auto selectClip = [&](const char* label, std::string& selection, bool walking) {
-            const auto clip = patrolAnimationClip(meshData_, *animation, selection, walking);
-            const auto* preview = clip ? meshData_.skeletalAnimations[animation->animationStart + *clip].name.c_str()
+            const auto clip = patrolAnimationClip(document_.mesh, *animation, selection, walking);
+            const auto* preview = clip ? document_.mesh.skeletalAnimations[animation->animationStart + *clip].name.c_str()
                 : (selection == "-" ? "Bind pose" : "Auto");
             if (!ImGui::BeginCombo(label, preview)) return;
             if (ImGui::Selectable("Auto", selection.empty())) {
@@ -754,7 +754,7 @@ void Renderer::drawEnemyPatrol(const ModelNode& modelRoot) {
                 editorDirty_ = true;
             }
             for (std::uint32_t i = 0; i < animation->animationCount; ++i) {
-                const auto& name = meshData_.skeletalAnimations[animation->animationStart + i].name;
+                const auto& name = document_.mesh.skeletalAnimations[animation->animationStart + i].name;
                 if (name.empty()) continue;
                 ImGui::PushID(static_cast<int>(i));
                 if (ImGui::Selectable(name.c_str(), selection == name)) {
@@ -866,8 +866,8 @@ void Renderer::drawGameInspector() {
         }
         const auto drawFirstMaterial = [&](const ModelNode& node, std::string_view family) {
             const auto firstPart = [&](const auto& self, const ModelNode& current) -> const MeshPart* {
-                if (!current.meshPartIndices.empty() && current.meshPartIndices.front() < meshData_.parts.size()) {
-                    return &meshData_.parts[current.meshPartIndices.front()];
+                if (!current.meshPartIndices.empty() && current.meshPartIndices.front() < document_.mesh.parts.size()) {
+                    return &document_.mesh.parts[current.meshPartIndices.front()];
                 }
                 for (const auto& child : current.children) {
                     if (const auto* part = self(self, child)) return part;
@@ -908,7 +908,7 @@ void Renderer::drawGameInspector() {
             } else {
                 ImGui::TextDisabled("Terrain material maps unavailable");
             }
-            if (const auto* terrain = findSceneNodeById(meshData_, kTerrainSceneNodeId)) {
+            if (const auto* terrain = findSceneNodeById(document_.mesh, kTerrainSceneNodeId)) {
                 drawFirstMaterial(*terrain, "terrain");
             }
         };
@@ -944,11 +944,11 @@ void Renderer::drawGameInspector() {
             }
             return;
         }
-        if (!selectedModelNode_) {
+        if (!selectedModelNode()) {
             ImGui::TextWrapped("Select an object in the scene.");
             return;
         }
-        auto& node = *selectedModelNode_;
+        auto& node = *selectedModelNode();
         ImGui::TextWrapped("%s", node.name.c_str());
         editorDirty_ |= ImGui::Checkbox("Visible", &node.renderEnabled);
         if (node.objectType == SceneObjectType::RealtimeEffect) {
@@ -1016,7 +1016,7 @@ void Renderer::drawGameInspector() {
             kMinimumModelScaleFactor, kMaximumModelScaleFactor);
         drawSkeletalAnimationControls(node, editorDirty_);
         if (sceneEditMode_ && resource && !resource->playerModel) {
-            if (const auto* root = findSceneNodeById(meshData_, resource->rootNodeId); root && root->hasBounds) {
+            if (const auto* root = findSceneNodeById(document_.mesh, resource->rootNodeId); root && root->hasBounds) {
                 drawEnemyPatrol(*root);
             }
         }
@@ -1027,8 +1027,8 @@ void Renderer::drawGameInspector() {
         }
         std::string_view family = "mesh";
         if (node.nodeId == kSunSceneNodeId) family = "sun";
-        if (editorPart_ && *editorPart_ < meshData_.parts.size()) {
-            drawEditorMaterial(materialIndexForPart(meshData_.parts[*editorPart_]), family);
+        if (editorPart_ && *editorPart_ < document_.mesh.parts.size()) {
+            drawEditorMaterial(materialIndexForPart(document_.mesh.parts[*editorPart_]), family);
         } else {
             drawFirstMaterial(node, family);
         }

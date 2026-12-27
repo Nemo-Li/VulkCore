@@ -339,6 +339,22 @@ set_target_properties(vulkcore_placement PROPERTIES POSITION_INDEPENDENT_CODE ON
 target_include_directories(vulkcore_placement PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(vulkcore_placement PUBLIC ${VULKCORE_GLM_TARGET} PRIVATE yaml-cpp::yaml-cpp)
 
+add_library(vulkcore_scene_io STATIC
+    src/Scene/SceneDocument.cpp
+    src/Scene/SceneReader.cpp
+    src/Scene/SceneReferences.cpp
+    src/Scene/SceneWriter.cpp
+    src/Terrain/RoadPaint.cpp
+)
+target_include_directories(vulkcore_scene_io PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(vulkcore_scene_io PUBLIC ${VULKCORE_GLM_TARGET} PRIVATE vulkcore_placement)
+if(VULKCORE_OHOS)
+    target_compile_definitions(vulkcore_scene_io PUBLIC VULKCORE_OHOS)
+endif()
+if(MSVC)
+    target_compile_options(vulkcore_scene_io PRIVATE /W4 /permissive- /utf-8)
+endif()
+
 set(VULKCORE_RUNTIME_SOURCES
     src/Renderer/Buffer.cpp
     src/Renderer/ParticleSystem.cpp
@@ -364,7 +380,6 @@ set(VULKCORE_RUNTIME_SOURCES
     src/Gameplay/Player.cpp
     src/Terrain/Grass.cpp
     src/Terrain/RoadLayout.cpp
-    src/Terrain/RoadPaint.cpp
     src/Terrain/Terrain.cpp
     src/Utils/FileUtils.cpp
     src/Utils/ModelLoader.cpp
@@ -389,7 +404,7 @@ else()
     set(VULKCORE_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets")
     add_library(vulkcore_export STATIC src/Export/OhosExporter.cpp)
     target_include_directories(vulkcore_export PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-    target_link_libraries(vulkcore_export PRIVATE vulkcore_placement)
+    target_link_libraries(vulkcore_export PRIVATE vulkcore_placement vulkcore_scene_io)
     target_compile_definitions(vulkcore_export PRIVATE
         VULKCORE_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"
         VULKCORE_EXPORT_SHADER_DIR=\"${VULKCORE_SHADER_BINARY_DIR}\")
@@ -484,6 +499,7 @@ target_compile_definitions(${VULKCORE_RUNTIME_TARGET}
 
 target_link_libraries(${VULKCORE_RUNTIME_TARGET}
     PUBLIC
+        vulkcore_scene_io
         Vulkan::Vulkan
         ${VULKCORE_GLFW_TARGET}
         ${VULKCORE_GLM_TARGET}
@@ -518,6 +534,11 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     # Requires a real Vulkan surface. Keep it out of unattended CTest runs.
     add_executable(vulkcore_renderer_baseline EXCLUDE_FROM_ALL tests/RendererBaseline.cpp)
     target_link_libraries(vulkcore_renderer_baseline PRIVATE vulkcore_runtime)
+    add_executable(vulkcore_scene_runtime_smoke EXCLUDE_FROM_ALL tests/SceneRuntimeSmoke.cpp)
+    target_link_libraries(vulkcore_scene_runtime_smoke PRIVATE vulkcore_runtime)
+    add_executable(vulkcore_scene_io_smoke tests/SceneIoSmoke.cpp)
+    target_link_libraries(vulkcore_scene_io_smoke PRIVATE vulkcore_scene_io vulkcore_placement)
+    add_test(NAME vulkcore_scene_io_smoke COMMAND vulkcore_scene_io_smoke)
 
     # Compile each header in isolation, without the renderer's include paths.
     add_library(vulkcore_cpu_headers OBJECT)

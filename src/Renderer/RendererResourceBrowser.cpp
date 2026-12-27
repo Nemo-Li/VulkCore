@@ -194,7 +194,7 @@ void Renderer::processSceneModelDrop() {
         return;
     }
 
-    auto* node = findSceneNodeById(meshData_, sceneModelResources_.back().rootNodeId);
+    auto* node = findSceneNodeById(document_.mesh, document_.models.back().rootNodeId);
     if (node && node->hasBounds) {
         auto assetName = utf8(path.stem());
         std::transform(assetName.begin(), assetName.end(), assetName.begin(),
@@ -202,7 +202,7 @@ void Renderer::processSceneModelDrop() {
         if (assetName.starts_with("enemy_")) enemyPatrols_.try_emplace(node->nodeId);
         modelGravity_.try_emplace(node->nodeId);
         if (terrainScene_) {
-            const glm::mat4 parentTransform = nodeManualTransform(meshData_.hierarchy);
+            const glm::mat4 parentTransform = nodeManualTransform(document_.mesh.hierarchy);
             const glm::vec3 halfSize = (node->boundsMaximum - node->boundsMinimum) * 0.5f;
             const glm::vec3 halfExtents = glm::abs(glm::vec3(parentTransform[0])) * halfSize.x +
                 glm::abs(glm::vec3(parentTransform[1])) * halfSize.y +
@@ -229,7 +229,7 @@ void Renderer::processSceneModelDrop() {
         }
     }
 
-    selectedModelNode_ = node;
+    selectedNode_ = node ? std::optional{document_.reference(node->nodeId)} : std::nullopt;
     editorSelection_ = EditorSelection::Node;
     editorPart_.reset();
     editorDirty_ = true;

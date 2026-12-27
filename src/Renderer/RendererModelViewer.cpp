@@ -167,7 +167,8 @@ void Renderer::loadModelViewerDrop() {
     viewerError_.clear();
 
     if (!modelPath.empty()) {
-        meshData_ = std::move(imported);
+        document_.replaceMesh(std::move(imported));
+        selectedNode_.reset();
         viewerFilename_ = utf8Filename(modelPath);
         viewerAnimationFilename_ = utf8Filename(animationPath);
         selectViewerModel(initialModel);
@@ -176,7 +177,7 @@ void Renderer::loadModelViewerDrop() {
 }
 
 void Renderer::selectViewerModel(std::size_t index) {
-    auto& models = meshData_.hierarchy.children;
+    auto& models = document_.mesh.hierarchy.children;
     for (std::size_t i = 0; i < models.size(); ++i) {
         models[i].renderEnabled = i == index;
     }
@@ -185,7 +186,7 @@ void Renderer::selectViewerModel(std::size_t index) {
 }
 
 void Renderer::selectViewerShape(std::optional<std::size_t> shape) {
-    auto& model = meshData_.hierarchy.children[viewerModelIndex_];
+    auto& model = document_.mesh.hierarchy.children[viewerModelIndex_];
     viewerPoints_.clear();
     for (std::size_t i = 0; i < model.children.size(); ++i) {
         auto& child = model.children[i];
@@ -194,17 +195,17 @@ void Renderer::selectViewerShape(std::optional<std::size_t> shape) {
         if (child.renderEnabled && !child.meshPartIndices.empty() && child.hasBounds &&
             child.boundsMinimum == child.boundsMaximum) {
             // A point-shaped FSHP has a single position across its indexed vertices.
-            const auto& part = meshData_.parts[child.meshPartIndices.front()];
-            viewerPoints_.push_back({part.nodeId, meshData_.indices[part.firstIndex]});
+            const auto& part = document_.mesh.parts[child.meshPartIndices.front()];
+            viewerPoints_.push_back({part.nodeId, document_.mesh.indices[part.firstIndex]});
         }
     }
     viewerShapeIndex_ = shape;
-    viewerHasSurface_ = hasTriangleSurface(meshData_, model);
+    viewerHasSurface_ = hasTriangleSurface(document_.mesh, model);
     fitViewerModel();
 }
 
 void Renderer::fitViewerModel() {
-    const auto& group = meshData_.hierarchy.children[viewerModelIndex_];
+    const auto& group = document_.mesh.hierarchy.children[viewerModelIndex_];
     const auto& model = viewerShapeIndex_ ? group.children[*viewerShapeIndex_] : group;
     modelCenter_ = model.boundsMinimum * 0.5f + model.boundsMaximum * 0.5f;
     const double radius = modelBoundsRadius(model);
@@ -234,7 +235,7 @@ void Renderer::drawViewerPoints(const glm::mat4& clipFromScene) {
     auto* drawList = ImGui::GetBackgroundDrawList();
     constexpr float radius = 5.0f;
     for (const auto& point : viewerPoints_) {
-        const auto& position = meshData_.vertices[point.vertexIndex].position;
+        const auto& position = document_.mesh.vertices[point.vertexIndex].position;
         const auto clip = clipFromScene * transformForSceneNode(point.nodeId) * glm::vec4(position, 1.0f);
         if (!(clip.w > 0.0f && clip.z >= 0.0f && clip.z <= clip.w &&
               std::abs(clip.x) <= clip.w && std::abs(clip.y) <= clip.w)) continue;
@@ -350,7 +351,7 @@ void Renderer::drawViewerTextures() {
 }
 
 bool Renderer::drawModelViewerUi() {
-    const bool hasModel = !meshData_.hierarchy.children.empty();
+    const bool hasModel = !document_.mesh.hierarchy.children.empty();
     const bool hasTextures = !viewerTextures_.archive.entries().empty();
     const bool textureView = hasTextures && viewerShowingTextures_;
     const bool hasContent = hasModel || hasTextures;
@@ -381,10 +382,10 @@ bool Renderer::drawModelViewerUi() {
             drawViewerTextures();
         } else if (hasModel) {
             ImGui::TextWrapped("%s", viewerFilename_.c_str());
-            auto& models = meshData_.hierarchy.children;
+            auto& models = document_.mesh.hierarchy.children;
             ImGui::Text("Model group (%zu)", models.size());
             auto index = viewerModelIndex_;
-            if (drawPreviewModelPicker(meshData_, index)) selectViewerModel(index);
+            if (drawPreviewModelPicker(document_.mesh, index)) selectViewerModel(index);
             auto& model = models[viewerModelIndex_];
             const auto shapeCount = std::count_if(model.children.begin(), model.children.end(),
                 [](const auto& node) { return !node.meshPartIndices.empty(); });

@@ -304,14 +304,14 @@ void Renderer::applyEditorShader() {
                     createParticlePipeline(true, hdrComposition_->geometryPass()));
             }
         } else if (dialog.material) {
-            selectedConfiguration = meshData_.materials.at(*dialog.material).shaderConfiguration;
+            selectedConfiguration = document_.mesh.materials.at(*dialog.material).shaderConfiguration;
             selectedConfiguration.shader(dialog.stage) = name;
             if (name == defaultShaderForStage(dialog.stage)) {
                 fixedPipelines.emplace_back(&graphicsPipeline_,
                     createMaterialGraphicsPipeline({}, {}, renderPass_, VK_CULL_MODE_BACK_BIT));
             }
-            for (std::size_t i = 0; i < meshData_.materials.size(); ++i) {
-                const auto& material = meshData_.materials[i];
+            for (std::size_t i = 0; i < document_.mesh.materials.size(); ++i) {
+                const auto& material = document_.mesh.materials[i];
                 const auto& configuration = i == *dialog.material ? selectedConfiguration : material.shaderConfiguration;
                 const auto& configuredName = configuration.shader(dialog.stage);
                 if ((configuredName.empty() ? defaultShaderForStage(dialog.stage) : configuredName) != name) continue;
@@ -374,7 +374,7 @@ void Renderer::applyEditorShader() {
         failedNodeGraphicsPipelineKeys_.erase(key);
     }
     if (dialog.material) {
-        auto& material = meshData_.materials[*dialog.material];
+        auto& material = document_.mesh.materials[*dialog.material];
         if (material.shaderConfiguration.shaderNames != selectedConfiguration.shaderNames) {
             material.shaderConfiguration = std::move(selectedConfiguration);
             material.userModified = true;

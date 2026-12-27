@@ -157,16 +157,16 @@ bool Renderer::importModelResource(
     const bool preserveSun = sunPresent_;
     if (preserveSun) {
         const auto sunNodeIt = std::find_if(
-            meshData_.additionalNodes.begin(),
-            meshData_.additionalNodes.end(),
+            document_.mesh.additionalNodes.begin(),
+            document_.mesh.additionalNodes.end(),
             [this](const ModelNode& node) {
                 return node.nodeId == sunNodeId_;
             }
         );
-        if (sunNodeIt != meshData_.additionalNodes.end()) {
+        if (sunNodeIt != document_.mesh.additionalNodes.end()) {
             preservedSunNode = *sunNodeIt;
-            if (sunMaterialIndex_ < meshData_.materials.size()) {
-                preservedSunMaterial = meshData_.materials[sunMaterialIndex_];
+            if (sunMaterialIndex_ < document_.mesh.materials.size()) {
+                preservedSunMaterial = document_.mesh.materials[sunMaterialIndex_];
             }
         }
     }
@@ -174,7 +174,7 @@ bool Renderer::importModelResource(
     // The CPU import is complete before changing scene data. Existing models,
     // particles, and the optional Sun remain in the scene.
     if (rebuildResources) context_->waitIdle();
-    selectedModelNode_ = nullptr;
+    selectedNode_.reset();
     sceneNodeTransforms_.clear();
     sceneNodeRenderEnabled_.clear();
     particleDrawRanges_.clear();
@@ -246,16 +246,16 @@ void Renderer::createSunMesh(
         material.emissionColor = glm::vec3(1.0f, 0.22f, 0.015f);
         material.emissionStrength = 3.5f;
     }
-    meshData_.materials.push_back(std::move(material));
-    sunMaterialIndex_ = static_cast<std::uint32_t>(meshData_.materials.size() - 1);
+    document_.mesh.materials.push_back(std::move(material));
+    sunMaterialIndex_ = static_cast<std::uint32_t>(document_.mesh.materials.size() - 1);
 
     const std::uint32_t sunNodeId = kSunSceneNodeId;
-    const std::uint32_t firstIndex = static_cast<std::uint32_t>(meshData_.indices.size());
-    const std::uint32_t vertexStart = static_cast<std::uint32_t>(meshData_.vertices.size());
+    const std::uint32_t firstIndex = static_cast<std::uint32_t>(document_.mesh.indices.size());
+    const std::uint32_t vertexStart = static_cast<std::uint32_t>(document_.mesh.vertices.size());
     const float pi = std::acos(-1.0f);
 
-    meshData_.vertices.reserve(
-        meshData_.vertices.size() +
+    document_.mesh.vertices.reserve(
+        document_.mesh.vertices.size() +
         static_cast<std::size_t>(kLatitudeSegments + 1) * (kLongitudeSegments + 1)
     );
     for (std::uint32_t latitude = 0; latitude <= kLatitudeSegments; ++latitude) {
@@ -280,9 +280,9 @@ void Renderer::createSunMesh(
                 ),
                 glm::vec4(1.0f)
             };
-            meshData_.vertices.push_back(sunVertex);
-            meshData_.bindPoseVertices.push_back(sunVertex);
-            meshData_.skinSourceVertices.push_back(sunVertex);
+            document_.mesh.vertices.push_back(sunVertex);
+            document_.mesh.bindPoseVertices.push_back(sunVertex);
+            document_.mesh.skinSourceVertices.push_back(sunVertex);
         }
     }
 
@@ -291,18 +291,18 @@ void Renderer::createSunMesh(
         for (std::uint32_t longitude = 0; longitude < kLongitudeSegments; ++longitude) {
             const std::uint32_t first = vertexStart + latitude * rowSize + longitude;
             const std::uint32_t second = first + rowSize;
-            meshData_.indices.insert(
-                meshData_.indices.end(),
+            document_.mesh.indices.insert(
+                document_.mesh.indices.end(),
                 {first, second, first + 1, second, second + 1, first + 1}
             );
         }
     }
 
     const std::uint32_t indexCount = static_cast<std::uint32_t>(
-        meshData_.indices.size() - firstIndex
+        document_.mesh.indices.size() - firstIndex
     );
-    const std::uint32_t partIndex = static_cast<std::uint32_t>(meshData_.parts.size());
-    meshData_.parts.push_back({firstIndex, indexCount, sunMaterialIndex_, sunNodeId});
+    const std::uint32_t partIndex = static_cast<std::uint32_t>(document_.mesh.parts.size());
+    document_.mesh.parts.push_back({firstIndex, indexCount, sunMaterialIndex_, sunNodeId});
 
     ModelNode sunNode = preservedNode != nullptr ? *preservedNode : ModelNode{};
     sunNode.name = "Sun";
@@ -316,13 +316,13 @@ void Renderer::createSunMesh(
     sunNode.boundsMinimum = center - glm::vec3(radius);
     sunNode.boundsMaximum = center + glm::vec3(radius);
     sunNode.materialOverride = static_cast<std::int32_t>(sunMaterialIndex_);
-    meshData_.additionalNodes.push_back(std::move(sunNode));
+    document_.mesh.additionalNodes.push_back(std::move(sunNode));
     sunNodeId_ = sunNodeId;
     sunPartIndex_ = partIndex;
     sunVertexStart_ = vertexStart;
     sunIndexStart_ = firstIndex;
     sunPresent_ = true;
-    removedSceneNodeIds_.erase(sunNodeId_);
+    document_.removed.erase(sunNodeId_);
 }
 
 void Renderer::removeSunMesh() {
@@ -332,19 +332,19 @@ void Renderer::removeSunMesh() {
 
     const std::uint32_t removedNodeId = sunNodeId_;
     const std::uint32_t removedMaterialIndex = sunMaterialIndex_;
-    if (sunPartIndex_ < meshData_.parts.size() &&
-        meshData_.parts[sunPartIndex_].nodeId == removedNodeId) {
-        const MeshPart& sunPart = meshData_.parts[sunPartIndex_];
-        if (sunVertexStart_ <= meshData_.vertices.size() &&
-            sunIndexStart_ <= meshData_.indices.size() &&
-            sunPart.firstIndex + sunPart.indexCount == meshData_.indices.size()) {
-            meshData_.vertices.resize(sunVertexStart_);
-            meshData_.bindPoseVertices.resize(sunVertexStart_);
-            meshData_.skinSourceVertices.resize(sunVertexStart_);
-            meshData_.indices.resize(sunIndexStart_);
+    if (sunPartIndex_ < document_.mesh.parts.size() &&
+        document_.mesh.parts[sunPartIndex_].nodeId == removedNodeId) {
+        const MeshPart& sunPart = document_.mesh.parts[sunPartIndex_];
+        if (sunVertexStart_ <= document_.mesh.vertices.size() &&
+            sunIndexStart_ <= document_.mesh.indices.size() &&
+            sunPart.firstIndex + sunPart.indexCount == document_.mesh.indices.size()) {
+            document_.mesh.vertices.resize(sunVertexStart_);
+            document_.mesh.bindPoseVertices.resize(sunVertexStart_);
+            document_.mesh.skinSourceVertices.resize(sunVertexStart_);
+            document_.mesh.indices.resize(sunIndexStart_);
         }
-        meshData_.parts.erase(meshData_.parts.begin() + sunPartIndex_);
-        for (ModelNode& node : meshData_.additionalNodes) {
+        document_.mesh.parts.erase(document_.mesh.parts.begin() + sunPartIndex_);
+        for (ModelNode& node : document_.mesh.additionalNodes) {
             std::vector<std::uint32_t> adjustedParts;
             adjustedParts.reserve(node.meshPartIndices.size());
             for (const std::uint32_t partIndex : node.meshPartIndices) {
@@ -361,8 +361,8 @@ void Renderer::removeSunMesh() {
 
     const auto materialIsUsed = [this, removedMaterialIndex]() {
         if (std::any_of(
-                meshData_.parts.begin(),
-                meshData_.parts.end(),
+                document_.mesh.parts.begin(),
+                document_.mesh.parts.end(),
                 [removedMaterialIndex](const MeshPart& part) {
                     return part.materialIndex == removedMaterialIndex;
                 })) {
@@ -380,19 +380,19 @@ void Renderer::removeSunMesh() {
                 }
             );
         };
-        if (nodeUsesMaterial(nodeUsesMaterial, meshData_.hierarchy)) {
+        if (nodeUsesMaterial(nodeUsesMaterial, document_.mesh.hierarchy)) {
             return true;
         }
         return std::any_of(
-            meshData_.additionalNodes.begin(),
-            meshData_.additionalNodes.end(),
+            document_.mesh.additionalNodes.begin(),
+            document_.mesh.additionalNodes.end(),
             [&nodeUsesMaterial](const ModelNode& node) {
                 return nodeUsesMaterial(nodeUsesMaterial, node);
             }
         );
     };
-    if (removedMaterialIndex < meshData_.materials.size() && !materialIsUsed()) {
-        meshData_.materials.erase(meshData_.materials.begin() + removedMaterialIndex);
+    if (removedMaterialIndex < document_.mesh.materials.size() && !materialIsUsed()) {
+        document_.mesh.materials.erase(document_.mesh.materials.begin() + removedMaterialIndex);
         const auto adjustMaterialOverrides = [removedMaterialIndex](
             const auto& self,
             ModelNode& node
@@ -404,7 +404,7 @@ void Renderer::removeSunMesh() {
                 self(self, child);
             }
         };
-        for (MeshPart& part : meshData_.parts) {
+        for (MeshPart& part : document_.mesh.parts) {
             if (part.materialIndex > removedMaterialIndex) {
                 --part.materialIndex;
             }
@@ -414,8 +414,8 @@ void Renderer::removeSunMesh() {
                 if (part.materialIndex > removedMaterialIndex) --part.materialIndex;
             }
         }
-        adjustMaterialOverrides(adjustMaterialOverrides, meshData_.hierarchy);
-        for (ModelNode& node : meshData_.additionalNodes) {
+        adjustMaterialOverrides(adjustMaterialOverrides, document_.mesh.hierarchy);
+        for (ModelNode& node : document_.mesh.additionalNodes) {
             adjustMaterialOverrides(adjustMaterialOverrides, node);
         }
     }
@@ -446,10 +446,10 @@ void Renderer::createVertexBuffer() {
 
 SceneLoadTask Renderer::createVertexBufferSteps() {
     const Vertex emptyVertex{};
-    const Vertex* vertexData = meshData_.vertices.empty()
+    const Vertex* vertexData = document_.mesh.vertices.empty()
         ? &emptyVertex
-        : meshData_.vertices.data();
-    const std::size_t vertexCount = std::max<std::size_t>(1, meshData_.vertices.size());
+        : document_.mesh.vertices.data();
+    const std::size_t vertexCount = std::max<std::size_t>(1, document_.mesh.vertices.size());
     const VkDeviceSize bufferSize = sizeof(Vertex) * vertexCount;
 
     vertexBuffers_.resize(kMaxFramesInFlight);
@@ -468,10 +468,10 @@ SceneLoadTask Renderer::createVertexBufferSteps() {
 
 void Renderer::createIndexBuffer() {
     const std::uint32_t emptyIndex = 0;
-    const std::uint32_t* indexData = meshData_.indices.empty()
+    const std::uint32_t* indexData = document_.mesh.indices.empty()
         ? &emptyIndex
-        : meshData_.indices.data();
-    const std::size_t indexCount = std::max<std::size_t>(1, meshData_.indices.size());
+        : document_.mesh.indices.data();
+    const std::size_t indexCount = std::max<std::size_t>(1, document_.mesh.indices.size());
     const VkDeviceSize bufferSize = sizeof(std::uint32_t) * indexCount;
     Buffer indexStagingBuffer(
         *context_,
@@ -674,8 +674,8 @@ void Renderer::updateParticleSystems(
         }
     };
 
-    updateNode(updateNode, meshData_.hierarchy);
-    for (const ModelNode& node : meshData_.additionalNodes) {
+    updateNode(updateNode, document_.mesh.hierarchy);
+    for (const ModelNode& node : document_.mesh.additionalNodes) {
         updateNode(updateNode, node);
     }
 
@@ -751,7 +751,7 @@ void Renderer::appendPlayerMoveMarker(float deltaSeconds) {
 }
 
 void Renderer::createTornadoPreview() {
-    if (removedSceneNodeIds_.contains(kTornadoPreviewNodeId)) {
+    if (document_.removed.contains(kTornadoPreviewNodeId)) {
         return;
     }
 
@@ -772,9 +772,9 @@ void Renderer::createTornadoPreview() {
         std::cerr << "warning: tornado mesh contains no renderable triangles\n";
         return;
     }
-    if (meshData_.vertices.size() > std::numeric_limits<std::uint32_t>::max() -
+    if (document_.mesh.vertices.size() > std::numeric_limits<std::uint32_t>::max() -
             tornadoMesh.vertices.size() ||
-        meshData_.indices.size() > std::numeric_limits<std::uint32_t>::max() -
+        document_.mesh.indices.size() > std::numeric_limits<std::uint32_t>::max() -
             tornadoMesh.indices.size()) {
         std::cerr << "warning: tornado mesh exceeds the renderer's 32-bit mesh limits\n";
         return;
@@ -803,31 +803,31 @@ void Renderer::createTornadoPreview() {
     tornadoMaterial.shaderConfiguration.shader(ShaderStage::Fragment) =
         "shader_tornado.frag";
 
-    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(meshData_.vertices.size());
-    const std::uint32_t indexOffset = static_cast<std::uint32_t>(meshData_.indices.size());
-    const auto materialIndex = static_cast<std::uint32_t>(meshData_.materials.size());
-    meshData_.materials.push_back(std::move(tornadoMaterial));
-    meshData_.vertices.insert(
-        meshData_.vertices.end(),
+    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(document_.mesh.vertices.size());
+    const std::uint32_t indexOffset = static_cast<std::uint32_t>(document_.mesh.indices.size());
+    const auto materialIndex = static_cast<std::uint32_t>(document_.mesh.materials.size());
+    document_.mesh.materials.push_back(std::move(tornadoMaterial));
+    document_.mesh.vertices.insert(
+        document_.mesh.vertices.end(),
         tornadoMesh.vertices.begin(),
         tornadoMesh.vertices.end()
     );
-    meshData_.bindPoseVertices.insert(
-        meshData_.bindPoseVertices.end(),
+    document_.mesh.bindPoseVertices.insert(
+        document_.mesh.bindPoseVertices.end(),
         tornadoMesh.vertices.begin(),
         tornadoMesh.vertices.end()
     );
-    meshData_.skinSourceVertices.insert(
-        meshData_.skinSourceVertices.end(),
+    document_.mesh.skinSourceVertices.insert(
+        document_.mesh.skinSourceVertices.end(),
         tornadoMesh.vertices.begin(),
         tornadoMesh.vertices.end()
     );
     for (const std::uint32_t index : tornadoMesh.indices) {
-        meshData_.indices.push_back(index + vertexOffset);
+        document_.mesh.indices.push_back(index + vertexOffset);
     }
 
-    const auto partIndex = static_cast<std::uint32_t>(meshData_.parts.size());
-    meshData_.parts.push_back({
+    const auto partIndex = static_cast<std::uint32_t>(document_.mesh.parts.size());
+    document_.mesh.parts.push_back({
         indexOffset,
         static_cast<std::uint32_t>(tornadoMesh.indices.size()),
         materialIndex,
@@ -845,7 +845,7 @@ void Renderer::createTornadoPreview() {
     tornadoNode.hasBounds = tornadoMesh.hierarchy.hasBounds;
     tornadoNode.boundsMinimum = tornadoMesh.hierarchy.boundsMinimum;
     tornadoNode.boundsMaximum = tornadoMesh.hierarchy.boundsMaximum;
-    meshData_.additionalNodes.push_back(std::move(tornadoNode));
+    document_.mesh.additionalNodes.push_back(std::move(tornadoNode));
     // Center the showcase around the normalized model center.
     const glm::vec3 tornadoScale(0.42f, 0.34f, 0.42f);
     const float meshHeight = tornadoMesh.hierarchy.boundsMaximum.y -
@@ -862,16 +862,16 @@ void Renderer::createMaterialTextures() {
 }
 
 SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
-    materialTextures_.resize(meshData_.materials.size());
-    normalTextures_.resize(meshData_.materials.size());
-    specularTextures_.resize(meshData_.materials.size());
-    alphaMaskTextures_.resize(meshData_.materials.size());
+    materialTextures_.resize(document_.mesh.materials.size());
+    normalTextures_.resize(document_.mesh.materials.size());
+    specularTextures_.resize(document_.mesh.materials.size());
+    alphaMaskTextures_.resize(document_.mesh.materials.size());
     bool needsWhiteFallbackTexture = false;
     bool needsNormalFallbackTexture = false;
 
-    const auto materialCount = meshData_.materials.size();
+    const auto materialCount = document_.mesh.materials.size();
     for (std::size_t index = 0; index < materialCount; ++index) {
-        const auto& material = meshData_.materials[index];
+        const auto& material = document_.mesh.materials[index];
         const std::array<const EmbeddedTextureData*, 4> embedded{
             &material.embeddedTexture, &material.embeddedNormalTexture,
             &material.embeddedSpecularTexture, &material.embeddedAlphaMask
@@ -1511,7 +1511,7 @@ void Renderer::createUniformBuffers() {
 }
 
 void Renderer::createDescriptorPool() {
-    const uint32_t materialCount = static_cast<uint32_t>(meshData_.materials.size());
+    const uint32_t materialCount = static_cast<uint32_t>(document_.mesh.materials.size());
     const uint32_t materialDescriptorCount = kMaxFramesInFlight * materialCount;
     const uint32_t particleDescriptorCapacity =
         kMaxFramesInFlight * kMaximumParticleSystems;
@@ -1540,7 +1540,7 @@ void Renderer::createDescriptorPool() {
 }
 
 void Renderer::createDescriptorSets() {
-    const uint32_t materialCount = static_cast<uint32_t>(meshData_.materials.size());
+    const uint32_t materialCount = static_cast<uint32_t>(document_.mesh.materials.size());
     const uint32_t descriptorSetCount = kMaxFramesInFlight * materialCount;
     if (!skyCloudFields_) {
         const auto cloudPath = (assetsDirectory_.empty() ? locateAssetsDirectory() : assetsDirectory_) /
@@ -1604,7 +1604,7 @@ void Renderer::createDescriptorSets() {
             bufferInfo.offset = 0;
             bufferInfo.range = sizeof(UniformBufferObject);
 
-            const auto& fragment = meshData_.materials[materialIndex].shaderConfiguration.shader(ShaderStage::Fragment);
+            const auto& fragment = document_.mesh.materials[materialIndex].shaderConfiguration.shader(ShaderStage::Fragment);
             const bool terrainMaterial = fragment == "shader_terrain.frag";
             const bool grassMaterial = fragment == "shader_grass.frag";
             // Terrain uses the albedo and normal slots for macro albedo and rock coverage.
@@ -1890,7 +1890,7 @@ void Renderer::updateSceneTextureDescriptors() {
         throw std::runtime_error("scene render targets are not initialized");
     }
 
-    const uint32_t materialCount = static_cast<uint32_t>(meshData_.materials.size());
+    const uint32_t materialCount = static_cast<uint32_t>(document_.mesh.materials.size());
     for (uint32_t frameIndex = 0; frameIndex < kMaxFramesInFlight; ++frameIndex) {
         const SceneRenderTarget& target = sceneRenderTargets_[frameIndex];
         for (uint32_t materialIndex = 0; materialIndex < materialCount; ++materialIndex) {

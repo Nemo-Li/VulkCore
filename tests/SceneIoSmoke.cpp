@@ -1,0 +1,160 @@
+#include "vulkcore/Scene/SceneSerializer.hpp"
+
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
+
+#if defined(VK_VERSION_1_0) || defined(IMGUI_VERSION)
+#error Scene IO must compile without Vulkan and ImGui
+#endif
+
+namespace fs = std::filesystem;
+using namespace VulkCore;
+
+namespace {
+void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+std::string read(const fs::path& path) {
+    std::ifstream file(path);
+    require(file.is_open(), "missing file");
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
+void checkScene(const fs::path& path, bool exported) {
+    const auto source = SceneResources::read(path);
+    SceneSettings settings;
+    require(settings.parse(source.settingsLines, path), "invalid scene settings");
+    require(settings.warnings.empty(), "unexpected scene warnings");
+    const auto name = path.filename();
+    if (name == "game.scene") {
+        require(source.savedPatrols.contains(1) && source.savedPatrols.at(1).speed == 0.8f,
+                "missing enemy patrol");
+        require(source.forestSpecies.size() == 3 && source.sceneHasPlayer, "terrain/player mismatch");
+        require(settings.pendingRealtimeEffects.size() == 4, "missing player skills");
+    } else if (name == "solid_to_wireframe.scene") {
+        require(source.modelReferences.size() == 3 && settings.transition.enabled, "transition mismatch");
+        require(!settings.pendingMaterials.empty(), "missing materials");
+    } else if (name == "yasuo_high_noon_q3.scene") {
+        require(settings.pendingRealtimeEffects.size() == 1 && settings.authored.enabled, "missing effect");
+    }
+    const auto root = fs::canonical(path.parent_path().parent_path());
+    const auto checkPath = [&](const fs::path& resource) {
+        // The source checkout excludes assets/models/local. Packages must be self-contained.
+        if (!exported && !fs::exists(resource)) {
+            const auto local = resource.lexically_normal().lexically_relative(root / "assets/models/local");
+            if (!local.empty() && *local.begin() != "..") return;
+        }
+        require(fs::exists(resource), "missing scene resource");
+        if (exported) {
+            const auto relative = fs::canonical(resource).lexically_relative(root);
+            require(!relative.empty() && *relative.begin() != "..", "resource outside rawfile");
+        }
+    };
+    std::size_t count = 0;
+    rewriteSceneReferences(read(path), [&](SceneReferenceKind kind, const std::string& value) {
+        const fs::path asset(std::u8string(value.begin(), value.end()));
+        if (exported) require(!asset.is_absolute(), "host path in exported scene");
+        const auto resolved = path.parent_path() / asset;
+        checkPath(resolved);
+        if (kind == SceneReferenceKind::Placement) {
+            const auto batches = loadScenePlacements(resolved);
+            require(!batches.empty(), "empty placements");
+            for (const auto& batch : batches) checkPath(batch.model);
+        }
+        ++count;
+        return value;
+    });
+    require(count > 0, "resource references missing");
+    std::cout << path << " checked references=" << count << '\n';
+}
+
+void checkDocument(const fs::path& dir) {
+    SceneDocument doc;
+    doc.mesh.hierarchy.nodeId = 1;
+    doc.mesh.additionalNodes.emplace_back().nodeId = 7;
+    const auto first = doc.reference(7);
+    doc.mesh.additionalNodes.reserve(128);
+    require(doc.resolve(first) == &doc.mesh.additionalNodes.front(), "reference invalid after reallocation");
+    doc.invalidate(7);
+    doc.mesh.additionalNodes.clear();
+    doc.mesh.additionalNodes.emplace_back().nodeId = 7;
+    const auto second = doc.reference(7);
+    require(!doc.resolve(first) && doc.resolve(second), "generation check failed");
+    require(std::as_const(doc).resolve(second) == &doc.mesh.additionalNodes.front(), "const lookup failed");
+    doc.replaceMesh();
+    doc.mesh.hierarchy.nodeId = 7;
+    require(!doc.resolve(first) && !doc.resolve(second), "epoch check failed");
+
+    const auto path = dir / "saved.scene";
+    doc.mesh.hierarchy.nodeId = 1;
+    doc.mesh.hierarchy.transformTranslation = {4, 5, 6};
+    doc.models.push_back({1, dir / "quoted space.glb"});
+    doc.extraRecords = {"# preserve", "future_property 42"};
+    SceneSnapshot snapshot(doc);
+    snapshot.settings.postProcessEffect = 2;
+    snapshot.resources.savedPatrols[1].walkClip = "Walk \"Left\"";
+    auto& batch = snapshot.placements.emplace_back();
+    batch.model = dir / "tree.sbfres";
+    batch.instances.push_back({{1, 2, 3}, 0.75f});
+    snapshot.save(path);
+    snapshot.save(path);
+    const auto resources = SceneResources::read(path);
+    SceneSettings settings;
+    require(settings.parse(resources.settingsLines, path), "round trip parse failed");
+    require(settings.extraRecords == doc.extraRecords && settings.postProcessEffect == 2, "settings lost");
+    require(settings.pendingNodeTransforms.at(0).translation == glm::vec3(4, 5, 6), "transform lost");
+    require(resources.savedPatrols.at(1).walkClip == "Walk \"Left\"", "escaped text lost");
+    require(resources.modelReferences.at(0).path == "quoted space.glb", "model path lost");
+    const auto layout = dir / resources.placementLayoutPath;
+    require(loadScenePlacements(layout).at(0).instances.at(0).yaw == 0.75f, "placement lost");
+
+    // Force final publication to fail after writing the layout.
+    const auto blocked = dir / "blocked.scene";
+    fs::create_directory(blocked);
+    const auto oldLayout = dir / "blocked.placements.yml";
+    std::ofstream(oldLayout) << "existing layout";
+    bool failed = false;
+    try { snapshot.save(blocked); } catch (const fs::filesystem_error&) { failed = true; }
+    require(failed && read(oldLayout) == "existing layout", "layout rollback failed");
+    const auto original = read(path);
+    SceneSettings invalid;
+    require(!invalid.parse({"node_transform 1 2", "3 4 5 6 7 8"}, path),
+            "truncated record consumed the next line");
+    doc.models.push_back(doc.models.front());
+    failed = false;
+    try { snapshot.save(path); } catch (const std::runtime_error&) { failed = true; }
+    require(failed && read(path) == original, "duplicate ID replaced scene");
+    for (const auto& file : fs::directory_iterator(dir)) {
+        require(file.path().string().find(".tmp-") == std::string::npos, "temporary file leaked");
+    }
+    const std::string text = "skybox 1 \"sky image.png\"\nmaterial 1 \"a\" \"@embedded\"\nunknown \"x\"\n";
+    const auto result = rewriteSceneReferences(text, [](SceneReferenceKind, const auto&) { return "new"; });
+    require(result == "skybox 1 \"new\"\nmaterial 1 \"a\" \"@embedded\"\nunknown \"x\"\n", "path rewriting");
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        if (argc == 2) {
+            checkScene(fs::absolute(argv[1]), true);
+            return 0;
+        }
+        const auto scenes = fs::path(__FILE__).parent_path().parent_path() / "scenes";
+        for (const auto* name : {"game.scene", "solid_to_wireframe.scene", "yasuo_high_noon_q3.scene"})
+            checkScene(scenes / name, false);
+        const auto dir = fs::temp_directory_path() / ("vulkcore-scene-" +
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        require(fs::create_directory(dir), "temporary directory unavailable");
+        checkDocument(dir);
+        fs::remove_all(dir);
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

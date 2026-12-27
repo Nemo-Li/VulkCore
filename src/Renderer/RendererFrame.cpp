@@ -441,7 +441,7 @@ void Renderer::recordCommandBuffer(
     }
 
     std::uint32_t uniformOffset = 0;
-    const uint32_t materialCount = static_cast<uint32_t>(meshData_.materials.size());
+    const uint32_t materialCount = static_cast<uint32_t>(document_.mesh.materials.size());
 
     VkViewport viewport{};
     viewport.width = static_cast<float>(extent.width);
@@ -480,7 +480,7 @@ void Renderer::recordCommandBuffer(
     std::array<bool, kGrassLodSlotCount> activeGrassLods{};
     terrainDrawCandidates_ = 0;
     terrainDrawCulled_ = 0;
-    for (const MeshPart& part : meshData_.parts) {
+    for (const MeshPart& part : document_.mesh.parts) {
         const auto grassLod = grassLodForLayer(part.nodeId - kGrassLodNodeBase);
         if (grassLod == GrassLod::CrossCard && grassBillboardVisibility <= 0.0f) continue;
         if ((!grassLod && part.indexCount == 0) || !isSceneNodeRenderEnabled(part.nodeId)) continue;
@@ -490,7 +490,7 @@ void Renderer::recordCommandBuffer(
             (*grassLod == GrassLod::TerrainDetail && !terrainGrass_.details))) continue;
         const std::uint32_t index = materialIndexForPart(part);
         if (index >= materialCount || index >= materialTextures_.size()) continue;
-        const MaterialData& material = meshData_.materials[index];
+        const MaterialData& material = document_.mesh.materials[index];
         if (material.shaderConfiguration.shader(ShaderStage::Vertex).starts_with("shader_grass")
             != grassLod.has_value()) continue;
         if (part.nodeId == kTerrainRoadSceneNodeId) {
@@ -555,7 +555,7 @@ void Renderer::recordCommandBuffer(
                 if (materialIndex >= materialCount || materialIndex >= materialTextures_.size()) continue;
                 const DrawItem item{&part, materialIndex, std::nullopt, &tree, lod};
                 if (visible) {
-                    auto& queue = isTransparentMaterial(meshData_.materials[materialIndex]) ? transparent : opaque;
+                    auto& queue = isTransparentMaterial(document_.mesh.materials[materialIndex]) ? transparent : opaque;
                     queue.push_back(item);
                 }
                 if (sunShadowsActive_) casters.push_back(item);
@@ -635,7 +635,7 @@ void Renderer::recordCommandBuffer(
         const MeshPart& part = *item.part;
         const bool shadow = cascade >= 0;
         const std::uint32_t materialIndex = item.materialIndex;
-        const MaterialData& material = meshData_.materials[materialIndex];
+        const MaterialData& material = document_.mesh.materials[materialIndex];
         const auto& shaders = material.shaderConfiguration;
         const glm::mat4 nodeTransform = item.tree ? item.tree->transform : transformForSceneNode(part.nodeId);
         if (shadow && item.tree) {
@@ -828,7 +828,7 @@ void Renderer::recordCommandBuffer(
     const bool drawDaylight = skyboxEnabled_ && currentFrame_ < skyboxDescriptorSets_.size();
     // Preserve the draw order when an opaque material deliberately skips depth writes.
     const bool skyBeforeOpaque = drawDaylight && std::any_of(opaque.begin(), opaque.end(),
-        [&](const DrawItem& item) { return !meshData_.materials[item.materialIndex].depthWrite; });
+        [&](const DrawItem& item) { return !document_.mesh.materials[item.materialIndex].depthWrite; });
     const auto drawSky = [&](bool hdr) {
         vkCmdBindPipeline(
             commandBuffer,
@@ -1108,7 +1108,7 @@ void Renderer::recordCommandBuffer(
             std::cout << '\n';
         }
     }
-    const bool isTornadoPreview = currentScenePath_.filename() == "tornado.scene";
+    const bool isTornadoPreview = document_.path.filename() == "tornado.scene";
     const glm::vec3 background = hdr ? hdrSettings.clearColor
         : (isTornadoPreview ? glm::vec3(0.0015f, 0.0025f, 0.0100f)
                             : glm::vec3(0.015f, 0.02f, 0.03f));
@@ -1231,7 +1231,8 @@ void Renderer::recordCommandBuffer(
         drawRealtimeEffects(commandBuffer, false);
     }
 
-    if (!hdr && mode_ == Mode::ModelViewer && selectedModelNode_ && selectedModelNode_->hasBounds) {
+    if (const auto* selection = !hdr && mode_ == Mode::ModelViewer ? selectedModelNode() : nullptr;
+        selection && selection->hasBounds) {
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, boundingBoxPipeline_);
 
         const VkBuffer boundingBoxBuffer = boundingBoxVertexBuffers_[currentFrame_]->handle();
@@ -1360,7 +1361,7 @@ bool Renderer::drawFrame() {
     if (!sceneLoad_) {
         processPlacementImports();
         if (const auto node = std::exchange(pendingSceneNodeRemoval_, std::nullopt)) {
-            if (removeSceneNodeById(*node)) {
+            if (document_.resolve(*node) && removeSceneNodeById(node->nodeId)) {
                 editorSelection_ = EditorSelection::None;
                 editorPart_.reset();
                 editorDirty_ = true;
@@ -1403,9 +1404,9 @@ bool Renderer::drawFrame() {
         }
 #endif
         else {
-            const auto before = currentScenePath_;
+            const auto before = document_.path;
             const bool changed = action == EditorSceneChange::Create ? createNewEmptyScene() : loadSceneResource(path);
-            if (changed || currentScenePath_ != before) editorDirty_ = false;
+            if (changed || document_.path != before) editorDirty_ = false;
         }
     }
 #ifdef VULKCORE_OHOS

@@ -55,7 +55,6 @@ Renderer::Renderer(
     if (mode_ == Mode::Scene) {
         discoverModelResources();
         discoverSceneResources();
-        loadTransformSettings();
     } else {
         ambientLightColor_ = glm::vec3(0.45f, 0.47f, 0.48f);
     }

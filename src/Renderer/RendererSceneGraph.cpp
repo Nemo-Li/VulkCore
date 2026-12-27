@@ -491,7 +491,7 @@ void Renderer::configurePlayerRunAnimation() {
     playerDashClipDuration_ = 0.0f;
     playerSkillAnimationClips_.fill(std::nullopt);
     SkeletalAnimationInstance* playerInstance = nullptr;
-    for (SkeletalAnimationInstance& instance : meshData_.skeletalAnimationInstances) {
+    for (SkeletalAnimationInstance& instance : document_.mesh.skeletalAnimationInstances) {
         if (instance.ownerNodeId == kPlayerSceneNodeId) {
             playerInstance = &instance;
             break;
@@ -513,8 +513,8 @@ void Renderer::configurePlayerRunAnimation() {
     const std::size_t animationStart = playerInstance->animationStart;
     const std::size_t animationEnd = animationStart + playerInstance->animationCount;
     if (playerInstance->animationCount == 0 ||
-        animationStart >= meshData_.skeletalAnimations.size() ||
-        animationEnd > meshData_.skeletalAnimations.size()) {
+        animationStart >= document_.mesh.skeletalAnimations.size() ||
+        animationEnd > document_.mesh.skeletalAnimations.size()) {
         return;
     }
     int bestScore = -1;
@@ -523,7 +523,7 @@ void Renderer::configurePlayerRunAnimation() {
     std::array<int, kPlayerSkillCount> bestSkillScores;
     bestSkillScores.fill(-1);
     for (std::uint32_t clipIndex = 0; clipIndex < playerInstance->animationCount; ++clipIndex) {
-        const auto& clip = meshData_.skeletalAnimations[animationStart + clipIndex];
+        const auto& clip = document_.mesh.skeletalAnimations[animationStart + clipIndex];
         const std::string normalized = normalizedAnimationName(clip.name);
         const int dashScore = normalized == "spell3" || normalized == "spell3model" ? 2
             : (normalized == "dash" || normalized == "dashfront" ? 1 : 0);
@@ -548,7 +548,7 @@ void Renderer::configurePlayerRunAnimation() {
     }
     for (std::size_t index = 0; index < playerSkillAnimationClips_.size(); ++index) {
         if (!playerSkillAnimationClips_[index]) continue;
-        const auto& clip = meshData_.skeletalAnimations[animationStart + *playerSkillAnimationClips_[index]];
+        const auto& clip = document_.mesh.skeletalAnimations[animationStart + *playerSkillAnimationClips_[index]];
         const double ticksPerSecond = clip.ticksPerSecond > 0.0 ? clip.ticksPerSecond : 25.0;
         playerController_.configureSkillAnimation(static_cast<PlayerSkill>(index),
             static_cast<float>(clip.durationTicks / ticksPerSecond));
@@ -556,7 +556,7 @@ void Renderer::configurePlayerRunAnimation() {
     if (bestScore < 0) return;
 
     const ModelNode* root = nullptr;
-    for (ModelNode& node : meshData_.additionalNodes) {
+    for (ModelNode& node : document_.mesh.additionalNodes) {
         root = findModelNodeById(node, playerInstance->rootNodeId);
         if (root != nullptr) {
             break;
@@ -567,11 +567,11 @@ void Renderer::configurePlayerRunAnimation() {
     }
     playerRunAnimationClipIndex_ = bestClipIndex;
     playerInstance->activeClip = bestClipIndex;
-    const SkeletalAnimationClip& clip = meshData_.skeletalAnimations[
+    const SkeletalAnimationClip& clip = document_.mesh.skeletalAnimations[
         animationStart + bestClipIndex
     ];
     const EstimatedPlayerRunGait gait = estimatePlayerRunGait(
-        meshData_,
+        document_.mesh,
         *root,
         *playerInstance,
         clip,
@@ -588,14 +588,14 @@ void Renderer::configurePlayerRunAnimation() {
 }
 
 void Renderer::selectModelNode(ModelNode& node) {
-    selectedModelNode_ = &node;
+    selectedNode_ = document_.reference(node.nodeId);
     selectedResourceType_ = ResourceSelectionType::Model;
     selectedResourceMaterialIndex_ = -1;
     updateBoundingBoxVertices();
 }
 
 SkeletalAnimationInstance* Renderer::sceneAnimation(std::uint32_t rootNodeId) {
-    auto& instances = meshData_.skeletalAnimationInstances;
+    auto& instances = document_.mesh.skeletalAnimationInstances;
     const auto match = std::find_if(instances.begin(), instances.end(), [rootNodeId](const auto& instance) {
         return instance.ownerNodeId == rootNodeId && instance.animationCount > 0;
     });
@@ -629,7 +629,7 @@ std::optional<std::uint32_t> renderer_detail::patrolAnimationClip(
 void Renderer::drawSkeletalAnimationControls(ModelNode& node, bool& shouldSaveSettings) {
     SkeletalAnimationInstance* instance = nullptr;
     if (mode_ == Mode::ModelViewer) {
-        for (auto& candidate : meshData_.skeletalAnimationInstances) {
+        for (auto& candidate : document_.mesh.skeletalAnimationInstances) {
             if (candidate.rootNodeId == node.nodeId) {
                 instance = &candidate;
                 break;
@@ -645,7 +645,7 @@ void Renderer::drawSkeletalAnimationControls(ModelNode& node, bool& shouldSaveSe
         ImGui::TextDisabled("Press F5 to preview a clip.");
         return;
     }
-    if (drawAnimationPlayback(meshData_, *instance) && mode_ == Mode::Scene) {
+    if (drawAnimationPlayback(document_.mesh, *instance) && mode_ == Mode::Scene) {
         instance->settingsEdited = true;
         shouldSaveSettings = true;
     }
@@ -784,7 +784,7 @@ glm::mat4 Renderer::nodeManualTransform(const ModelNode& node) const {
     // coordinates. Conjugating the local transform keeps the selected node
     // as the pivot. The root uses the scene center to retain the previous
     // whole-model transform behavior.
-    const glm::mat4 pivot = &node == &meshData_.hierarchy
+    const glm::mat4 pivot = &node == &document_.mesh.hierarchy
         ? glm::translate(glm::mat4(1.0f), modelCenter_)
         : node.globalTransform;
     return pivot * localTransform * glm::inverse(pivot);
@@ -1087,8 +1087,8 @@ void renderer_detail::updateSkeletalMesh(
 
 void Renderer::updateSkeletalAnimations(float deltaSeconds) {
     if (currentFrame_ >= vertexBuffers_.size()) return;
-    const auto* preview = sceneEditMode_ && selectedModelNode_
-        ? sceneModelResourceForNode(*selectedModelNode_) : nullptr;
+    const auto* selection = sceneEditMode_ ? selectedModelNode() : nullptr;
+    const auto* preview = selection ? sceneModelResourceForNode(*selection) : nullptr;
     const auto configure = [this, preview](SkeletalAnimationInstance& instance) {
         if (preview && preview->rootNodeId == instance.ownerNodeId) return false;
         if (instance.ownerNodeId == kPlayerSceneNodeId) {
@@ -1121,7 +1121,7 @@ void Renderer::updateSkeletalAnimations(float deltaSeconds) {
         if (patrol == enemyPatrols_.end() || !patrol->second.enabled) return false;
         const auto& state = patrol->second;
         const bool walking = state.walking;
-        const auto clip = patrolAnimationClip(meshData_, instance, walking ? state.walkClip : state.idleClip, walking);
+        const auto clip = patrolAnimationClip(document_.mesh, instance, walking ? state.walkClip : state.idleClip, walking);
         instance.enabled = clip.has_value();
         instance.activeClip = clip.value_or(0);
         instance.playing = false;
@@ -1129,15 +1129,15 @@ void Renderer::updateSkeletalAnimations(float deltaSeconds) {
         instance.timeSeconds = state.animationTime;
         return true;
     };
-    updateSkeletalMesh(meshData_, deltaSeconds, static_cast<std::uint32_t>(vertexBuffers_.size()),
+    updateSkeletalMesh(document_.mesh, deltaSeconds, static_cast<std::uint32_t>(vertexBuffers_.size()),
         [this](std::size_t start, std::size_t count) {
             vertexBuffers_[currentFrame_]->upload(
-                meshData_.vertices.data() + start, sizeof(Vertex) * count, sizeof(Vertex) * start);
+                document_.mesh.vertices.data() + start, sizeof(Vertex) * count, sizeof(Vertex) * start);
         }, configure);
 }
 
 void Renderer::capturePlayerAfterimage() {
-    const ModelNode* player = findSceneNodeById(meshData_, kPlayerSceneNodeId);
+    const ModelNode* player = findSceneNodeById(document_.mesh, kPlayerSceneNodeId);
     if (!player || !sceneNodeTransforms_.contains(kPlayerSceneNodeId)) return;
 
     auto slot = std::max_element(playerAfterimages_.begin(), playerAfterimages_.end(),
@@ -1148,9 +1148,9 @@ void Renderer::capturePlayerAfterimage() {
     const auto collectParts = [&](const auto& self, const ModelNode& node) -> void {
         if (!isSceneNodeRenderEnabled(node.nodeId)) return;
         for (const auto partIndex : node.meshPartIndices) {
-            const auto& part = meshData_.parts[partIndex];
+            const auto& part = document_.mesh.parts[partIndex];
             if (!part.indexCount) continue;
-            const auto begin = meshData_.indices.begin() + part.firstIndex;
+            const auto begin = document_.mesh.indices.begin() + part.firstIndex;
             const auto [minimum, maximum] = std::minmax_element(begin, begin + part.indexCount);
             firstVertex = std::min(firstVertex, *minimum);
             lastVertex = std::max(lastVertex, *maximum);
@@ -1159,15 +1159,15 @@ void Renderer::capturePlayerAfterimage() {
         for (const auto& child : node.children) self(self, child);
     };
     collectParts(collectParts, *player);
-    if (slot->parts.empty() || lastVertex >= meshData_.vertices.size() ||
+    if (slot->parts.empty() || lastVertex >= document_.mesh.vertices.size() ||
         firstVertex > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
         slot->age = kDashAfterimageFade;
         return;
     }
 
     // Snapshot the CPU-skinned pose while sharing the original immutable index buffer.
-    slot->vertices.assign(meshData_.vertices.begin() + firstVertex,
-        meshData_.vertices.begin() + (static_cast<std::size_t>(lastVertex) + 1));
+    slot->vertices.assign(document_.mesh.vertices.begin() + firstVertex,
+        document_.mesh.vertices.begin() + (static_cast<std::size_t>(lastVertex) + 1));
     slot->firstVertex = firstVertex;
     slot->age = 0.0f;
 }
@@ -1337,12 +1337,12 @@ void Renderer::updateSceneNodeTransforms(float elapsedSeconds, float deltaSecond
         if (node.objectType == SceneObjectType::Player) {
             objectTransform *= playerVisualTransform();
         }
-        if (&node == selectedModelNode_ && editMovement != glm::vec3(0.0f)) {
+        if (editMovement != glm::vec3(0.0f) && selectedNode_ == document_.reference(node.nodeId)) {
             editorDirty_ |= translateSceneNode(node, objectTransform, editMovement);
         }
         const bool isTornadoPreview = node.nodeId == kTornadoPreviewNodeId;
         const bool renderEnabled = parentRenderEnabled && node.renderEnabled &&
-            !removedSceneNodeIds_.contains(node.nodeId);
+            !document_.removed.contains(node.nodeId);
         glm::mat4 transform = isTornadoPreview
             ? tornadoPreviewTransform_
             : objectTransform * nodeManualTransform(node);
@@ -1363,8 +1363,8 @@ void Renderer::updateSceneNodeTransforms(float elapsedSeconds, float deltaSecond
         }
     };
 
-    updateNode(updateNode, meshData_.hierarchy, glm::mat4(1.0f), true);
-    for (ModelNode& node : meshData_.additionalNodes) {
+    updateNode(updateNode, document_.mesh.hierarchy, glm::mat4(1.0f), true);
+    for (ModelNode& node : document_.mesh.additionalNodes) {
         updateNode(updateNode, node, glm::mat4(1.0f), true);
     }
     if (updateSkinning) updateSkeletalAnimations(deltaSeconds);
@@ -1378,7 +1378,7 @@ glm::mat4 Renderer::transformForSceneNode(std::uint32_t nodeId) const {
 }
 
 bool Renderer::isSceneNodeRenderEnabled(std::uint32_t nodeId) const {
-    if (removedSceneNodeIds_.contains(nodeId)) {
+    if (document_.removed.contains(nodeId)) {
         return false;
     }
     const auto renderStateIt = sceneNodeRenderEnabled_.find(nodeId);
@@ -1387,10 +1387,10 @@ bool Renderer::isSceneNodeRenderEnabled(std::uint32_t nodeId) const {
     }
 
     bool renderEnabled = true;
-    if (findInheritedRenderEnabled(meshData_.hierarchy, nodeId, true, renderEnabled)) {
+    if (findInheritedRenderEnabled(document_.mesh.hierarchy, nodeId, true, renderEnabled)) {
         return renderEnabled;
     }
-    for (const ModelNode& node : meshData_.additionalNodes) {
+    for (const ModelNode& node : document_.mesh.additionalNodes) {
         if (findInheritedRenderEnabled(node, nodeId, true, renderEnabled)) {
             return renderEnabled;
         }
@@ -1400,14 +1400,15 @@ bool Renderer::isSceneNodeRenderEnabled(std::uint32_t nodeId) const {
 
 void Renderer::updateBoundingBoxVertices() {
     boundingBoxVertices_.fill(Vertex{});
-    if (selectedModelNode_ == nullptr || !selectedModelNode_->hasBounds) {
+    const auto* selected = selectedModelNode();
+    if (!selected || !selected->hasBounds) {
         return;
     }
 
-    const glm::mat4 nodeTransform = transformForSceneNode(selectedModelNode_->nodeId);
+    const glm::mat4 nodeTransform = transformForSceneNode(selected->nodeId);
 
-    const glm::vec3& minimum = selectedModelNode_->boundsMinimum;
-    const glm::vec3& maximum = selectedModelNode_->boundsMaximum;
+    const glm::vec3& minimum = selected->boundsMinimum;
+    const glm::vec3& maximum = selected->boundsMaximum;
     const std::array<glm::vec3, 8> corners = {
         glm::vec3(minimum.x, minimum.y, minimum.z),
         glm::vec3(maximum.x, minimum.y, minimum.z),
@@ -1428,10 +1429,10 @@ void Renderer::updateBoundingBoxVertices() {
 
 std::int32_t Renderer::inheritedMaterialOverrideForSceneNode(std::uint32_t nodeId) const {
     std::int32_t result = -1;
-    if (findInheritedMaterialOverride(meshData_.hierarchy, nodeId, -1, result)) {
+    if (findInheritedMaterialOverride(document_.mesh.hierarchy, nodeId, -1, result)) {
         return result;
     }
-    for (const ModelNode& node : meshData_.additionalNodes) {
+    for (const ModelNode& node : document_.mesh.additionalNodes) {
         if (findInheritedMaterialOverride(node, nodeId, -1, result)) {
             return result;
         }

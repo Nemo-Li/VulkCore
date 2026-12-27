@@ -160,9 +160,9 @@ std::vector<PlacementFootprint> Renderer::placementObstacles(std::optional<std::
         occupied.push_back({center, radius});
     };
     for (const auto& tree : forestInstances_) addBounds(forestModels_[tree.modelIndex].bounds, tree.transform);
-    for (const auto& resource : sceneModelResources_) {
+    for (const auto& resource : document_.models) {
         if (resource.playerModel || !isSceneNodeRenderEnabled(resource.rootNodeId)) continue;
-        const auto* node = findSceneNodeById(meshData_, resource.rootNodeId);
+        const auto* node = findSceneNodeById(document_.mesh, resource.rootNodeId);
         if (node && node->hasBounds) {
             addBounds({node->boundsMinimum, node->boundsMaximum}, transformForSceneNode(resource.rootNodeId));
         }
@@ -232,7 +232,7 @@ void Renderer::processPlacementImports() {
         placementImports_.clear();
         return;
     }
-    const auto materialCount = meshData_.materials.size();
+    const auto materialCount = document_.mesh.materials.size();
     for (auto it = placementImports_.begin(); it != placementImports_.end();) {
         if (!it->point) { ++it; continue; }
         try {
@@ -252,7 +252,7 @@ void Renderer::processPlacementImports() {
         }
         it = placementImports_.erase(it);
     }
-    if (meshData_.materials.size() != materialCount) rebuildSceneGeometryResources();
+    if (document_.mesh.materials.size() != materialCount) rebuildSceneGeometryResources();
 }
 
 void Renderer::drawPlacementControls() {

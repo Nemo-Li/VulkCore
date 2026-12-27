@@ -83,7 +83,6 @@ constexpr std::uint32_t kParticleSceneNodeBase = 0xD0000000u;
 // Reserved IDs from older scenes must remain outside the editor's allocation range.
 constexpr std::uint32_t kLegacyPlayerEffectNodeBase = 0xDFFFFFF0u;
 constexpr std::uint32_t kTornadoPreviewNodeId = 0xDFFFFFF3u;
-constexpr std::uint32_t kSceneModelNodeStride = 1'000'000u;
 constexpr char kDefaultVertexShader[] = "shader_base.vert";
 constexpr char kDefaultFragmentShader[] = "shader_base.frag";
 
@@ -200,39 +199,14 @@ bool findInheritedRenderEnabled(
     bool inherited,
     bool& result
 );
-ModelNode* findModelNodeById(ModelNode& node, std::uint32_t nodeId);
-ModelNode* findSceneNodeById(MeshData& meshData, std::uint32_t nodeId);
 void collectModelNodeIds(const ModelNode& node, std::vector<std::uint32_t>& nodeIds);
 bool removeModelNodeFromChildren(
     ModelNode& parent,
     std::uint32_t nodeId,
     std::vector<std::uint32_t>& removedNodeIds
 );
-bool hasNodeAnimationSettings(const ModelNode& node);
-bool hasNodeTransformSettings(const ModelNode& node);
-void saveNodeTransformSettings(std::ostream& file, const ModelNode& node);
-void saveNodeRenderSettings(std::ostream& file, const ModelNode& node);
-void saveNodeAnimationSettings(std::ostream& file, const ModelNode& node);
-void saveParticleSystemSettings(
-    std::ostream& file,
-    std::uint32_t nodeId,
-    const ParticleSystemSettings& settings
-);
-std::string shaderConfigToken(const std::string& token);
 std::size_t countModelNodes(const ModelNode& node);
 std::size_t countMeshNodes(const ModelNode& node);
-
-using MaterialIndexRemap = std::unordered_map<std::size_t, std::size_t>;
-void saveNodeMaterialSettings(
-    std::ostream& file,
-    const ModelNode& node,
-    const MaterialIndexRemap& materialIndexRemap
-);
-void saveUserMaterials(
-    std::ostream& file,
-    const std::vector<MaterialData>& materials,
-    const MaterialIndexRemap& materialIndexRemap
-);
 
 } // namespace renderer_detail
 

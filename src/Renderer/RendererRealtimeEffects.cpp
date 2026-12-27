@@ -1,3 +1,4 @@
+#include "vulkcore/Scene/SceneSerializer.hpp"
 #include "RendererImplementation.hpp"
 #include "HdrComposition.hpp"
 #include "vulkcore/Terrain/Terrain.hpp"
@@ -567,7 +568,7 @@ HdrSettings Renderer::realtimeHdrSettings(bool includeInactive) const {
 
 void Renderer::addRealtimeEffect(std::uint32_t id, const std::filesystem::path& path) {
     require(realtimeEffects_.size() < kMaximumEffects, "The scene reached its realtime effect instance limit.");
-    require(!findSceneNodeById(meshData_, id) && !realtimeEffects_.contains(id), "Duplicate effect node ID.");
+    require(!findSceneNodeById(document_.mesh, id) && !realtimeEffects_.contains(id), "Duplicate effect node ID.");
     auto effect = std::make_shared<RealtimeEffect>(*context_, path);
     effect->load();
     ModelNode node;
@@ -589,7 +590,7 @@ void Renderer::addRealtimeEffect(std::uint32_t id, const std::filesystem::path& 
         }
         effect->preparePipelines(hdrComposition_ ? hdrComposition_->geometryPass() : renderPass_,
             hdrComposition_ ? hdrComposition_->effectPostPass() : VK_NULL_HANDLE);
-        meshData_.additionalNodes.push_back(std::move(node));
+        document_.mesh.additionalNodes.push_back(std::move(node));
     } catch (...) {
         realtimeEffects_.erase(id);
         if (hdrComposition_ &&
@@ -646,16 +647,16 @@ void Renderer::frameRealtimeEffect(const ModelNode& node) {
 void Renderer::importRealtimeEffect(const std::filesystem::path& path) {
     try {
         std::uint32_t id = kParticleSceneNodeBase;
-        while (findSceneNodeById(meshData_, id) || removedSceneNodeIds_.contains(id) || particleSystems_.contains(id)) {
+        while (findSceneNodeById(document_.mesh, id) || document_.removed.contains(id) || particleSystems_.contains(id)) {
             require(++id < kLegacyPlayerEffectNodeBase, "No free effect node ID.");
         }
         addRealtimeEffect(id, normalizedPath(path));
-        selectedModelNode_ = &meshData_.additionalNodes.back();
+        selectedNode_ = document_.reference(id);
         const auto basis = glm::rotation(glm::vec3(0, 1, 0), realtimeEffectSceneUp());
         // Match the preview's point of interest to the current scene aim.
-        selectedModelNode_->transformTranslation = cameraTarget_ / modelScale_ + modelCenter_ -
+        selectedModelNode()->transformTranslation = cameraTarget_ / modelScale_ + modelCenter_ -
             basis * realtimeEffects_.at(id)->previewTarget;
-        frameRealtimeEffect(*selectedModelNode_);
+        frameRealtimeEffect(*selectedModelNode());
         editorSelection_ = EditorSelection::Node;
         editorPart_.reset();
         editorDirty_ = true;
@@ -724,26 +725,24 @@ bool Renderer::drawRealtimeEffectControls(ModelNode& node) {
     return edited;
 }
 
-void Renderer::saveRealtimeEffects(std::ostream& file,
-    const std::function<std::string(const std::filesystem::path&)>& reference) const {
-    for (const auto& node : meshData_.additionalNodes) {
+void Renderer::collectRealtimeEffects(SceneSettings& settings, const std::filesystem::path& target) const {
+    for (const auto& node : document_.mesh.additionalNodes) {
         const auto it = realtimeEffects_.find(node.nodeId);
         if (it == realtimeEffects_.end()) continue;
         const auto& effect = *it->second;
-        file << "realtime_effect " << node.nodeId << ' ' << std::quoted(reference(effect.path))
-             << ' ' << effect.autoPlay << ' ' << effect.loop;
+        auto& record = settings.pendingRealtimeEffects.emplace_back();
+        record.id = node.nodeId;
+        record.path = sceneReference(target, effect.path);
+        record.autoPlay = effect.autoPlay;
+        record.loop = effect.loop;
         for (std::size_t index = 0; index < playerSkillEffects_.size(); ++index) {
             const auto& skill = playerSkillEffects_[index];
             if (skill && skill->nodeId == node.nodeId) {
-                file << " skill " << kPlayerSkillKeys[index] << ' ' << skill->forwardOffset
-                     << ' ' << skill->heightOffset << ' ' << skill->followPlayer;
-                if (skill->travelSpeed > 0.0f) {
-                    file << " travel " << skill->travelSpeed << ' ' << skill->travelDelay;
-                }
+                record.skillIndex = index;
+                record.skill = *skill;
                 break;
             }
         }
-        file << '\n';
     }
 }
 
@@ -808,7 +807,7 @@ void Renderer::updateRealtimeEffects(float dt) {
 void Renderer::prepareRealtimeEffects(UniformBufferObject& scene) {
     if (realtimeEffects_.empty()) return;
     const auto basis = glm::mat4_cast(glm::rotation(glm::vec3(0, 1, 0), realtimeEffectSceneUp()));
-    for (const auto& node : meshData_.additionalNodes) {
+    for (const auto& node : document_.mesh.additionalNodes) {
         const auto it = realtimeEffects_.find(node.nodeId);
         if (it == realtimeEffects_.end()) continue;
         const auto& effect = it->second;
@@ -880,7 +879,7 @@ void Renderer::drawRealtimeEffects(VkCommandBuffer commands, bool hdr) {
     constexpr auto layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     const VkDescriptorImageInfo depth{target.depthSampler, target.depthImageView, layout};
     const VkDescriptorImageInfo color{target.colorSampler, target.colorImageView, layout};
-    for (const auto& node : meshData_.additionalNodes) {
+    for (const auto& node : document_.mesh.additionalNodes) {
         const auto it = realtimeEffects_.find(node.nodeId);
         if (it == realtimeEffects_.end()) continue;
         auto& effect = *it->second;
@@ -927,7 +926,7 @@ unsigned Renderer::drawRealtimePost(VkCommandBuffer commands, unsigned source, b
     constexpr auto layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     const VkDescriptorImageInfo depth{target.depthSampler, target.depthImageView, layout};
     const VkDescriptorImageInfo white{fallbackTexture_->sampler(), fallbackTexture_->imageView(), layout};
-    for (const auto& node : meshData_.additionalNodes) {
+    for (const auto& node : document_.mesh.additionalNodes) {
         const auto it = realtimeEffects_.find(node.nodeId);
         if (it == realtimeEffects_.end()) continue;
         auto& effect = *it->second;

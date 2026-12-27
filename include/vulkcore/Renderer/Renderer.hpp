@@ -19,6 +19,8 @@
 
 #include <vulkan/vulkan.h>
 
+#include "vulkcore/Scene/SceneDocument.hpp"
+#include "vulkcore/Scene/SceneTypes.hpp"
 #include "vulkcore/Core/Config.hpp"
 #include "vulkcore/Gameplay/Player.hpp"
 #include "vulkcore/Renderer/Mesh.hpp"
@@ -68,6 +70,7 @@ public:
 
     // Returns true once the presentation queue accepts the frame.
     bool drawFrame();
+    bool saveSceneResource(const std::filesystem::path& path);
     void setFullscreen(bool enabled) {
         fullscreen_ = enabled;
         if (enabled) sceneEditMode_ = false;
@@ -142,27 +145,6 @@ private:
         bool targetsFailed = false;
     };
 
-    struct SceneModelResource {
-        std::uint32_t rootNodeId = 0;
-        std::filesystem::path path;
-        std::uint32_t materialStart = 0;
-        std::uint32_t materialCount = 0;
-        bool playerModel = false;
-    };
-
-    struct EnemyPatrol {
-        bool enabled = true;
-        glm::vec2 offset{0.0f, -6.0f}; // X/Z metres from the authored position.
-        float speed = 1.4f;
-        float wait = 0.8f;
-        float facingOffsetDegrees = 0.0f;
-        std::string walkClip, idleClip; // Empty selects an imported default.
-        float distance = 0.0f;
-        float waitRemaining = 0.0f;
-        float animationTime = 0.0f;
-        bool returning = false;
-        bool walking = false;
-    };
 
     struct ModelResourceCacheEntry {
         std::shared_ptr<MeshData> mesh;
@@ -267,10 +249,8 @@ private:
         const std::filesystem::path& terrainRoot, bool terrainDetails);
     SceneLoadTask uploadTerrainGrass(TerrainGrassImages images);
     void loadResourceSettings();
-    void loadTransformSettings(
-        std::size_t firstUnmappedMaterial = std::numeric_limits<std::size_t>::max()
-    );
-    bool saveTransformSettings() const;
+    void applySceneSettings(const std::vector<std::string>& lines, std::size_t firstUnmappedMaterial);
+    SceneSnapshot sceneSnapshot(const std::filesystem::path& target) const;
     void initializeEmptyScene();
     void appendTerrainToScene(const TerrainMeshData& terrainMesh);
     void appendRoadToScene(const TerrainMeshData& roadMesh);
@@ -311,7 +291,6 @@ private:
     bool createNewEmptyScene();
     std::filesystem::path createSceneFile();
     void discoverSceneResources();
-    bool saveSceneResource(const std::filesystem::path& path);
     // Positions use the same scene-world units as ordinary particle objects.
     bool playRealtimeEffect(std::uint32_t nodeId, std::optional<glm::vec3> worldPosition = std::nullopt);
     bool stopRealtimeEffect(std::uint32_t nodeId);
@@ -349,8 +328,7 @@ private:
     HdrSettings realtimeHdrSettings(bool includeInactive) const;
     void invalidateRealtimeEffectPipelines();
     bool drawRealtimeEffectControls(ModelNode& node);
-    void saveRealtimeEffects(std::ostream& file,
-        const std::function<std::string(const std::filesystem::path&)>& reference) const;
+    void collectRealtimeEffects(SceneSettings& settings, const std::filesystem::path& target) const;
     std::unordered_map<std::uint32_t, std::shared_ptr<RealtimeEffect>> realtimeEffects_;
     void createParticleTextures();
     void loadParticleTexture(std::uint32_t nodeId);
@@ -551,25 +529,7 @@ private:
     std::uint32_t sunShadowTileSize_ = 0;
     std::uint32_t uniformSliceStride_ = 0;
     bool sunShadowsActive_ = false;
-    MeshData meshData_;
-    struct ForestPatch {
-        struct LodSplit {
-            std::uint32_t lod0Count = 0;
-            float splitDistance = 0.0f;
-        };
-        std::uint32_t seed = 0;
-        std::uint32_t treeCount = 0;
-        float nearDistance = 0.0f;
-        float farDistance = 0.0f;
-        std::optional<LodSplit> lodSplit;
-    };
-    struct ForestSpecies {
-        std::filesystem::path model;
-        std::string group;
-        float minimumScale = 1.0f;
-        float maximumScale = 1.0f;
-        float weight = 1.0f;
-    };
+    SceneDocument document_;
     struct ForestModel {
         TerrainChunkBounds bounds;
         std::vector<MeshPart> parts;
@@ -594,7 +554,6 @@ private:
     std::vector<ForestInstance> placementInstances_;
     std::unique_ptr<TerrainScene> terrainScene_;
     RoadPaint roadPaint_;
-    static constexpr float kDefaultOchreDirtRatio = 0.80f;
     float ochreDirtRatio_ = kDefaultOchreDirtRatio;
     std::uint64_t roadIndexRevision_ = 0;
     std::vector<std::uint32_t> roadIndex_;
@@ -702,19 +661,10 @@ private:
     std::array<std::unique_ptr<Buffer>, kMaxFramesInFlight> playerAfterimageBuffers_;
     float nextPlayerAfterimageSample_ = PlayerController::kDashDurationSeconds;
     std::array<std::optional<std::uint32_t>, kPlayerSkillCount> playerSkillAnimationClips_;
-    struct PlayerSkillEffect {
-        std::uint32_t nodeId = 0;
-        float forwardOffset = 0.0f;
-        float heightOffset = 0.0f;
-        bool followPlayer = false;
-        float travelSpeed = 0.0f;
-        float travelDelay = 0.0f;
-    };
     std::array<std::optional<PlayerSkillEffect>, kPlayerSkillCount> playerSkillEffects_;
     static constexpr std::uint32_t kPlayerSceneNodeId = 0xE2000000u;
     std::unordered_map<std::uint32_t, glm::mat4> sceneNodeTransforms_;
     std::unordered_map<std::uint32_t, bool> sceneNodeRenderEnabled_;
-    std::unordered_set<std::uint32_t> removedSceneNodeIds_;
     glm::vec3 modelCenter_{0.0f};
     float modelScale_ = 1.0f;
     std::vector<std::unique_ptr<Buffer>> vertexBuffers_;
@@ -825,7 +775,7 @@ private:
     glm::vec4 sceneEditorViewport_{0.0f}; // left, top, right, bottom in ImGui coordinates
     ResourceBrowser resourceBrowser_;
     ResourcePreview resourcePreview_;
-    std::optional<std::uint32_t> pendingSceneNodeRemoval_;
+    std::optional<NodeRef> pendingSceneNodeRemoval_;
 #endif
     enum class EditorSceneChange { None, Open, Create, Close };
     EditorSceneChange pendingSceneChange_ = EditorSceneChange::None;
@@ -864,11 +814,6 @@ private:
     glm::vec3 cameraUp_{0.0f, 1.0f, 0.0f};
     bool cameraBasisInitialized_ = false;
     glm::vec3 cameraTarget_{0.0f};
-    struct EffectCamera {
-        glm::vec3 up{0.0f, 1.0f, 0.0f};
-        float fov = 43.0f;
-        float aspect = 16.0f / 9.0f;
-    };
     std::optional<EffectCamera> effectCamera_;
     struct SceneCamera {
         glm::vec3 position;
@@ -892,7 +837,13 @@ private:
     std::uint32_t sunVertexStart_ = 0;
     std::uint32_t sunIndexStart_ = 0;
     bool sunPresent_ = false;
-    ModelNode* selectedModelNode_ = nullptr;
+    std::optional<NodeRef> selectedNode_;
+    ModelNode* selectedModelNode() {
+        return selectedNode_ ? document_.resolve(*selectedNode_) : nullptr;
+    }
+    const ModelNode* selectedModelNode() const {
+        return selectedNode_ ? document_.resolve(*selectedNode_) : nullptr;
+    }
     std::array<char, 128> materialNameBuffer_{};
     std::int32_t materialNameMaterialIndex_ = -1;
     std::array<char, 512> materialTexturePathBuffer_{};
@@ -915,7 +866,6 @@ private:
     std::array<char, 1024> modelImportPathBuffer_{};
     std::filesystem::path assetsDirectory_;
     std::vector<std::filesystem::path> modelResourcePaths_;
-    std::vector<SceneModelResource> sceneModelResources_;
     std::uint32_t nextSceneModelInstanceIndex_ = 0;
     std::filesystem::path selectedModelResourcePath_;
     std::shared_ptr<MeshData> selectedModelPreview_;
@@ -923,7 +873,6 @@ private:
     std::unordered_map<std::string, ModelResourceCacheEntry> modelResourceCache_;
     std::filesystem::path scenesDirectory_;
     std::vector<std::filesystem::path> sceneResourcePaths_;
-    std::filesystem::path currentScenePath_;
     std::array<char, 512> scenePathBuffer_{};
     std::string sceneStatus_;
     bool sceneStatusFailed_ = false;
