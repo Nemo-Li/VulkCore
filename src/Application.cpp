@@ -88,7 +88,7 @@ void Application::run() {
     renderer_ = std::make_unique<Renderer>(window_, std::filesystem::path{}, hideTools_);
     renderer_->setTerrainFrustumCullingEnabled(terrainFrustumCullingEnabled_);
     if (!startupScene_.empty()) renderer_->queueStartupScene(startupScene_);
-    renderer_->initializeResourceBrowser(executablePath().parent_path() / "resource");
+    renderer_->desktopEditor().initializeResourceBrowser(executablePath().parent_path() / "resource");
     WindowBindings bindings(window_, *renderer_, WindowBindings::Drop::Editor);
     mainLoop();
     glfwHideWindow(window_);

@@ -26,9 +26,9 @@ std::string read(const fs::path& path) {
 }
 
 void checkScene(const fs::path& path, bool exported) {
-    const auto source = SceneResources::read(path);
-    SceneSettings settings;
-    require(settings.parse(source.settingsLines, path), "invalid scene settings");
+    const auto source = SceneSource::read(path);
+    const auto& settings = source.settings;
+    require(source.settingsValid, "invalid scene settings");
     require(settings.warnings.empty(), "unexpected scene warnings");
     const auto name = path.filename();
     if (name == "game.scene") {
@@ -103,9 +103,9 @@ void checkDocument(const fs::path& dir) {
     batch.instances.push_back({{1, 2, 3}, 0.75f});
     snapshot.save(path);
     snapshot.save(path);
-    const auto resources = SceneResources::read(path);
-    SceneSettings settings;
-    require(settings.parse(resources.settingsLines, path), "round trip parse failed");
+    const auto resources = SceneSource::read(path);
+    const auto& settings = resources.settings;
+    require(resources.settingsValid, "round trip parse failed");
     require(settings.extraRecords == doc.extraRecords && settings.postProcessEffect == 2, "settings lost");
     require(settings.pendingNodeTransforms.at(0).translation == glm::vec3(4, 5, 6), "transform lost");
     require(resources.savedPatrols.at(1).walkClip == "Walk \"Left\"", "escaped text lost");
@@ -122,8 +122,18 @@ void checkDocument(const fs::path& dir) {
     try { snapshot.save(blocked); } catch (const fs::filesystem_error&) { failed = true; }
     require(failed && read(oldLayout) == "existing layout", "layout rollback failed");
     const auto original = read(path);
-    SceneSettings invalid;
-    require(!invalid.parse({"node_transform 1 2", "3 4 5 6 7 8"}, path),
+    const auto partial = dir / "partial.scene";
+    std::ofstream(partial) << "ambient_intensity 0.75\nunknown  preserve spaces\n"
+                           << "camera_position 0 0 0\nsun_present 1\nambient_intensity 0\n";
+    const auto patch = SceneSource::read(partial);
+    require(patch.settingsValid && patch.sceneHasSun && patch.settings.present.cameraPosition &&
+            patch.settings.present.ambientLightIntensity && patch.settings.ambientLightIntensity == 0 &&
+            !patch.settings.present.ambientLightColor && !patch.settings.present.postProcess &&
+            patch.settings.extraRecords == std::vector<std::string>{"unknown  preserve spaces"},
+            "missing, explicit zero, repeated or unknown settings were confused");
+    const auto invalid = dir / "invalid.scene";
+    std::ofstream(invalid) << "node_transform 1 2\n3 4 5 6 7 8\n";
+    require(!SceneSource::read(invalid).settingsValid,
             "truncated record consumed the next line");
     doc.models.push_back(doc.models.front());
     failed = false;

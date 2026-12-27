@@ -35,8 +35,8 @@ void Renderer::updateSunShadowUniforms(UniformBufferObject& frame) {
         }
         for (const ModelNode& child : node.children) self(self, child);
     };
-    includeNode(includeNode, document_.mesh.hierarchy);
-    for (const ModelNode& root : document_.mesh.additionalNodes) includeNode(includeNode, root);
+    includeNode(includeNode, session_.document_.mesh.hierarchy);
+    for (const ModelNode& root : session_.document_.mesh.additionalNodes) includeNode(includeNode, root);
     if (terrainScene_) {
         includeBox(lightView * frame.model, terrainScene_->boundsMinimum(), terrainScene_->boundsMaximum());
     }

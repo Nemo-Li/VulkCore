@@ -12,8 +12,8 @@ namespace VulkCore {
 using namespace renderer_detail;
 
 void Renderer::configurePlayerRunAnimation() {
-    auto setup = preparePlayerAnimation(document_.mesh, playerModelAutoScale_);
-    simulation_.playerClips = setup.clips;
+    auto setup = preparePlayerAnimation(session_.document_.mesh, playerModelAutoScale_);
+    session_.simulation_.playerClips = setup.clips;
     for (std::size_t i = 0; i < setup.skillDurations.size(); ++i) {
         if (setup.skillDurations[i]) {
             playerController_.configureSkillAnimation(static_cast<PlayerSkill>(i), *setup.skillDurations[i]);
@@ -26,7 +26,7 @@ void Renderer::configurePlayerRunAnimation() {
 }
 
 SkeletalAnimationInstance* Renderer::sceneAnimation(std::uint32_t rootNodeId) {
-    auto& instances = document_.mesh.skeletalAnimationInstances;
+    auto& instances = session_.document_.mesh.skeletalAnimationInstances;
     const auto match = std::find_if(instances.begin(), instances.end(), [rootNodeId](const auto& instance) {
         return instance.ownerNodeId == rootNodeId && instance.animationCount > 0;
     });
@@ -86,18 +86,18 @@ void Renderer::updateSkeletalAnimations(float deltaSeconds, FrameStorage& storag
     if (gpu_.frames.currentFrame_ >= gpu_.uploads.vertexBuffers_.size()) return;
     const auto* selection = editor_.sceneEditMode_ ? selectedModelNode() : nullptr;
     const auto* preview = selection ? sceneModelResourceForNode(*selection) : nullptr;
-    const auto ranges = simulation_.updateAnimations(document_, deltaSeconds,
+    const auto ranges = session_.simulation_.updateAnimations(session_.document_, deltaSeconds,
         static_cast<std::uint32_t>(gpu_.uploads.vertexBuffers_.size()), playerController_,
         preview ? std::optional{preview->rootNodeId} : std::nullopt);
     for (const auto& [start, count] : ranges) {
         storage.patches.push_back({VertexTarget::Scene, start,
-            std::span<const Vertex>(document_.mesh.vertices).subspan(start, count)});
+            std::span<const Vertex>(session_.document_.mesh.vertices).subspan(start, count)});
     }
 }
 
 void Renderer::capturePlayerAfterimage() {
-    const ModelNode* player = findSceneNodeById(document_.mesh, kPlayerSceneNodeId);
-    if (!player || !simulation_.transforms.contains(kPlayerSceneNodeId)) return;
+    const ModelNode* player = findSceneNodeById(session_.document_.mesh, kPlayerSceneNodeId);
+    if (!player || !session_.simulation_.transforms.contains(kPlayerSceneNodeId)) return;
 
     auto slot = std::max_element(playerAfterimages_.begin(), playerAfterimages_.end(),
         [](const auto& a, const auto& b) { return a.age < b.age; });
@@ -107,9 +107,9 @@ void Renderer::capturePlayerAfterimage() {
     const auto collectParts = [&](const auto& self, const ModelNode& node) -> void {
         if (!isSceneNodeRenderEnabled(node.nodeId)) return;
         for (const auto partIndex : node.meshPartIndices) {
-            const auto& part = document_.mesh.parts[partIndex];
+            const auto& part = session_.document_.mesh.parts[partIndex];
             if (!part.indexCount) continue;
-            const auto begin = document_.mesh.indices.begin() + part.firstIndex;
+            const auto begin = session_.document_.mesh.indices.begin() + part.firstIndex;
             const auto [minimum, maximum] = std::minmax_element(begin, begin + part.indexCount);
             firstVertex = std::min(firstVertex, *minimum);
             lastVertex = std::max(lastVertex, *maximum);
@@ -118,15 +118,15 @@ void Renderer::capturePlayerAfterimage() {
         for (const auto& child : node.children) self(self, child);
     };
     collectParts(collectParts, *player);
-    if (slot->parts.empty() || lastVertex >= document_.mesh.vertices.size() ||
+    if (slot->parts.empty() || lastVertex >= session_.document_.mesh.vertices.size() ||
         firstVertex > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
         slot->age = kDashAfterimageFade;
         return;
     }
 
     // Snapshot the CPU-skinned pose while sharing the original immutable index buffer.
-    slot->vertices.assign(document_.mesh.vertices.begin() + firstVertex,
-        document_.mesh.vertices.begin() + (static_cast<std::size_t>(lastVertex) + 1));
+    slot->vertices.assign(session_.document_.mesh.vertices.begin() + firstVertex,
+        session_.document_.mesh.vertices.begin() + (static_cast<std::size_t>(lastVertex) + 1));
     slot->firstVertex = firstVertex;
     slot->age = 0.0f;
 }
@@ -166,30 +166,30 @@ void Renderer::updateSceneNodeTransforms(float elapsedSeconds, float deltaSecond
         input.groundHeight = [this](glm::vec2 p) { return terrainScene_->renderedHeightAtWorld(p); };
         input.physics = physicsWorld_.get();
     }
-    session_.changed(simulation_.updateTransforms(document_, input));
+    session_.changed(session_.simulation_.updateTransforms(session_.document_, input));
 }
 
 glm::mat4 Renderer::transformForSceneNode(std::uint32_t nodeId) const {
-    const auto transformIt = simulation_.transforms.find(nodeId);
-    return transformIt != simulation_.transforms.end()
+    const auto transformIt = session_.simulation_.transforms.find(nodeId);
+    return transformIt != session_.simulation_.transforms.end()
         ? transformIt->second
         : glm::mat4(1.0f);
 }
 
 bool Renderer::isSceneNodeRenderEnabled(std::uint32_t nodeId) const {
-    if (document_.removed.contains(nodeId)) {
+    if (session_.document_.removed.contains(nodeId)) {
         return false;
     }
-    const auto renderStateIt = simulation_.visibility.find(nodeId);
-    if (renderStateIt != simulation_.visibility.end()) {
+    const auto renderStateIt = session_.simulation_.visibility.find(nodeId);
+    if (renderStateIt != session_.simulation_.visibility.end()) {
         return renderStateIt->second;
     }
 
     bool renderEnabled = true;
-    if (findInheritedRenderEnabled(document_.mesh.hierarchy, nodeId, true, renderEnabled)) {
+    if (findInheritedRenderEnabled(session_.document_.mesh.hierarchy, nodeId, true, renderEnabled)) {
         return renderEnabled;
     }
-    for (const ModelNode& node : document_.mesh.additionalNodes) {
+    for (const ModelNode& node : session_.document_.mesh.additionalNodes) {
         if (findInheritedRenderEnabled(node, nodeId, true, renderEnabled)) {
             return renderEnabled;
         }
@@ -228,10 +228,10 @@ void Renderer::updateBoundingBoxVertices() {
 
 std::int32_t Renderer::inheritedMaterialOverrideForSceneNode(std::uint32_t nodeId) const {
     std::int32_t result = -1;
-    if (findInheritedMaterialOverride(document_.mesh.hierarchy, nodeId, -1, result)) {
+    if (findInheritedMaterialOverride(session_.document_.mesh.hierarchy, nodeId, -1, result)) {
         return result;
     }
-    for (const ModelNode& node : document_.mesh.additionalNodes) {
+    for (const ModelNode& node : session_.document_.mesh.additionalNodes) {
         if (findInheritedMaterialOverride(node, nodeId, -1, result)) {
             return result;
         }

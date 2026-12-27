@@ -31,7 +31,7 @@ void queueOpenFiles(VulkCore::Renderer& renderer, int count, const char* const* 
         const std::string_view utf8(filenames[i]);
         paths.emplace_back(std::u8string(utf8.begin(), utf8.end()));
     }
-    renderer.queueModelViewerDrop(std::move(paths));
+    renderer.desktopEditor().queueModelViewerDrop(std::move(paths));
 }
 
 void printUsage(std::ostream& out) {

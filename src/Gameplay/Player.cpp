@@ -50,7 +50,7 @@ std::optional<float> playerGroundHeight(
     constexpr int kDirectionCount = 16;
     constexpr int kRingCount = 2;
     for (int ring = 1; ring <= kRingCount; ++ring) {
-        const float radius = PlayerController::kBotwLinkRadius *
+        const float radius = PlayerSettings::kBotwLinkRadius *
             static_cast<float>(ring) / static_cast<float>(kRingCount);
         for (int directionIndex = 0;
              directionIndex < kDirectionCount;
@@ -179,7 +179,7 @@ CapsuleMeshData createCapsuleMesh(
 void PlayerController::clear() {
     active_ = false;
     clickToMove_ = false;
-    moveSpeedMultiplier_ = kDefaultMoveSpeedMultiplier;
+    moveSpeedMultiplier_ = PlayerSettings::kDefaultMoveSpeedMultiplier;
     cameraFollowDistance_.reset();
     cameraHeight_.reset();
     followCameraPose_.reset();
@@ -205,7 +205,7 @@ void PlayerController::clear() {
     facingYawRadians_ = 0.0f;
     runAnimationTimeSeconds_ = 0.0f;
     runCycleDurationSeconds_ = kFallbackRunCycleSeconds;
-    runGroundSpeed_ = kBotwLinkHeight * kFallbackRunStrideHeightRatio /
+    runGroundSpeed_ = PlayerSettings::kBotwLinkHeight * kFallbackRunStrideHeightRatio /
         kFallbackRunCycleSeconds;
     footTractionSamples_.assign(1, 1.0f);
 }
@@ -219,7 +219,7 @@ void PlayerController::reset(
     if (runCycleDurationSeconds_ <= 0.0f || runGroundSpeed_ <= 0.0f) {
         configureRunGait(
             kFallbackRunCycleSeconds,
-            kBotwLinkHeight * kFallbackRunStrideHeightRatio /
+            PlayerSettings::kBotwLinkHeight * kFallbackRunStrideHeightRatio /
                 kFallbackRunCycleSeconds,
             {1.0f}
         );
@@ -236,7 +236,7 @@ void PlayerController::reset(
     if (groundHeight.has_value()) {
         spawnPosition_.y = *groundHeight;
     }
-    physics.createPlayer(spawnPosition_, kBotwLinkHeight, kBotwLinkRadius, !clickToMove);
+    physics.createPlayer(spawnPosition_, PlayerSettings::kBotwLinkHeight, PlayerSettings::kBotwLinkRadius, !clickToMove);
     position_ = physics.playerFootPosition();
     velocity_ = physics.playerLinearVelocity();
     grounded_ = physics.playerGrounded();
@@ -283,8 +283,8 @@ bool PlayerController::teleport(
 
     physics.createPlayer(
         glm::vec3(worldPosition.x, *groundHeight, worldPosition.y),
-        kBotwLinkHeight,
-        kBotwLinkRadius,
+        PlayerSettings::kBotwLinkHeight,
+        PlayerSettings::kBotwLinkRadius,
         !clickToMove_
     );
     cancelMove();
@@ -315,13 +315,13 @@ bool PlayerController::moveSpawn(const TerrainScene& terrain, PhysicsWorld& phys
 
 void PlayerController::setMoveSpeedMultiplier(float multiplier) {
     if (std::isfinite(multiplier)) {
-        moveSpeedMultiplier_ = std::clamp(multiplier, kMinMoveSpeedMultiplier, kMaxMoveSpeedMultiplier);
+        moveSpeedMultiplier_ = std::clamp(multiplier, PlayerSettings::kMinMoveSpeedMultiplier, PlayerSettings::kMaxMoveSpeedMultiplier);
     }
 }
 
 void PlayerController::setCameraFollowDistance(float distance) {
     if (std::isfinite(distance)) {
-        cameraFollowDistance_ = std::clamp(distance, kMinCameraFollowDistance, kMaxCameraFollowDistance);
+        cameraFollowDistance_ = std::clamp(distance, PlayerSettings::kMinCameraFollowDistance, PlayerSettings::kMaxCameraFollowDistance);
     }
 }
 
@@ -331,7 +331,7 @@ float PlayerController::cameraHeight() const {
 
 void PlayerController::setCameraHeight(float height) {
     if (std::isfinite(height)) {
-        cameraHeight_ = std::clamp(height, kMinCameraHeight, kMaxCameraHeight);
+        cameraHeight_ = std::clamp(height, PlayerSettings::kMinCameraHeight, PlayerSettings::kMaxCameraHeight);
     }
 }
 

@@ -1,6 +1,5 @@
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
-#include <backends/imgui_impl_glfw.h>
 
 #include <iterator>
 
@@ -62,8 +61,4 @@ VkResult createWindowSurface(VkInstance instance, Window* window, VkSurfaceKHR* 
 const char* const* requiredWindowExtensions(std::uint32_t* count) {
     return glfwGetRequiredInstanceExtensions(count);
 }
-bool initializeWindowImGui(Window* window) { return ImGui_ImplGlfw_InitForVulkan(window, true); }
-void shutdownWindowImGui() { ImGui_ImplGlfw_Shutdown(); }
-void newWindowImGuiFrame(Window*, VkExtent2D) { ImGui_ImplGlfw_NewFrame(); }
-
 } // namespace VulkCore

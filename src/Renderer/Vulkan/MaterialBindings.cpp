@@ -78,6 +78,31 @@ void VulkanRenderer::createDescriptorSets(std::span<const MaterialData> material
     if (materials.size() != materialSlots) throw std::logic_error("Material count changed during binding");
     const uint32_t materialCount = static_cast<uint32_t>(materialSlots);
     const uint32_t descriptorSetCount = kMaxFramesInFlight * materialCount;
+    if (!uploads.fallbackTexture_) {
+        const std::vector<std::uint8_t> whitePixel = {255, 255, 255, 255};
+        uploads.fallbackTexture_ = std::make_unique<Texture>(*frames.context_, whitePixel, 1, 1);
+    }
+    if (!uploads.fallbackNormalTexture_) {
+        const std::vector<std::uint8_t> flatNormalPixel = {128, 128, 255, 255};
+        uploads.fallbackNormalTexture_ = std::make_unique<Texture>(
+            *frames.context_,
+            flatNormalPixel,
+            1,
+            1,
+            false,
+            TextureColorSpace::Linear
+        );
+    }
+
+    if (!uploads.fallbackTerrainLayers_) {
+        const std::vector<std::uint8_t> whitePixel = {255, 255, 255, 255};
+        uploads.fallbackTerrainLayers_ = std::make_unique<Texture>(*frames.context_, whitePixel, 1, 1, true);
+    }
+
+    uploads.materialTextures_.resize(materialCount);
+    uploads.normalTextures_.resize(materialCount);
+    uploads.specularTextures_.resize(materialCount);
+    uploads.alphaMaskTextures_.resize(materialCount);
     const Texture& cloudFields = uploads.skyCloudFields_ ? *uploads.skyCloudFields_ : *uploads.fallbackTexture_;
     const VkDescriptorImageInfo cloudInfo{
         cloudFields.sampler(), cloudFields.imageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vulkcore/Scene/SceneDocument.hpp"
+#include "vulkcore/Gameplay/PlayerSettings.hpp"
 #include "vulkcore/Scene/SceneTypes.hpp"
 #include "vulkcore/Renderer/ParticleSystem.hpp"
 #include "vulkcore/Renderer/SceneEffects.hpp"
@@ -36,7 +37,7 @@ struct SceneResources {
     GrassGrowthSettings grassGrowth;
     bool sceneHasPlayer = true;
     bool sceneClickToMove = false;
-    float playerMoveSpeedMultiplier = PlayerController::kDefaultMoveSpeedMultiplier;
+    float playerMoveSpeedMultiplier = PlayerSettings::kDefaultMoveSpeedMultiplier;
     std::optional<float> playerCameraFollowDistance;
     std::optional<float> playerCameraHeight;
     RoadPaint savedRoadPaint;
@@ -51,12 +52,6 @@ struct SceneResources {
     std::unordered_map<std::uint32_t, SavedAnimation> savedAnimations;
     std::unordered_map<std::uint32_t, EnemyPatrol> savedPatrols;
     std::vector<std::uint32_t> gravityNodeIds;
-    // The second pass needs camera defaults from the imported scene.
-    std::vector<std::string> settingsLines;
-    static SceneResources read(const std::filesystem::path& path);
-
-private:
-    void parse(std::istream& input, bool isTornadoScene);
 };
 
 struct SceneSettings {
@@ -152,7 +147,26 @@ struct SceneSettings {
     std::vector<std::string> warnings;
     std::vector<std::string> extraRecords;
 
-    bool parse(const std::vector<std::string>& lines, const std::filesystem::path& configPath);
+    // Imported defaults are only available after the resources have been assembled.
+    struct Presence {
+        bool cameraPosition{}, ambientLightColor{}, ambientLightIntensity{};
+        bool sunLightDirection{}, sunLightColor{}, sunLightIntensity{}, postProcess{};
+    } present;
+
+private:
+    friend struct SceneSource;
+    bool parseRecord(const std::string& key, std::istream& file, const std::string& record,
+                     const std::filesystem::path& configPath);
+    bool finite() const;
+};
+
+struct SceneSource : SceneResources {
+    SceneSettings settings;
+    bool settingsValid = true;
+    static SceneSource read(const std::filesystem::path& path);
+
+private:
+    void parse(std::istream& input, const std::filesystem::path& configPath);
 };
 
 enum class AssetType { File, Directory, FileOrDirectory };

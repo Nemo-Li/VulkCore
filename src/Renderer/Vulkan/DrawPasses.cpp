@@ -221,6 +221,11 @@ void VulkanRenderer::recordCommandBuffer(
         return;
     }
 
+    const auto query = 2 * frames.currentFrame_;
+    if (frames.timestamps) {
+        vkCmdResetQueryPool(commandBuffer, frames.timestamps, query, 2);
+        vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, frames.timestamps, query);
+    }
     std::uint32_t uniformOffset = 0;
     const uint32_t materialCount = static_cast<uint32_t>(packet.materials.size());
 
@@ -792,6 +797,10 @@ void VulkanRenderer::recordCommandBuffer(
     }
     if (captureScreenshot) {
         recordScreenshotCopy(commandBuffer, imageIndex);
+    }
+    if (frames.timestamps) {
+        vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, frames.timestamps, query + 1);
+        frames.recorded[frames.currentFrame_] = true;
     }
     if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
         throw std::runtime_error("failed to record command buffer!");

@@ -31,7 +31,7 @@ struct DropContext {
     std::function<std::optional<float>(glm::vec2)> height;
 };
 
-// The existing loader and GPU cleanup adapter retain privileged access during P4.
+// Only the runtime host assembles imported assets and binds mutable simulation state.
 class SceneSession {
     friend class Renderer;
 public:

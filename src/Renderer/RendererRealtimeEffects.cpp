@@ -91,7 +91,7 @@ HdrSettings Renderer::realtimeHdrSettings(bool includeInactive) const {
 
 void Renderer::addRealtimeEffect(std::uint32_t id, const std::filesystem::path& path) {
     require(realtimeEffects_.size() < kMaximumEffects, "The scene reached its realtime effect instance limit.");
-    require(!findSceneNodeById(document_.mesh, id) && !realtimeEffects_.contains(id), "Duplicate effect node ID.");
+    require(!findSceneNodeById(session_.document_.mesh, id) && !realtimeEffects_.contains(id), "Duplicate effect node ID.");
     auto effect = std::make_shared<RealtimeEffect>(*gpu_.frames.context_, path);
     effect->load();
     ModelNode node;
@@ -113,7 +113,7 @@ void Renderer::addRealtimeEffect(std::uint32_t id, const std::filesystem::path& 
         }
         effect->preparePipelines(gpu_.targets.hdrComposition_ ? gpu_.targets.hdrComposition_->geometryPass() : gpu_.targets.renderPass_,
             gpu_.targets.hdrComposition_ ? gpu_.targets.hdrComposition_->effectPostPass() : VK_NULL_HANDLE);
-        document_.mesh.additionalNodes.push_back(std::move(node));
+        session_.document_.mesh.additionalNodes.push_back(std::move(node));
     } catch (...) {
         realtimeEffects_.erase(id);
         if (gpu_.targets.hdrComposition_ &&
@@ -170,11 +170,11 @@ void Renderer::frameRealtimeEffect(const ModelNode& node) {
 void Renderer::importRealtimeEffect(const std::filesystem::path& path) {
     try {
         std::uint32_t id = kParticleSceneNodeBase;
-        while (findSceneNodeById(document_.mesh, id) || document_.removed.contains(id) || particleSystems_.contains(id)) {
+        while (findSceneNodeById(session_.document_.mesh, id) || session_.document_.removed.contains(id) || particleSystems_.contains(id)) {
             require(++id < kLegacyPlayerEffectNodeBase, "No free effect node ID.");
         }
         addRealtimeEffect(id, normalizedPath(path));
-        editor_.selectedNode_ = document_.reference(id);
+        editor_.selectedNode_ = session_.document_.reference(id);
         const auto basis = glm::rotation(glm::vec3(0, 1, 0), realtimeEffectSceneUp());
         // Match the preview's point of interest to the current scene aim.
         selectedModelNode()->transformTranslation = cameraTarget_ / modelScale_ + modelCenter_ -
@@ -251,7 +251,7 @@ bool Renderer::drawRealtimeEffectControls(ModelNode& node) {
 #endif
 
 void Renderer::collectRealtimeEffects(SceneSettings& settings, const std::filesystem::path& target) const {
-    for (const auto& node : document_.mesh.additionalNodes) {
+    for (const auto& node : session_.document_.mesh.additionalNodes) {
         const auto it = realtimeEffects_.find(node.nodeId);
         if (it == realtimeEffects_.end()) continue;
         const auto& effect = *it->second;
@@ -332,7 +332,7 @@ void Renderer::updateRealtimeEffects(float dt) {
 void Renderer::prepareRealtimeEffects(UniformBufferObject& scene) {
     if (realtimeEffects_.empty()) return;
     const auto basis = glm::mat4_cast(glm::rotation(glm::vec3(0, 1, 0), realtimeEffectSceneUp()));
-    for (const auto& node : document_.mesh.additionalNodes) {
+    for (const auto& node : session_.document_.mesh.additionalNodes) {
         const auto it = realtimeEffects_.find(node.nodeId);
         if (it == realtimeEffects_.end()) continue;
         const auto& effect = it->second;

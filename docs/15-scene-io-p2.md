@@ -5,7 +5,7 @@
 ## 代码边界
 
 - [SceneDocument](../include/vulkcore/Scene/SceneDocument.hpp) 持有 CPU 网格和节点树、场景路径、模型实例、删除记录及额外文本记录。选中节点与延迟删除使用 NodeRef，每次使用时检查场景代数与节点代数。引用仅在所属文档内有效。替换网格、删除子树时使旧引用失效。存盘仍使用原始 nodeId。
-- [SceneReader](../src/Scene/SceneReader.cpp) 按行读取一次文件，先解析资源和行为参数，保留其余记录。模型导入后使用当前相机、光照等默认值解析剩余设置。重复的显式模型根 ID 将在清场之前报错。原有模型导入、物理与 GPU 应用流程仍由 Renderer 调度。
+- [SceneReader](../src/Scene/SceneReader.cpp) 按行读取一次文件，P7 起直接生成资源与类型化设置。模型导入后仅为缺失字段补齐相机、光照等默认值。重复的显式模型根 ID 将在清场之前报错。原有模型导入、物理与 GPU 应用流程仍由 Renderer 调度。
 - [SceneWriter](../src/Scene/SceneWriter.cpp) 同步读取场景快照，生成临时文件并重新解析校验。存在摆放数据时，先备份已有 YAML，再写入布局，最后发布主文件。主文件发布失败时恢复布局。该机制处理写入异常，无法保证断电时两个文件同时提交。加载期间禁止保存，成功后才更新当前路径。
 - [SceneReferences](../src/Scene/SceneReferences.cpp) 提供相对路径处理和引用重写，供 [OhosExporter](../src/Export/OhosExporter.cpp) 与独立测试使用。保留森林分组、带引号的文件名、嵌入材质标记、旧版特效与道路兼容规则。Windows 上发布目录遇到短暂访问冲突时有限次重试，已有目标目录仍拒绝覆盖。
 - `vulkcore_scene_io` 只需要 CPU 数据头、GLM 和摆放模块。现有项目配置仍需 Vulkan SDK。渲染器负责提取实时状态与材质映射。P3 再处理模拟行为。

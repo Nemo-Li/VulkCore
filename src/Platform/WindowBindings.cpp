@@ -25,11 +25,11 @@ WindowBindings::WindowBindings(Window* window, Renderer& renderer, Drop drop)
             files.emplace_back(std::u8string(path.begin(), path.end()));
         }
         if (host->drop_ == Drop::Viewer) {
-            host->renderer_.queueModelViewerDrop(std::move(files));
+            host->renderer_.desktopEditor().queueModelViewerDrop(std::move(files));
         } else {
             double x = 0.0, y = 0.0;
             glfwGetCursorPos(w, &x, &y);
-            host->renderer_.queueEditorDrop(std::move(files), x, y);
+            host->renderer_.desktopEditor().queueEditorDrop(std::move(files), x, y);
         }
     });
 #endif

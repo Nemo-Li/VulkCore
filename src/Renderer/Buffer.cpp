@@ -103,6 +103,7 @@ void Buffer::upload(
         static_cast<std::size_t>(dataSize)
     );
     vkUnmapMemory(context_.device(), memory_);
+    uploadedBytes_ += dataSize;
 }
 
 void Buffer::download(void* data, VkDeviceSize dataSize) const {

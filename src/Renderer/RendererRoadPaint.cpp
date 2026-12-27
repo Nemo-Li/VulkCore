@@ -28,11 +28,11 @@ void Renderer::updateRoadIndex() {
 #endif
     const auto revision = useRoadLayout
         ? (0x8000000000000000ull + terrainScene_->roadRevision())
-        : roadPaint_.revision();
+        : session_.roadPaint_.revision();
     if (roadIndexRevision_ != revision) {
         roadIndex_ = useRoadLayout
             ? terrainScene_->buildRoadGpuIndex()
-            : roadPaint_.buildGpuIndex();
+            : session_.roadPaint_.buildGpuIndex();
         roadIndexRevision_ = revision;
     }
 }

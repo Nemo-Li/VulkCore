@@ -70,7 +70,7 @@ void Renderer::discoverModelResources() {
 
     // Keep imported models visible even when they live outside the project's
     // assets directory. Multiple instances can be present in one scene.
-    for (const SceneModelResource& model : document_.models) {
+    for (const SceneModelResource& model : session_.document_.models) {
         addModelPath(model.path);
     }
 
@@ -142,20 +142,20 @@ void Renderer::synchronizeModelResourceMaterial(
         cacheIt->second.mesh->materials[materialIndex] = material;
     }
 
-    for (const SceneModelResource& model : document_.models) {
+    for (const SceneModelResource& model : session_.document_.models) {
         if (!pathsEqual(model.path, normalizedModelPath) ||
             materialIndex >= model.materialCount) {
             continue;
         }
         const std::size_t sceneMaterialIndex =
             static_cast<std::size_t>(model.materialStart) + materialIndex;
-        if (sceneMaterialIndex >= document_.mesh.materials.size()) {
+        if (sceneMaterialIndex >= session_.document_.mesh.materials.size()) {
             continue;
         }
-        if (&document_.mesh.materials[sceneMaterialIndex] != &material) {
-            document_.mesh.materials[sceneMaterialIndex] = material;
+        if (&session_.document_.mesh.materials[sceneMaterialIndex] != &material) {
+            session_.document_.mesh.materials[sceneMaterialIndex] = material;
         }
-        document_.mesh.materials[sceneMaterialIndex].userModified = true;
+        session_.document_.mesh.materials[sceneMaterialIndex].userModified = true;
     }
 }
 
@@ -166,13 +166,13 @@ void Renderer::refreshModelResourceCacheFromScene(const std::filesystem::path& p
         return;
     }
     const auto sceneModelIt = std::find_if(
-        document_.models.begin(),
-        document_.models.end(),
+        session_.document_.models.begin(),
+        session_.document_.models.end(),
         [&normalizedModelPath](const SceneModelResource& model) {
             return pathsEqual(model.path, normalizedModelPath);
         }
     );
-    if (sceneModelIt == document_.models.end()) {
+    if (sceneModelIt == session_.document_.models.end()) {
         return;
     }
     for (std::size_t materialIndex = 0;
@@ -180,12 +180,12 @@ void Renderer::refreshModelResourceCacheFromScene(const std::filesystem::path& p
          ++materialIndex) {
         const std::size_t sceneMaterialIndex =
             static_cast<std::size_t>(sceneModelIt->materialStart) + materialIndex;
-        if (sceneMaterialIndex >= document_.mesh.materials.size() ||
+        if (sceneMaterialIndex >= session_.document_.mesh.materials.size() ||
             materialIndex >= cacheIt->second.mesh->materials.size()) {
             break;
         }
         cacheIt->second.mesh->materials[materialIndex] =
-            document_.mesh.materials[sceneMaterialIndex];
+            session_.document_.mesh.materials[sceneMaterialIndex];
     }
 }
 
@@ -236,18 +236,18 @@ void Renderer::selectModelResource(const std::filesystem::path& path) {
 }
 
 void Renderer::initializeEmptyScene() {
-    document_.replaceMesh();
+    session_.document_.replaceMesh();
     forestPatch_.reset();
     forestSpecies_.clear();
     forestModels_.clear();
     forestInstances_.clear();
-    placementBatches_.clear();
+    session_.placementBatches_.clear();
     placementModels_.clear();
     placementInstances_.clear();
     if (physicsWorld_) {
         physicsWorld_->clear();
     }
-    simulation_ = {};
+    session_.simulation_ = {};
     terrainScene_.reset();
     gpu_.usesRoadMesh = false;
     grassCoverage_ = {};
@@ -284,7 +284,7 @@ void Renderer::initializeEmptyScene() {
     playerSkillEffects_.fill(std::nullopt);
     MaterialData defaultMaterial;
     defaultMaterial.name = "DefaultMaterial";
-    document_.mesh.materials.push_back(std::move(defaultMaterial));
+    session_.document_.mesh.materials.push_back(std::move(defaultMaterial));
     modelCenter_ = glm::vec3(0.0f);
     modelScale_ = 1.0f;
     cameraTarget_ = glm::vec3(0.0f);
@@ -304,15 +304,15 @@ void Renderer::appendTerrainToScene(const TerrainMeshData& terrainMesh) {
         // Reserve the terrain slot so later saved material indices remain stable.
         MaterialData terrainMaterial;
         terrainMaterial.name = "Terrain (.mate)";
-        document_.mesh.materials.push_back(std::move(terrainMaterial));
+        session_.document_.mesh.materials.push_back(std::move(terrainMaterial));
         return;
     }
     if (terrainMesh.vertices.empty() || terrainMesh.chunks.empty()) {
         throw std::runtime_error("terrain contains indices without heightmap geometry");
     }
-    if (document_.mesh.vertices.size() > std::numeric_limits<std::uint32_t>::max() -
+    if (session_.document_.mesh.vertices.size() > std::numeric_limits<std::uint32_t>::max() -
             terrainMesh.vertices.size() ||
-        document_.mesh.indices.size() > std::numeric_limits<std::uint32_t>::max() -
+        session_.document_.mesh.indices.size() > std::numeric_limits<std::uint32_t>::max() -
             terrainMesh.indices.size()) {
         throw std::runtime_error("BOTW terrain exceeds the renderer's 32-bit mesh limits");
     }
@@ -325,29 +325,29 @@ void Renderer::appendTerrainToScene(const TerrainMeshData& terrainMesh) {
     terrainMaterial.shaderConfiguration.shader(ShaderStage::Fragment) =
         "shader_terrain.frag";
     const std::uint32_t terrainMaterialIndex = static_cast<std::uint32_t>(
-        document_.mesh.materials.size()
+        session_.document_.mesh.materials.size()
     );
-    document_.mesh.materials.push_back(std::move(terrainMaterial));
+    session_.document_.mesh.materials.push_back(std::move(terrainMaterial));
 
-    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(document_.mesh.vertices.size());
-    const std::uint32_t indexOffset = static_cast<std::uint32_t>(document_.mesh.indices.size());
-    document_.mesh.vertices.insert(
-        document_.mesh.vertices.end(),
+    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(session_.document_.mesh.vertices.size());
+    const std::uint32_t indexOffset = static_cast<std::uint32_t>(session_.document_.mesh.indices.size());
+    session_.document_.mesh.vertices.insert(
+        session_.document_.mesh.vertices.end(),
         terrainMesh.vertices.begin(),
         terrainMesh.vertices.end()
     );
-    document_.mesh.bindPoseVertices.insert(
-        document_.mesh.bindPoseVertices.end(),
+    session_.document_.mesh.bindPoseVertices.insert(
+        session_.document_.mesh.bindPoseVertices.end(),
         terrainMesh.vertices.begin(),
         terrainMesh.vertices.end()
     );
-    document_.mesh.skinSourceVertices.insert(
-        document_.mesh.skinSourceVertices.end(),
+    session_.document_.mesh.skinSourceVertices.insert(
+        session_.document_.mesh.skinSourceVertices.end(),
         terrainMesh.vertices.begin(),
         terrainMesh.vertices.end()
     );
     for (const std::uint32_t index : terrainMesh.indices) {
-        document_.mesh.indices.push_back(index + vertexOffset);
+        session_.document_.mesh.indices.push_back(index + vertexOffset);
     }
 
     ModelNode terrainNode;
@@ -365,8 +365,8 @@ void Renderer::appendTerrainToScene(const TerrainMeshData& terrainMesh) {
         }
         const std::uint32_t chunkNodeId = kTerrainChunkNodeBase +
             static_cast<std::uint32_t>(chunkIndex);
-        const std::uint32_t partIndex = static_cast<std::uint32_t>(document_.mesh.parts.size());
-        document_.mesh.parts.push_back({
+        const std::uint32_t partIndex = static_cast<std::uint32_t>(session_.document_.mesh.parts.size());
+        session_.document_.mesh.parts.push_back({
             indexOffset + static_cast<std::uint32_t>(chunkMesh.indexOffset),
             static_cast<std::uint32_t>(chunkMesh.indexCount),
             terrainMaterialIndex,
@@ -407,26 +407,26 @@ void Renderer::appendTerrainToScene(const TerrainMeshData& terrainMesh) {
     if (terrainNode.children.empty()) {
         throw std::runtime_error("BOTW terrain chunks contain no triangles");
     }
-    document_.mesh.additionalNodes.push_back(std::move(terrainNode));
+    session_.document_.mesh.additionalNodes.push_back(std::move(terrainNode));
 }
 
 void Renderer::appendRoadToScene(const TerrainMeshData& roadMesh) {
     if (roadMesh.indices.empty()) return;
 
-    const auto vertexOffset = static_cast<std::uint32_t>(document_.mesh.vertices.size());
-    const auto indexOffset = static_cast<std::uint32_t>(document_.mesh.indices.size());
-    const auto materialIndex = static_cast<std::uint32_t>(document_.mesh.materials.size());
-    const auto partIndex = static_cast<std::uint32_t>(document_.mesh.parts.size());
-    document_.mesh.vertices.insert(document_.mesh.vertices.end(), roadMesh.vertices.begin(), roadMesh.vertices.end());
-    document_.mesh.bindPoseVertices.insert(document_.mesh.bindPoseVertices.end(), roadMesh.vertices.begin(), roadMesh.vertices.end());
-    document_.mesh.skinSourceVertices.insert(document_.mesh.skinSourceVertices.end(), roadMesh.vertices.begin(), roadMesh.vertices.end());
-    for (const auto index : roadMesh.indices) document_.mesh.indices.push_back(vertexOffset + index);
+    const auto vertexOffset = static_cast<std::uint32_t>(session_.document_.mesh.vertices.size());
+    const auto indexOffset = static_cast<std::uint32_t>(session_.document_.mesh.indices.size());
+    const auto materialIndex = static_cast<std::uint32_t>(session_.document_.mesh.materials.size());
+    const auto partIndex = static_cast<std::uint32_t>(session_.document_.mesh.parts.size());
+    session_.document_.mesh.vertices.insert(session_.document_.mesh.vertices.end(), roadMesh.vertices.begin(), roadMesh.vertices.end());
+    session_.document_.mesh.bindPoseVertices.insert(session_.document_.mesh.bindPoseVertices.end(), roadMesh.vertices.begin(), roadMesh.vertices.end());
+    session_.document_.mesh.skinSourceVertices.insert(session_.document_.mesh.skinSourceVertices.end(), roadMesh.vertices.begin(), roadMesh.vertices.end());
+    for (const auto index : roadMesh.indices) session_.document_.mesh.indices.push_back(vertexOffset + index);
 
     MaterialData material;
     material.name = "Terrain Road";
     material.roughness = 1.0f;
-    document_.mesh.materials.push_back(std::move(material));
-    document_.mesh.parts.push_back({indexOffset, static_cast<std::uint32_t>(roadMesh.indices.size()),
+    session_.document_.mesh.materials.push_back(std::move(material));
+    session_.document_.mesh.parts.push_back({indexOffset, static_cast<std::uint32_t>(roadMesh.indices.size()),
         materialIndex, kTerrainRoadSceneNodeId});
 
     ModelNode node;
@@ -440,7 +440,7 @@ void Renderer::appendRoadToScene(const TerrainMeshData& roadMesh) {
         node.boundsMinimum = glm::min(node.boundsMinimum, vertex.position);
         node.boundsMaximum = glm::max(node.boundsMaximum, vertex.position);
     }
-    document_.mesh.additionalNodes.push_back(std::move(node));
+    session_.document_.mesh.additionalNodes.push_back(std::move(node));
 }
 
 void Renderer::appendWaterToScene(const TerrainMeshData& waterMesh) {
@@ -448,9 +448,9 @@ void Renderer::appendWaterToScene(const TerrainMeshData& waterMesh) {
         waterMesh.chunks.empty()) {
         return;
     }
-    if (document_.mesh.vertices.size() > std::numeric_limits<std::uint32_t>::max() -
+    if (session_.document_.mesh.vertices.size() > std::numeric_limits<std::uint32_t>::max() -
             waterMesh.vertices.size() ||
-        document_.mesh.indices.size() > std::numeric_limits<std::uint32_t>::max() -
+        session_.document_.mesh.indices.size() > std::numeric_limits<std::uint32_t>::max() -
             waterMesh.indices.size()) {
         throw std::runtime_error("BOTW water exceeds the renderer's 32-bit mesh limits");
     }
@@ -475,31 +475,31 @@ void Renderer::appendWaterToScene(const TerrainMeshData& waterMesh) {
     waterMaterial.waterShaderSettings.waveScale = 1.0f;
     waterMaterial.waterShaderSettings.waveHeight = 0.035f;
     const std::uint32_t waterMaterialIndex = static_cast<std::uint32_t>(
-        document_.mesh.materials.size()
+        session_.document_.mesh.materials.size()
     );
-    document_.mesh.materials.push_back(std::move(waterMaterial));
+    session_.document_.mesh.materials.push_back(std::move(waterMaterial));
     // Retain the slot so saved material overrides keep their indices.
     if (!kWaterRenderingEnabled) return;
 
-    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(document_.mesh.vertices.size());
-    const std::uint32_t indexOffset = static_cast<std::uint32_t>(document_.mesh.indices.size());
-    document_.mesh.vertices.insert(
-        document_.mesh.vertices.end(),
+    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(session_.document_.mesh.vertices.size());
+    const std::uint32_t indexOffset = static_cast<std::uint32_t>(session_.document_.mesh.indices.size());
+    session_.document_.mesh.vertices.insert(
+        session_.document_.mesh.vertices.end(),
         waterMesh.vertices.begin(),
         waterMesh.vertices.end()
     );
-    document_.mesh.bindPoseVertices.insert(
-        document_.mesh.bindPoseVertices.end(),
+    session_.document_.mesh.bindPoseVertices.insert(
+        session_.document_.mesh.bindPoseVertices.end(),
         waterMesh.vertices.begin(),
         waterMesh.vertices.end()
     );
-    document_.mesh.skinSourceVertices.insert(
-        document_.mesh.skinSourceVertices.end(),
+    session_.document_.mesh.skinSourceVertices.insert(
+        session_.document_.mesh.skinSourceVertices.end(),
         waterMesh.vertices.begin(),
         waterMesh.vertices.end()
     );
     for (const std::uint32_t index : waterMesh.indices) {
-        document_.mesh.indices.push_back(index + vertexOffset);
+        session_.document_.mesh.indices.push_back(index + vertexOffset);
     }
 
     ModelNode waterNode;
@@ -518,8 +518,8 @@ void Renderer::appendWaterToScene(const TerrainMeshData& waterMesh) {
         }
         const std::uint32_t chunkNodeId = kWaterChunkNodeBase +
             static_cast<std::uint32_t>(chunkIndex);
-        const std::uint32_t partIndex = static_cast<std::uint32_t>(document_.mesh.parts.size());
-        document_.mesh.parts.push_back({
+        const std::uint32_t partIndex = static_cast<std::uint32_t>(session_.document_.mesh.parts.size());
+        session_.document_.mesh.parts.push_back({
             indexOffset + static_cast<std::uint32_t>(chunkMesh.indexOffset),
             static_cast<std::uint32_t>(chunkMesh.indexCount),
             waterMaterialIndex,
@@ -556,25 +556,25 @@ void Renderer::appendWaterToScene(const TerrainMeshData& waterMesh) {
     }
 
     if (!waterNode.children.empty()) {
-        document_.mesh.additionalNodes.push_back(std::move(waterNode));
+        session_.document_.mesh.additionalNodes.push_back(std::move(waterNode));
     }
 }
 
 void Renderer::appendPlayerToScene() {
-    if (!terrainScene_ || findSceneNodeById(document_.mesh, kPlayerSceneNodeId) != nullptr) {
+    if (!terrainScene_ || findSceneNodeById(session_.document_.mesh, kPlayerSceneNodeId) != nullptr) {
         return;
     }
 
     const CapsuleMeshData capsule = createCapsuleMesh(
-        PlayerController::kBotwLinkHeight,
-        PlayerController::kBotwLinkRadius
+        PlayerSettings::kBotwLinkHeight,
+        PlayerSettings::kBotwLinkRadius
     );
     if (capsule.vertices.empty() || capsule.indices.empty()) {
         throw std::runtime_error("player capsule mesh contains no renderable triangles");
     }
-    if (document_.mesh.vertices.size() > std::numeric_limits<std::uint32_t>::max() -
+    if (session_.document_.mesh.vertices.size() > std::numeric_limits<std::uint32_t>::max() -
             capsule.vertices.size() ||
-        document_.mesh.indices.size() > std::numeric_limits<std::uint32_t>::max() -
+        session_.document_.mesh.indices.size() > std::numeric_limits<std::uint32_t>::max() -
             capsule.indices.size()) {
         throw std::runtime_error("player capsule exceeds the renderer's 32-bit mesh limits");
     }
@@ -585,19 +585,19 @@ void Renderer::appendPlayerToScene() {
     playerMaterial.roughness = 0.7f;
     playerMaterial.doubleSided = true;
     const std::uint32_t materialIndex = static_cast<std::uint32_t>(
-        document_.mesh.materials.size()
+        session_.document_.mesh.materials.size()
     );
-    document_.mesh.materials.push_back(std::move(playerMaterial));
+    session_.document_.mesh.materials.push_back(std::move(playerMaterial));
 
-    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(document_.mesh.vertices.size());
-    const std::uint32_t indexOffset = static_cast<std::uint32_t>(document_.mesh.indices.size());
+    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(session_.document_.mesh.vertices.size());
+    const std::uint32_t indexOffset = static_cast<std::uint32_t>(session_.document_.mesh.indices.size());
     for (const Vertex& vertex : capsule.vertices) {
-        document_.mesh.vertices.push_back(vertex);
-        document_.mesh.bindPoseVertices.push_back(vertex);
-        document_.mesh.skinSourceVertices.push_back(vertex);
+        session_.document_.mesh.vertices.push_back(vertex);
+        session_.document_.mesh.bindPoseVertices.push_back(vertex);
+        session_.document_.mesh.skinSourceVertices.push_back(vertex);
     }
     for (const std::uint32_t index : capsule.indices) {
-        document_.mesh.indices.push_back(index + vertexOffset);
+        session_.document_.mesh.indices.push_back(index + vertexOffset);
     }
 
     ModelNode playerNode;
@@ -606,25 +606,25 @@ void Renderer::appendPlayerToScene() {
     playerNode.objectType = SceneObjectType::Player;
     playerNode.meshCount = 1;
     playerNode.globalTransform = glm::mat4(1.0f);
-    playerNode.meshPartIndices.push_back(static_cast<std::uint32_t>(document_.mesh.parts.size()));
+    playerNode.meshPartIndices.push_back(static_cast<std::uint32_t>(session_.document_.mesh.parts.size()));
     playerNode.hasBounds = true;
     playerNode.boundsMinimum = glm::vec3(
-        -PlayerController::kBotwLinkRadius,
+        -PlayerSettings::kBotwLinkRadius,
         0.0f,
-        -PlayerController::kBotwLinkRadius
+        -PlayerSettings::kBotwLinkRadius
     );
     playerNode.boundsMaximum = glm::vec3(
-        PlayerController::kBotwLinkRadius,
-        PlayerController::kBotwLinkHeight,
-        PlayerController::kBotwLinkRadius
+        PlayerSettings::kBotwLinkRadius,
+        PlayerSettings::kBotwLinkHeight,
+        PlayerSettings::kBotwLinkRadius
     );
-    document_.mesh.parts.push_back({
+    session_.document_.mesh.parts.push_back({
         indexOffset,
         static_cast<std::uint32_t>(capsule.indices.size()),
         materialIndex,
         kPlayerSceneNodeId
     });
-    document_.mesh.additionalNodes.push_back(std::move(playerNode));
+    session_.document_.mesh.additionalNodes.push_back(std::move(playerNode));
 }
 
 void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetails) {
@@ -637,8 +637,8 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetai
         material.shaderConfiguration.shader(ShaderStage::Vertex) = kGrassVertexShader;
         material.shaderConfiguration.shader(ShaderStage::Fragment) = "shader_grass.frag";
 
-        const auto index = static_cast<std::uint32_t>(document_.mesh.materials.size());
-        document_.mesh.materials.push_back(std::move(material));
+        const auto index = static_cast<std::uint32_t>(session_.document_.mesh.materials.size());
+        session_.document_.mesh.materials.push_back(std::move(material));
         return index;
     };
     const auto grassMaterial = makeMaterial("World Grass", nullptr);
@@ -668,21 +668,21 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetai
         node.nodeId = kGrassLodNodeBase + static_cast<std::uint32_t>(lod);
         node.globalTransform = glm::mat4(1.0f);
         node.meshCount = 1;
-        node.meshPartIndices.push_back(static_cast<std::uint32_t>(document_.mesh.parts.size()));
+        node.meshPartIndices.push_back(static_cast<std::uint32_t>(session_.document_.mesh.parts.size()));
         // Both decoration modes occupy the same material slot for saved scenes.
         const auto material = isGrassVegetation(lod) ? grassMaterial : flowerMaterial;
         // Each layer has a regular scene part for material/visibility controls.
         // Its instance ranges live outside the shared scene mesh.
-        document_.mesh.parts.push_back({0, 0, material, node.nodeId});
+        session_.document_.mesh.parts.push_back({0, 0, material, node.nodeId});
         grassNode.children.push_back(std::move(node));
         ++grassNode.meshCount;
     }
-    document_.mesh.additionalNodes.push_back(std::move(grassNode));
+    session_.document_.mesh.additionalNodes.push_back(std::move(grassNode));
 }
 
 void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) {
     if (!terrainScene_ || !playerController_.active()) {
-        if (terrainScene_ && !simulation_.gravity.empty()) physicsWorld_->simulate(deltaSeconds);
+        if (terrainScene_ && !session_.simulation_.gravity.empty()) physicsWorld_->simulate(deltaSeconds);
         return;
     }
     postProcessSplitView_ = false;
@@ -782,7 +782,7 @@ void Renderer::updatePlayerCamera() {
 const SceneModelResource* Renderer::sceneModelResourceForNode(
     const ModelNode& node
 ) const {
-    for (const SceneModelResource& model : document_.models) {
+    for (const SceneModelResource& model : session_.document_.models) {
         if (node.nodeId >= model.rootNodeId &&
             node.nodeId - model.rootNodeId < kSceneModelNodeStride) {
             return &model;
@@ -795,8 +795,8 @@ void Renderer::clearSceneData(bool rebuildResources) {
     gpu_.frames.context_->waitIdle();
     editor_.clearSelection();
     editor_.pendingSceneNodeRemoval_.reset();
-    document_.path.clear();
-    roadPaint_.clear();
+    session_.document_.path.clear();
+    session_.roadPaint_.clear();
     ochreDirtRatio_ = kDefaultOchreDirtRatio;
     roadIndexRevision_ = 0;
     for (auto& frame : gpu_.uploads.roadFrameBuffers_) frame.revision = 0;
@@ -831,9 +831,9 @@ void Renderer::clearSceneData(bool rebuildResources) {
     postProcessStrength_ = 1.0f;
     postProcessParameter_ = 0.5f;
     postProcessSplitPosition_ = 0.5f;
-    document_.removed.clear();
-    simulation_.transforms.clear();
-    simulation_.visibility.clear();
+    session_.document_.removed.clear();
+    session_.simulation_.transforms.clear();
+    session_.simulation_.visibility.clear();
     particleSystems_.clear();
     realtimeEffects_.clear();
     particleDrawRanges_.clear();
@@ -848,7 +848,7 @@ void Renderer::clearSceneData(bool rebuildResources) {
     transitionPlayer_ = {};
     configureHdrComposition();
     gpu_.uploads.particleTextures_.clear();
-    document_.models.clear();
+    session_.document_.models.clear();
     nextSceneModelInstanceIndex_ = 0;
     initializeEmptyScene();
     selectedModelResourcePath_.clear();
@@ -861,14 +861,14 @@ void Renderer::clearSceneData(bool rebuildResources) {
 
     if (rebuildResources) {
         createVertexBuffer();
-        gpu_.commitMesh(document_.mesh.indices);
+        gpu_.commitMesh(session_.document_.mesh.indices);
         createParticleTextures();
         rebuildMaterialResources();
     }
 }
 
 void Renderer::recalculateSceneBounds() {
-    if (authoredView_.enabled || document_.mesh.vertices.empty() || document_.mesh.parts.empty()) {
+    if (authoredView_.enabled || session_.document_.mesh.vertices.empty() || session_.document_.mesh.parts.empty()) {
         modelCenter_ = glm::vec3(0.0f);
         modelScale_ = 1.0f;
         return;
@@ -877,22 +877,22 @@ void Renderer::recalculateSceneBounds() {
     glm::vec3 minimum(std::numeric_limits<float>::max());
     glm::vec3 maximum(std::numeric_limits<float>::lowest());
     bool hasVisibleVertex = false;
-    for (const MeshPart& part : document_.mesh.parts) {
-        if (document_.removed.contains(part.nodeId)) {
+    for (const MeshPart& part : session_.document_.mesh.parts) {
+        if (session_.document_.removed.contains(part.nodeId)) {
             continue;
         }
         const std::size_t firstIndex = part.firstIndex;
         const std::size_t endIndex = std::min<std::size_t>(
-            document_.mesh.indices.size(),
+            session_.document_.mesh.indices.size(),
             firstIndex + part.indexCount
         );
         for (std::size_t index = firstIndex; index < endIndex; ++index) {
-            const std::uint32_t vertexIndex = document_.mesh.indices[index];
-            if (vertexIndex >= document_.mesh.vertices.size()) {
+            const std::uint32_t vertexIndex = session_.document_.mesh.indices[index];
+            if (vertexIndex >= session_.document_.mesh.vertices.size()) {
                 continue;
             }
-            minimum = glm::min(minimum, document_.mesh.vertices[vertexIndex].position);
-            maximum = glm::max(maximum, document_.mesh.vertices[vertexIndex].position);
+            minimum = glm::min(minimum, session_.document_.mesh.vertices[vertexIndex].position);
+            maximum = glm::max(maximum, session_.document_.mesh.vertices[vertexIndex].position);
             hasVisibleVertex = true;
         }
     }
@@ -929,7 +929,7 @@ void Renderer::appendImportedModel(
             modelHeight <= std::numeric_limits<float>::epsilon()) {
             throw std::runtime_error("player model has an invalid height");
         }
-        playerAutoScale = PlayerController::kBotwLinkHeight / modelHeight;
+        playerAutoScale = PlayerSettings::kBotwLinkHeight / modelHeight;
         playerGroundOffset = -importedMesh.hierarchy.boundsMinimum.y;
     }
 
@@ -940,14 +940,14 @@ void Renderer::appendImportedModel(
             throw std::runtime_error("a player model cannot use a scene model root node ID");
         }
         const bool duplicatePlayerModel = std::any_of(
-            document_.models.begin(),
-            document_.models.end(),
+            session_.document_.models.begin(),
+            session_.document_.models.end(),
             [](const SceneModelResource& model) {
                 return model.playerModel;
             }
         );
         if (duplicatePlayerModel ||
-            findSceneNodeById(document_.mesh, kPlayerSceneNodeId) != nullptr) {
+            findSceneNodeById(session_.document_.mesh, kPlayerSceneNodeId) != nullptr) {
             throw std::runtime_error("scene already contains a player model");
         }
         nodeOffset = kPlayerSceneNodeId;
@@ -960,8 +960,8 @@ void Renderer::appendImportedModel(
         modelIndex = (rootNodeId - 1u) / kSceneModelNodeStride;
         nodeOffset = rootNodeId;
         const bool duplicateRoot = std::any_of(
-            document_.models.begin(),
-            document_.models.end(),
+            session_.document_.models.begin(),
+            session_.document_.models.end(),
             [rootNodeId](const SceneModelResource& model) {
                 return model.rootNodeId == rootNodeId;
             }
@@ -991,15 +991,15 @@ void Renderer::appendImportedModel(
         );
     }
 
-    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(document_.mesh.vertices.size());
-    const std::uint32_t indexOffset = static_cast<std::uint32_t>(document_.mesh.indices.size());
-    const std::uint32_t materialOffset = static_cast<std::uint32_t>(document_.mesh.materials.size());
+    const std::uint32_t vertexOffset = static_cast<std::uint32_t>(session_.document_.mesh.vertices.size());
+    const std::uint32_t indexOffset = static_cast<std::uint32_t>(session_.document_.mesh.indices.size());
+    const std::uint32_t materialOffset = static_cast<std::uint32_t>(session_.document_.mesh.materials.size());
     const std::uint32_t importedMaterialCount =
         static_cast<std::uint32_t>(importedMesh.materials.size());
-    const std::uint32_t partOffset = static_cast<std::uint32_t>(document_.mesh.parts.size());
-    const std::uint32_t boneOffset = static_cast<std::uint32_t>(document_.mesh.skeletonBones.size());
+    const std::uint32_t partOffset = static_cast<std::uint32_t>(session_.document_.mesh.parts.size());
+    const std::uint32_t boneOffset = static_cast<std::uint32_t>(session_.document_.mesh.skeletonBones.size());
     const std::uint32_t animationOffset = static_cast<std::uint32_t>(
-        document_.mesh.skeletalAnimations.size()
+        session_.document_.mesh.skeletalAnimations.size()
     );
     const auto appendVertex = [boneOffset](Vertex vertex) {
         for (int influenceIndex = 0; influenceIndex < 4; ++influenceIndex) {
@@ -1010,46 +1010,46 @@ void Renderer::appendImportedModel(
         return vertex;
     };
     for (const Vertex& sourceVertex : importedMesh.vertices) {
-        document_.mesh.vertices.push_back(appendVertex(sourceVertex));
+        session_.document_.mesh.vertices.push_back(appendVertex(sourceVertex));
     }
     if (importedMesh.bindPoseVertices.size() == importedMesh.vertices.size()) {
         for (const Vertex& sourceVertex : importedMesh.bindPoseVertices) {
-            document_.mesh.bindPoseVertices.push_back(appendVertex(sourceVertex));
+            session_.document_.mesh.bindPoseVertices.push_back(appendVertex(sourceVertex));
         }
     } else {
         for (const Vertex& sourceVertex : importedMesh.vertices) {
-            document_.mesh.bindPoseVertices.push_back(appendVertex(sourceVertex));
+            session_.document_.mesh.bindPoseVertices.push_back(appendVertex(sourceVertex));
         }
     }
     if (importedMesh.skinSourceVertices.size() == importedMesh.vertices.size()) {
         for (const Vertex& sourceVertex : importedMesh.skinSourceVertices) {
-            document_.mesh.skinSourceVertices.push_back(appendVertex(sourceVertex));
+            session_.document_.mesh.skinSourceVertices.push_back(appendVertex(sourceVertex));
         }
     } else {
         for (const Vertex& sourceVertex : importedMesh.vertices) {
-            document_.mesh.skinSourceVertices.push_back(appendVertex(sourceVertex));
+            session_.document_.mesh.skinSourceVertices.push_back(appendVertex(sourceVertex));
         }
     }
     for (const std::uint32_t index : importedMesh.indices) {
-        document_.mesh.indices.push_back(index + vertexOffset);
+        session_.document_.mesh.indices.push_back(index + vertexOffset);
     }
     for (MaterialData& material : importedMesh.materials) {
-        document_.mesh.materials.push_back(std::move(material));
+        session_.document_.mesh.materials.push_back(std::move(material));
     }
     for (MeshPart part : importedMesh.parts) {
         part.firstIndex += indexOffset;
         part.materialIndex += materialOffset;
         part.nodeId += nodeOffset;
-        document_.mesh.parts.push_back(part);
+        session_.document_.mesh.parts.push_back(part);
     }
     for (SkeletonBone bone : importedMesh.skeletonBones) {
         if (bone.nodeId != std::numeric_limits<std::uint32_t>::max()) {
             bone.nodeId += nodeOffset;
         }
-        document_.mesh.skeletonBones.push_back(std::move(bone));
+        session_.document_.mesh.skeletonBones.push_back(std::move(bone));
     }
-    document_.mesh.skinnedMeshCount += importedMesh.skinnedMeshCount;
-    document_.mesh.skinWeightCount += importedMesh.skinWeightCount;
+    session_.document_.mesh.skinnedMeshCount += importedMesh.skinnedMeshCount;
+    session_.document_.mesh.skinWeightCount += importedMesh.skinWeightCount;
     for (SkeletalAnimationClip animation : importedMesh.skeletalAnimations) {
         for (SkeletalAnimationChannel& channel : animation.channels) {
             if (channel.nodeId != std::numeric_limits<std::uint32_t>::max()) {
@@ -1059,7 +1059,7 @@ void Renderer::appendImportedModel(
                 channel.boneIndex += static_cast<std::int32_t>(boneOffset);
             }
         }
-        document_.mesh.skeletalAnimations.push_back(std::move(animation));
+        session_.document_.mesh.skeletalAnimations.push_back(std::move(animation));
     }
 
     const auto remapNode = [nodeOffset, partOffset, materialOffset](
@@ -1086,11 +1086,11 @@ void Renderer::appendImportedModel(
         instance.vertexStart += vertexOffset;
         instance.boneStart += boneOffset;
         instance.animationStart += animationOffset;
-        document_.mesh.skeletalAnimationInstances.push_back(std::move(instance));
+        session_.document_.mesh.skeletalAnimationInstances.push_back(std::move(instance));
     }
 
-    if (document_.mesh.hierarchy.name.empty()) {
-        document_.mesh.hierarchy.name = "Scene";
+    if (session_.document_.mesh.hierarchy.name.empty()) {
+        session_.document_.mesh.hierarchy.name = "Scene";
     }
     if (playerModel) {
         playerModelResourcePath_ = normalizedPath(path);
@@ -1098,11 +1098,11 @@ void Renderer::appendImportedModel(
         playerModelGroundOffset_ = playerGroundOffset;
         importedMesh.hierarchy.name = "Player (" + path.filename().string() + ")";
         importedMesh.hierarchy.objectType = SceneObjectType::Player;
-        document_.mesh.additionalNodes.push_back(std::move(importedMesh.hierarchy));
+        session_.document_.mesh.additionalNodes.push_back(std::move(importedMesh.hierarchy));
     } else {
-        document_.mesh.hierarchy.children.push_back(std::move(importedMesh.hierarchy));
+        session_.document_.mesh.hierarchy.children.push_back(std::move(importedMesh.hierarchy));
     }
-    document_.models.push_back({
+    session_.document_.models.push_back({
         rootNodeId,
         normalizedPath(path),
         materialOffset,
@@ -1123,7 +1123,7 @@ bool Renderer::createNewEmptyScene() {
         std::filesystem::remove(path, error);
         return false;
     }
-    sceneStatus_ = "Created empty scene " + pathUtf8(document_.path.filename()) + ".";
+    sceneStatus_ = "Created empty scene " + pathUtf8(session_.document_.path.filename()) + ".";
     return true;
 }
 
@@ -1207,7 +1207,7 @@ void Renderer::discoverSceneResources() {
         addScenePath(iterator->path());
         error.clear();
     }
-    addScenePath(document_.path);
+    addScenePath(session_.document_.path);
     std::sort(
         sceneResourcePaths_.begin(),
         sceneResourcePaths_.end(),
@@ -1252,15 +1252,15 @@ bool Renderer::saveSceneResource(const std::filesystem::path& path) {
         sceneStatus_ = "Failed to save scene: " + resolvedPath.string() + " (" + failure.what() + ")";
         return false;
     }
-    document_.path = resolvedPath;
+    session_.document_.path = resolvedPath;
 
     discoverSceneResources();
     scenePathBuffer_.fill('\0');
-    const std::string pathString = document_.path.string();
+    const std::string pathString = session_.document_.path.string();
     const std::size_t copyCount = std::min(pathString.size(), scenePathBuffer_.size() - 1);
     std::copy_n(pathString.data(), copyCount, scenePathBuffer_.data());
     session_.markSaved();
-    sceneStatus_ = "Saved scene " + pathUtf8(document_.path.filename()) + ".";
+    sceneStatus_ = "Saved scene " + pathUtf8(session_.document_.path.filename()) + ".";
     return true;
 }
 
@@ -1312,9 +1312,9 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     }
     const bool isTornadoScene = resolvedScenePath.filename() == "tornado.scene";
 
-    SceneResources source;
+    SceneSource source;
     try {
-        source = SceneResources::read(resolvedScenePath);
+        source = SceneSource::read(resolvedScenePath);
     } catch (const std::exception& failure) {
         sceneStatusFailed_ = true;
         sceneStatus_ = failure.what();
@@ -1542,7 +1542,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         const auto markMissingMaterialSlots = [&] {
             // Saved material overrides use positional indices. The slots owned by
             // a missing resource cannot be reconstructed from its path alone.
-            firstUnmappedMaterial = std::min(firstUnmappedMaterial, document_.mesh.materials.size());
+            firstUnmappedMaterial = std::min(firstUnmappedMaterial, session_.document_.mesh.materials.size());
         };
         for (const auto& modelReference : source.modelReferences) {
             const auto& modelPath = modelReference.path;
@@ -1584,7 +1584,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 terrainScene_ = std::move(assets.terrain);
                 gpu_.usesRoadMesh = terrainScene_->hasRoadMesh();
                 if (!terrainScene_->hasRoadMesh()) {
-                    roadPaint_ = std::move(source.savedRoadPaint);
+                    session_.roadPaint_ = std::move(source.savedRoadPaint);
                     ochreDirtRatio_ = source.savedOchreDirtRatio;
                 }
                 terrainResourcePath_ = source.terrainPath;
@@ -1699,7 +1699,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     }
     if (incremental) co_yield 75;
 
-    document_.path = resolvedScenePath;
+    session_.document_.path = resolvedScenePath;
     skyboxEnabled_ = source.sceneHasSkybox.value_or(resolvedScenePath.filename() == "game.scene");
     grassHeightScale_ = source.grassHeightScale;
     terrainDetailsEnabled_ = source.terrainDetails;
@@ -1714,7 +1714,12 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         gpu_.uploads.skyboxTexture_.reset();
     }
     if (incremental) co_yield 77;
-    applySceneSettings(source.settingsLines, firstUnmappedMaterial);
+    if (source.settingsValid) {
+        applySceneSettings(source.settings, firstUnmappedMaterial);
+    } else {
+        sceneResourceWarnings_.push_back("Invalid transform settings in " + session_.document_.path.string());
+        std::cerr << "warning: " << sceneResourceWarnings_.back() << '\n';
+    }
     if (!source.placementLayoutPath.empty()) {
         source.placementLayoutPath = resolveSceneAsset(source.placementLayoutPath);
         try {
@@ -1727,7 +1732,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         refreshPlacementInstances();
     }
     if (incremental) co_yield 79;
-    for (auto& material : document_.mesh.materials) {
+    for (auto& material : session_.document_.mesh.materials) {
         bool shaderMissing = false;
         for (const auto& shaderName : material.shaderConfiguration.shaderNames) {
             if (shaderName.empty()) continue;
@@ -1742,14 +1747,14 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
             material.shaderConfiguration = {};
         }
     }
-    for (const auto& resource : document_.models) {
+    for (const auto& resource : session_.document_.models) {
         if (!resource.playerModel && std::find(source.gravityNodeIds.begin(), source.gravityNodeIds.end(),
             resource.rootNodeId) != source.gravityNodeIds.end()) {
-            simulation_.gravity.try_emplace(resource.rootNodeId);
+            session_.simulation_.gravity.try_emplace(resource.rootNodeId);
         }
         if (!resource.playerModel) {
             if (auto patrol = source.savedPatrols.find(resource.rootNodeId); patrol != source.savedPatrols.end()) {
-                document_.patrols.emplace(resource.rootNodeId, std::move(patrol->second));
+                session_.document_.patrols.emplace(resource.rootNodeId, std::move(patrol->second));
             }
         }
         const auto saved = source.savedAnimations.find(resource.rootNodeId);
@@ -1757,8 +1762,8 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         if (auto* animation = sceneAnimation(resource.rootNodeId)) {
             const auto& settings = saved->second;
             const auto index = std::min(settings.clipIndex, animation->animationCount - 1);
-            animation->activeClip = document_.mesh.skeletalAnimations[animation->animationStart + index].name == settings.clipName
-                ? index : findAnimationClip(document_.mesh, *animation, settings.clipName).value_or(index);
+            animation->activeClip = session_.document_.mesh.skeletalAnimations[animation->animationStart + index].name == settings.clipName
+                ? index : findAnimationClip(session_.document_.mesh, *animation, settings.clipName).value_or(index);
             animation->enabled = settings.enabled != 0;
             animation->looping = settings.looping != 0;
             animation->playing = settings.playing != 0;
@@ -1806,7 +1811,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     while (buffers.advance()) {
         if (incremental) co_yield 82;
     }
-    gpu_.commitMesh(document_.mesh.indices);
+    gpu_.commitMesh(session_.document_.mesh.indices);
     if (incremental) co_yield 83;
     gpu_.clearMaterialResources();
     auto materials = createMaterialTextureSteps(incremental);
@@ -1821,14 +1826,14 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
             warnResource(label, texturePath);
         }
     };
-    for (const auto& material : document_.mesh.materials) {
+    for (const auto& material : session_.document_.mesh.materials) {
         checkTexture("Base color texture", material.texturePath, material.embeddedTexture);
         checkTexture("Normal texture", material.normalTexturePath, material.embeddedNormalTexture);
         checkTexture("Specular texture", material.specularTexturePath, material.embeddedSpecularTexture);
     }
     discoverSceneResources();
     scenePathBuffer_.fill('\0');
-    const std::string pathString = document_.path.string();
+    const std::string pathString = session_.document_.path.string();
     const std::size_t copyCount = std::min(pathString.size(), scenePathBuffer_.size() - 1);
     std::copy_n(pathString.data(), copyCount, scenePathBuffer_.data());
     editor_.clearSelection();
@@ -1843,15 +1848,15 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     lastFrameElapsedSeconds_ = std::chrono::duration<float>(
         std::chrono::steady_clock::now() - startTime_
     ).count();
-    sceneStatus_ = "Loaded scene " + pathUtf8(document_.path.filename()) + ".";
+    sceneStatus_ = "Loaded scene " + pathUtf8(session_.document_.path.filename()) + ".";
     co_return true;
 }
 
 void Renderer::loadResourceSettings() {
     // Models are scene content now. Start with a blank scene instead of
     // implicitly importing the compile-time demo model or legacy ini entry.
-    document_.models.clear();
-    document_.path.clear();
+    session_.document_.models.clear();
+    session_.document_.path.clear();
     sceneStatus_.clear();
     sceneStatusFailed_ = false;
 
@@ -1859,32 +1864,28 @@ void Renderer::loadResourceSettings() {
     scenePathBuffer_.fill('\0');
 }
 
-void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::size_t firstUnmappedMaterial) {
-    SceneSettings parsed;
-    parsed.cameraPosition = cameraPosition_;
-    parsed.ambientLightColor = ambientLightColor_;
-    parsed.ambientLightIntensity = ambientLightIntensity_;
-    parsed.sunLightDirection = sunLightDirection_;
-    parsed.sunLightColor = sunLightColor_;
-    parsed.sunLightIntensity = sunLightIntensity_;
-    parsed.postProcessEffect = postProcessEffect_;
-    parsed.postProcessStrength = postProcessStrength_;
-    parsed.postProcessParameter = postProcessParameter_;
-    parsed.postProcessSplitPosition = postProcessSplitPosition_;
-    parsed.postProcessSplitView = postProcessSplitView_;
-    if (!parsed.parse(lines, document_.path)) {
-        sceneResourceWarnings_.push_back("Invalid transform settings in " + document_.path.string());
-        std::cerr << "warning: " << sceneResourceWarnings_.back() << '\n';
-        return;
+void Renderer::applySceneSettings(SceneSettings& parsed, std::size_t firstUnmappedMaterial) {
+    if (!parsed.present.cameraPosition) parsed.cameraPosition = cameraPosition_;
+    if (!parsed.present.ambientLightColor) parsed.ambientLightColor = ambientLightColor_;
+    if (!parsed.present.ambientLightIntensity) parsed.ambientLightIntensity = ambientLightIntensity_;
+    if (!parsed.present.sunLightDirection) parsed.sunLightDirection = sunLightDirection_;
+    if (!parsed.present.sunLightColor) parsed.sunLightColor = sunLightColor_;
+    if (!parsed.present.sunLightIntensity) parsed.sunLightIntensity = sunLightIntensity_;
+    if (!parsed.present.postProcess) {
+        parsed.postProcessEffect = postProcessEffect_;
+        parsed.postProcessStrength = postProcessStrength_;
+        parsed.postProcessParameter = postProcessParameter_;
+        parsed.postProcessSplitPosition = postProcessSplitPosition_;
+        parsed.postProcessSplitView = postProcessSplitView_;
     }
-    document_.extraRecords = std::move(parsed.extraRecords);
+    session_.document_.extraRecords = std::move(parsed.extraRecords);
     sceneResourceWarnings_.insert(sceneResourceWarnings_.end(), parsed.warnings.begin(), parsed.warnings.end());
-    document_.removed.clear();
+    session_.document_.removed.clear();
     for (const SceneSettings::PendingRemovedNode& removed : parsed.pendingRemovedNodes) {
         if (!removeSceneNodeById(removed.nodeId) && removed.nodeId >= kParticleSceneNodeBase) {
             // Generated objects can be created after this pass. Missing imported
             // instances are already absent and their IDs can be reused later.
-            document_.removed.insert(removed.nodeId);
+            session_.document_.removed.insert(removed.nodeId);
         }
     }
 
@@ -1930,11 +1931,11 @@ void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::si
     postProcessSplitPosition_ = std::clamp(parsed.postProcessSplitPosition, 0.1f, 0.9f);
     postProcessSplitView_ = parsed.postProcessSplitView != 0;
     for (SceneSettings::PendingParticleSystem& pending : parsed.pendingParticleSystems) {
-        if (document_.removed.contains(pending.nodeId) ||
+        if (session_.document_.removed.contains(pending.nodeId) ||
             (pending.nodeId >= kLegacyPlayerEffectNodeBase && pending.nodeId < kTornadoPreviewNodeId)) {
             continue;
         }
-        ModelNode* node = findSceneNodeById(document_.mesh, pending.nodeId);
+        ModelNode* node = findSceneNodeById(session_.document_.mesh, pending.nodeId);
         if (!node) {
             if (particleSystems_.size() >= kMaximumParticleSystems) {
                 continue;
@@ -1943,8 +1944,8 @@ void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::si
             particleNode.name = "Particle System " + std::to_string(pending.nodeId);
             particleNode.nodeId = pending.nodeId;
             particleNode.objectType = SceneObjectType::ParticleSystem;
-            document_.mesh.additionalNodes.push_back(std::move(particleNode));
-            node = &document_.mesh.additionalNodes.back();
+            session_.document_.mesh.additionalNodes.push_back(std::move(particleNode));
+            node = &session_.document_.mesh.additionalNodes.back();
         }
         if (node && node->objectType != SceneObjectType::ParticleSystem) continue;
         if (!particleSystems_.contains(pending.nodeId) &&
@@ -1961,8 +1962,8 @@ void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::si
         }
     }
     for (const auto& effect : parsed.pendingRealtimeEffects) {
-        if (document_.removed.contains(effect.id)) continue;
-        auto path = resolveScenePath(document_.path, std::u8string(effect.path.begin(), effect.path.end()));
+        if (session_.document_.removed.contains(effect.id)) continue;
+        auto path = resolveScenePath(session_.document_.path, std::u8string(effect.path.begin(), effect.path.end()));
         std::error_code error;
         if (!std::filesystem::is_regular_file(path, error) && std::filesystem::path(effect.path).is_relative()) {
             const auto legacy = normalizedPath(effect.path);
@@ -2013,11 +2014,11 @@ void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::si
             pending.material.waterShaderSettings.waveScale, 0.1f, 8.0f);
         pending.material.waterShaderSettings.waveHeight = std::clamp(
             pending.material.waterShaderSettings.waveHeight, 0.0f, 0.2f);
-        if (pending.materialIndex < document_.mesh.materials.size()) {
+        if (pending.materialIndex < session_.document_.mesh.materials.size()) {
             // Older material records predate the normal/specular texture
             // fields. Preserve the imported defaults unless a separate
             // material_textures record explicitly overrides them.
-            const MaterialData& importedMaterial = document_.mesh.materials[pending.materialIndex];
+            const MaterialData& importedMaterial = session_.document_.mesh.materials[pending.materialIndex];
             pending.material.alphaCutoff = importedMaterial.alphaCutoff;
             pending.material.embeddedAlphaMask = importedMaterial.embeddedAlphaMask;
             if (pending.keepEmbeddedBaseColor) {
@@ -2033,14 +2034,14 @@ void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::si
                 pending.material.specularTexturePath = importedMaterial.specularTexturePath;
                 pending.material.embeddedSpecularTexture = importedMaterial.embeddedSpecularTexture;
             }
-            document_.mesh.materials[pending.materialIndex] = pending.material;
-        } else if (pending.materialIndex == document_.mesh.materials.size()) {
-            document_.mesh.materials.push_back(std::move(pending.material));
+            session_.document_.mesh.materials[pending.materialIndex] = pending.material;
+        } else if (pending.materialIndex == session_.document_.mesh.materials.size()) {
+            session_.document_.mesh.materials.push_back(std::move(pending.material));
         }
     }
     for (const SceneSettings::MaterialEffect& effect : parsed.materialEffects) {
-        if (effect.index >= firstUnmappedMaterial || effect.index >= document_.mesh.materials.size()) continue;
-        auto& material = document_.mesh.materials[effect.index];
+        if (effect.index >= firstUnmappedMaterial || effect.index >= session_.document_.mesh.materials.size()) continue;
+        auto& material = session_.document_.mesh.materials[effect.index];
         const auto& source = effect.settings;
         material.drawBackFacesFirst = source.drawBackFacesFirst;
         material.depthLessEqual = source.depthLessEqual;
@@ -2054,10 +2055,10 @@ void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::si
     }
     for (const SceneSettings::PendingMaterialTextures& pending : parsed.pendingMaterialTextures) {
         if (pending.materialIndex >= firstUnmappedMaterial ||
-            pending.materialIndex >= document_.mesh.materials.size()) {
+            pending.materialIndex >= session_.document_.mesh.materials.size()) {
             continue;
         }
-        MaterialData& material = document_.mesh.materials[pending.materialIndex];
+        MaterialData& material = session_.document_.mesh.materials[pending.materialIndex];
         material.normalTexturePath = pending.normalTexturePath;
         material.specularTexturePath = pending.specularTexturePath;
         material.embeddedNormalTexture = EmbeddedTextureData{};
@@ -2067,11 +2068,11 @@ void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::si
         parsed.pendingNodeTransforms.begin(),
         parsed.pendingNodeTransforms.end(),
         [this](const SceneSettings::PendingNodeTransform& transform) {
-            return transform.nodeId == document_.mesh.hierarchy.nodeId;
+            return transform.nodeId == session_.document_.mesh.hierarchy.nodeId;
         }
     );
     if (parsed.hasLegacyTransformSettings && !hasRootNodeTransform) {
-        ModelNode& rootNode = document_.mesh.hierarchy;
+        ModelNode& rootNode = session_.document_.mesh.hierarchy;
         rootNode.transformTranslation = parsed.legacyTranslation;
         rootNode.transformRotationDegrees = parsed.legacyRotationDegrees;
         rootNode.transformScaleFactor = std::clamp(
@@ -2081,7 +2082,7 @@ void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::si
         );
     }
     for (const SceneSettings::PendingNodeTransform& transform : parsed.pendingNodeTransforms) {
-        ModelNode* node = findSceneNodeById(document_.mesh, transform.nodeId);
+        ModelNode* node = findSceneNodeById(session_.document_.mesh, transform.nodeId);
         if (node == nullptr) {
             continue;
         }
@@ -2094,14 +2095,14 @@ void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::si
         );
     }
     for (const SceneSettings::PendingNodeRender& render : parsed.pendingNodeRenderSettings) {
-        ModelNode* node = findSceneNodeById(document_.mesh, render.nodeId);
+        ModelNode* node = findSceneNodeById(session_.document_.mesh, render.nodeId);
         if (node == nullptr) {
             continue;
         }
         node->renderEnabled = render.enabled;
     }
     for (const SceneSettings::PendingNodeAnimation& animation : parsed.pendingNodeAnimations) {
-        ModelNode* node = findSceneNodeById(document_.mesh, animation.nodeId);
+        ModelNode* node = findSceneNodeById(session_.document_.mesh, animation.nodeId);
         if (node == nullptr) {
             continue;
         }
@@ -2110,13 +2111,13 @@ void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::si
         node->rotationAnimationSpeedDegrees = animation.speedDegrees;
     }
     for (const SceneSettings::PendingNodeMaterial& material : parsed.pendingNodeMaterials) {
-        ModelNode* node = findSceneNodeById(document_.mesh, material.nodeId);
+        ModelNode* node = findSceneNodeById(session_.document_.mesh, material.nodeId);
         if (node == nullptr) {
             continue;
         }
         if (material.materialIndex >= 0 &&
             static_cast<std::size_t>(material.materialIndex) >=
-                std::min(firstUnmappedMaterial, document_.mesh.materials.size())) {
+                std::min(firstUnmappedMaterial, session_.document_.mesh.materials.size())) {
             continue;
         }
         node->materialOverride = material.materialIndex;
@@ -2133,7 +2134,7 @@ void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::si
         legacyNodeIds.insert(water.nodeId);
     }
     for (const std::uint32_t nodeId : legacyNodeIds) {
-        ModelNode* node = findSceneNodeById(document_.mesh, nodeId);
+        ModelNode* node = findSceneNodeById(session_.document_.mesh, nodeId);
         if (node == nullptr) {
             continue;
         }
@@ -2154,24 +2155,24 @@ void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::si
 
         std::int32_t materialIndex = node->materialOverride;
         if (materialIndex < 0 ||
-            static_cast<std::size_t>(materialIndex) >= document_.mesh.materials.size()) {
+            static_cast<std::size_t>(materialIndex) >= session_.document_.mesh.materials.size()) {
             const bool hasSourcePart = !node->meshPartIndices.empty() &&
-                node->meshPartIndices.front() < document_.mesh.parts.size();
+                node->meshPartIndices.front() < session_.document_.mesh.parts.size();
             const std::uint32_t sourceMaterialIndex = hasSourcePart
-                ? document_.mesh.parts[node->meshPartIndices.front()].materialIndex
+                ? session_.document_.mesh.parts[node->meshPartIndices.front()].materialIndex
                 : 0;
-            MaterialData migratedMaterial = sourceMaterialIndex < document_.mesh.materials.size()
-                ? document_.mesh.materials[sourceMaterialIndex]
+            MaterialData migratedMaterial = sourceMaterialIndex < session_.document_.mesh.materials.size()
+                ? session_.document_.mesh.materials[sourceMaterialIndex]
                 : MaterialData{};
             migratedMaterial.name = "MigratedMaterial_" + std::to_string(nodeId);
             migratedMaterial.userCreated = true;
             migratedMaterial.userModified = false;
-            document_.mesh.materials.push_back(std::move(migratedMaterial));
-            materialIndex = static_cast<std::int32_t>(document_.mesh.materials.size() - 1);
+            session_.document_.mesh.materials.push_back(std::move(migratedMaterial));
+            materialIndex = static_cast<std::int32_t>(session_.document_.mesh.materials.size() - 1);
             node->materialOverride = materialIndex;
         }
 
-        MaterialData& material = document_.mesh.materials[materialIndex];
+        MaterialData& material = session_.document_.mesh.materials[materialIndex];
         if (shaderIt != parsed.pendingNodeShaders.end() && material.shaderConfiguration.empty()) {
             material.shaderConfiguration = shaderIt->configuration;
         }
@@ -2182,7 +2183,7 @@ void Renderer::applySceneSettings(const std::vector<std::string>& lines, std::si
 }
 
 SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const {
-    SceneSnapshot snapshot{document_};
+    SceneSnapshot snapshot{session_.document_};
     auto& resources = snapshot.resources;
     resources.sceneHasSkybox = skyboxEnabled_;
     const auto skybox = skyboxTexturePath_.generic_u8string();
@@ -2199,9 +2200,9 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
     resources.playerCameraHeight = playerController_.configuredCameraHeight();
     resources.forestPatch = forestPatch_;
     resources.forestSpecies = forestSpecies_;
-    resources.savedPatrols = document_.patrols;
-    for (const auto& entry : simulation_.gravity) resources.gravityNodeIds.push_back(entry.first);
-    for (const auto& batch : placementBatches_) snapshot.placements.push_back(batch.layout);
+    resources.savedPatrols = session_.document_.patrols;
+    for (const auto& entry : session_.simulation_.gravity) resources.gravityNodeIds.push_back(entry.first);
+    for (const auto& batch : session_.placementBatches_) snapshot.placements.push_back(batch.layout);
     if (terrainScene_) {
         snapshot.hasTerrain = true;
         snapshot.hasRoadMesh = terrainScene_->hasRoadMesh();
@@ -2209,7 +2210,7 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
         resources.grassHeightScale = grassHeightScale_;
         resources.grassGrowth = grassGrowth_;
         resources.savedOchreDirtRatio = ochreDirtRatio_;
-        resources.savedRoadPaint = roadPaint_;
+        resources.savedRoadPaint = session_.roadPaint_;
         resources.roadLayoutPath = roadLayoutPath_;
         const auto& paths = terrainScene_->roadPaths();
         resources.savedRoadPaths.assign(paths.begin(), paths.begin() + std::min(paths.size(), inlineRoadPathCount_));
@@ -2250,7 +2251,7 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
         parsed.effectCamera = effectCamera_;
         parsed.effectCameraTarget = savedTarget;
     }
-    for (const ModelNode& node : document_.mesh.additionalNodes) {
+    for (const ModelNode& node : session_.document_.mesh.additionalNodes) {
         if (node.objectType != SceneObjectType::ParticleSystem) {
             continue;
         }
@@ -2262,41 +2263,41 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
     collectRealtimeEffects(parsed, target);
 
     std::unordered_set<std::size_t> activeMaterialIndices;
-    if (!document_.mesh.materials.empty()) {
+    if (!session_.document_.mesh.materials.empty()) {
         activeMaterialIndices.insert(0);
     }
-    for (const SceneModelResource& model : document_.models) {
+    for (const SceneModelResource& model : session_.document_.models) {
         for (std::size_t materialIndex = 0;
              materialIndex < model.materialCount;
              ++materialIndex) {
             const std::size_t sceneMaterialIndex =
                 static_cast<std::size_t>(model.materialStart) + materialIndex;
-            if (sceneMaterialIndex < document_.mesh.materials.size()) {
+            if (sceneMaterialIndex < session_.document_.mesh.materials.size()) {
                 activeMaterialIndices.insert(sceneMaterialIndex);
             }
         }
     }
-    for (const MeshPart& part : document_.mesh.parts) {
+    for (const MeshPart& part : session_.document_.mesh.parts) {
         // Generated surfaces are present before node removals are loaded.
         // Preserve their material slots for saved overrides.
         const bool regenerated = part.nodeId == kTerrainRoadSceneNodeId ||
             (part.nodeId >= kWaterSceneNodeId && part.nodeId < kGrassSceneNodeId) ||
             grassLodForLayer(part.nodeId - kGrassLodNodeBase).has_value();
-        if (part.materialIndex < document_.mesh.materials.size() &&
-            (regenerated || !document_.removed.contains(part.nodeId))) {
+        if (part.materialIndex < session_.document_.mesh.materials.size() &&
+            (regenerated || !session_.document_.removed.contains(part.nodeId))) {
             activeMaterialIndices.insert(part.materialIndex);
         }
     }
-    if (sunPresent_ && sunMaterialIndex_ < document_.mesh.materials.size()) {
+    if (sunPresent_ && sunMaterialIndex_ < session_.document_.mesh.materials.size()) {
         activeMaterialIndices.insert(sunMaterialIndex_);
     }
     const auto collectActiveNodeMaterials =
         [this, &activeMaterialIndices](const auto& self, const ModelNode& node) -> void {
-            if (document_.removed.contains(node.nodeId)) {
+            if (session_.document_.removed.contains(node.nodeId)) {
                 return;
             }
             if (node.materialOverride >= 0 &&
-                static_cast<std::size_t>(node.materialOverride) < document_.mesh.materials.size()) {
+                static_cast<std::size_t>(node.materialOverride) < session_.document_.mesh.materials.size()) {
                 activeMaterialIndices.insert(
                     static_cast<std::size_t>(node.materialOverride)
                 );
@@ -2305,8 +2306,8 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
                 self(self, child);
             }
         };
-    collectActiveNodeMaterials(collectActiveNodeMaterials, document_.mesh.hierarchy);
-    for (const ModelNode& node : document_.mesh.additionalNodes) {
+    collectActiveNodeMaterials(collectActiveNodeMaterials, session_.document_.mesh.hierarchy);
+    for (const ModelNode& node : session_.document_.mesh.additionalNodes) {
         collectActiveNodeMaterials(collectActiveNodeMaterials, node);
     }
     auto& materialIndexRemap = snapshot.materialIndices;
@@ -2316,13 +2317,13 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
     addMaterial(0);
     // The loader creates regular model materials before terrain and player materials,
     // including models added after those objects were created in the editor.
-    for (const auto& model : document_.models) {
+    for (const auto& model : session_.document_.models) {
         if (model.playerModel) continue;
         for (std::size_t index = 0; index < model.materialCount; ++index) {
             addMaterial(model.materialStart + index);
         }
     }
-    for (std::size_t index = 1; index < document_.mesh.materials.size(); ++index) {
+    for (std::size_t index = 1; index < session_.document_.mesh.materials.size(); ++index) {
         addMaterial(index);
     }
     return snapshot;
@@ -2330,12 +2331,12 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
 
 bool Renderer::removeSceneNodeById(std::uint32_t nodeId, bool authored) {
     const bool removingSun = sunPresent_ && nodeId == sunNodeId_;
-    if (!authored && document_.mesh.hierarchy.nodeId == nodeId && document_.mesh.hierarchy.name == "Scene") {
+    if (!authored && session_.document_.mesh.hierarchy.nodeId == nodeId && session_.document_.mesh.hierarchy.name == "Scene") {
         clearSceneData();
         updateBoundingBoxVertices();
         return true;
     }
-    const auto removedNodeIds = session_.removeSubtree(document_.reference(nodeId), authored);
+    const auto removedNodeIds = session_.removeSubtree(session_.document_.reference(nodeId), authored);
     if (removedNodeIds.empty()) return false;
     editor_.clearSelection();
 

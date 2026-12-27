@@ -77,6 +77,7 @@ public:
 
     // Returns true once the presentation queue accepts the frame.
     bool drawFrame();
+    const FrameMetrics& enableFrameMetrics() { return gpu_.frames.enableMetrics(); }
     bool loadingScene() const { return sceneLoad_ != nullptr; }
     bool sceneLoadFailed() const { return sceneStatusFailed_; }
     std::uint64_t swapchainGeneration() const { return gpu_.swapchainGeneration; }
@@ -91,10 +92,6 @@ public:
     void queueStartupScene(const std::filesystem::path& path);
 #ifdef VULKCORE_DESKTOP_EDITOR
     DesktopEditor& desktopEditor() { return editor_; }
-    void initializeResourceBrowser(const std::filesystem::path& root);
-    void queueEditorDrop(std::vector<std::filesystem::path> paths, double x, double y);
-    void queueSceneOpen(const std::filesystem::path& path);
-    void queueModelViewerDrop(std::vector<std::filesystem::path> paths);
 #endif
     void captureTransitionFrame(float progress, float time, const std::filesystem::path& output);
 
@@ -194,7 +191,7 @@ private:
         const std::filesystem::path& terrainRoot, bool terrainDetails);
     SceneLoadTask uploadTerrainGrass(TerrainGrassImages images);
     void loadResourceSettings();
-    void applySceneSettings(const std::vector<std::string>& lines, std::size_t firstUnmappedMaterial);
+    void applySceneSettings(SceneSettings& parsed, std::size_t firstUnmappedMaterial);
     SceneSnapshot sceneSnapshot(const std::filesystem::path& target) const;
     void initializeEmptyScene();
     void appendTerrainToScene(const TerrainMeshData& terrainMesh);
@@ -279,7 +276,6 @@ private:
     glm::mat4 particleObjectTransform(const ModelNode& node) const;
     glm::mat4 playerVisualTransform() const;
     void updateSunShadowUniforms(UniformBufferObject& frame);
-    void createMeshData();
     void createSunMesh(
         const ModelNode* preservedNode = nullptr,
         const MaterialData* preservedMaterial = nullptr
@@ -329,11 +325,6 @@ private:
     std::filesystem::path fixedFrameOutput_;
     static constexpr std::size_t kSunShadowCascadeCount = 3;
     SceneSession session_;
-    // Temporary backend views used by the existing scene loader and draw path.
-    SceneDocument& document_ = session_.document_;
-    SimulationWorld& simulation_ = session_.simulation_;
-    RoadPaint& roadPaint_ = session_.roadPaint_;
-    std::vector<PlacedBatch>& placementBatches_ = session_.placementBatches_;
 #ifdef VULKCORE_DESKTOP_EDITOR
     friend class DesktopEditor;
     DesktopEditor editor_{*this, session_};
@@ -436,10 +427,10 @@ private:
     std::uint32_t sunIndexStart_ = 0;
     bool sunPresent_ = false;
     ModelNode* selectedModelNode() {
-        return editor_.selectedNode_ ? document_.resolve(*editor_.selectedNode_) : nullptr;
+        return editor_.selectedNode_ ? session_.document_.resolve(*editor_.selectedNode_) : nullptr;
     }
     const ModelNode* selectedModelNode() const {
-        return editor_.selectedNode_ ? document_.resolve(*editor_.selectedNode_) : nullptr;
+        return editor_.selectedNode_ ? session_.document_.resolve(*editor_.selectedNode_) : nullptr;
     }
     enum class ResourceSelectionType : std::uint8_t {
         Model = 0,

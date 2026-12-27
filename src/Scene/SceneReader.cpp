@@ -24,16 +24,16 @@ bool isForestArchive(const std::filesystem::path& path) {
 
 } // namespace
 
-SceneResources SceneResources::read(const std::filesystem::path& path) {
+SceneSource SceneSource::read(const std::filesystem::path& path) {
     std::ifstream input(path);
     if (!input) throw std::runtime_error("Scene file could not be opened: " + path.string());
-    SceneResources resources;
-    resources.parse(input, path.filename() == "tornado.scene");
+    SceneSource resources;
+    resources.parse(input, path);
     if (input.bad()) throw std::runtime_error("Failed to read scene: " + path.string());
     return resources;
 }
 
-void SceneResources::parse(std::istream& input, bool isTornadoScene) {
+void SceneSource::parse(std::istream& input, const std::filesystem::path& configPath) {
     std::unordered_set<std::uint32_t> roots;
     std::string line;
     std::size_t lineNumber = 0;
@@ -81,9 +81,7 @@ void SceneResources::parse(std::istream& input, bool isTornadoScene) {
             if (!(sceneFile >> std::quoted(configuredPath))) {
                 throw invalid("Scene file has an invalid model path.");
             }
-            std::string modelReferenceSuffix;
-            std::getline(sceneFile, modelReferenceSuffix);
-            std::istringstream suffixStream(modelReferenceSuffix);
+            auto& suffixStream = sceneFile;
             std::uint64_t savedRootNodeId = 0;
             std::optional<std::uint32_t> rootNodeId;
             if (suffixStream >> savedRootNodeId) {
@@ -100,16 +98,16 @@ void SceneResources::parse(std::istream& input, bool isTornadoScene) {
             std::string record;
             std::getline(sceneFile, record);
             if (const auto comment = record.find('#'); comment != std::string::npos) record.resize(comment);
-            std::istringstream settings(record);
+            std::istringstream forest(record);
             ForestPatch patch;
-            if (forestPatch || !(settings >> patch.seed >> patch.treeCount >> patch.nearDistance >> patch.farDistance) ||
+            if (forestPatch || !(forest >> patch.seed >> patch.treeCount >> patch.nearDistance >> patch.farDistance) ||
                 patch.treeCount == 0 || patch.treeCount > 4096 ||
                 !(patch.nearDistance >= 8.0f && patch.nearDistance < patch.farDistance && patch.farDistance <= 4000.0f)) {
                 throw invalid("Scene file has invalid forest patch settings.");
             }
-            if (!(settings >> std::ws).eof()) {
+            if (!(forest >> std::ws).eof()) {
                 ForestPatch::LodSplit split;
-                if (!(settings >> split.lod0Count >> split.splitDistance) || !(settings >> std::ws).eof() ||
+                if (!(forest >> split.lod0Count >> split.splitDistance) || !(forest >> std::ws).eof() ||
                     split.lod0Count > patch.treeCount ||
                     !(split.splitDistance > patch.nearDistance && split.splitDistance < patch.farDistance)) {
                     throw invalid("Scene file has an invalid forest LOD split.");
@@ -136,9 +134,7 @@ void SceneResources::parse(std::istream& input, bool isTornadoScene) {
             }
             terrainPath = std::filesystem::path(std::u8string(configuredPath.begin(), configuredPath.end()));
         } else if (key == "scene_placements") {
-            std::string record;
-            std::getline(sceneFile, record);
-            std::istringstream data(record);
+            auto& data = sceneFile;
             std::string configuredPath, extra;
             if (!placementLayoutPath.empty() || !(data >> std::quoted(configuredPath)) ||
                 configuredPath.empty() || data >> extra) {
@@ -146,9 +142,7 @@ void SceneResources::parse(std::istream& input, bool isTornadoScene) {
             }
             placementLayoutPath = std::filesystem::path(std::u8string(configuredPath.begin(), configuredPath.end()));
         } else if (key == "terrain_road_layout") {
-            std::string record;
-            std::getline(sceneFile, record);
-            std::istringstream data(record);
+            auto& data = sceneFile;
             std::string configuredPath, extra;
             if (!roadLayoutPath.empty() || !(data >> std::quoted(configuredPath)) ||
                 configuredPath.empty() || data >> extra) {
@@ -158,9 +152,7 @@ void SceneResources::parse(std::istream& input, bool isTornadoScene) {
         } else if (key == "terrain_road_path") {
             TerrainRoadPath path;
             std::size_t count = 0;
-            std::string record;
-            std::getline(sceneFile, record);
-            std::istringstream data(record);
+            auto& data = sceneFile;
             bool valid = (data >> path.width >> count) && std::isfinite(path.width) &&
                 path.width >= 0.5f && path.width <= 24.0f &&
                 count >= 2 && count <= 256 && savedRoadPaths.size() < 64;
@@ -216,22 +208,22 @@ void SceneResources::parse(std::istream& input, bool isTornadoScene) {
             sceneClickToMove = enabled != 0;
         } else if (key == "player_move_speed_multiplier") {
             if (!(sceneFile >> playerMoveSpeedMultiplier) || !std::isfinite(playerMoveSpeedMultiplier) ||
-                playerMoveSpeedMultiplier < PlayerController::kMinMoveSpeedMultiplier ||
-                playerMoveSpeedMultiplier > PlayerController::kMaxMoveSpeedMultiplier) {
+                playerMoveSpeedMultiplier < PlayerSettings::kMinMoveSpeedMultiplier ||
+                playerMoveSpeedMultiplier > PlayerSettings::kMaxMoveSpeedMultiplier) {
                 throw invalid("Scene file has an invalid player move speed multiplier.");
             }
         } else if (key == "player_camera_follow_distance") {
             float distance = 0.0f;
             if (!(sceneFile >> distance) || !std::isfinite(distance) ||
-                distance < PlayerController::kMinCameraFollowDistance ||
-                distance > PlayerController::kMaxCameraFollowDistance) {
+                distance < PlayerSettings::kMinCameraFollowDistance ||
+                distance > PlayerSettings::kMaxCameraFollowDistance) {
                 throw invalid("Scene file has an invalid player camera follow distance.");
             }
             playerCameraFollowDistance = distance;
         } else if (key == "player_camera_height") {
             float height = 0.0f;
             if (!(sceneFile >> height) || !std::isfinite(height) ||
-                height < PlayerController::kMinCameraHeight || height > PlayerController::kMaxCameraHeight) {
+                height < PlayerSettings::kMinCameraHeight || height > PlayerSettings::kMaxCameraHeight) {
                 throw invalid("Scene file has an invalid player camera height.");
             }
             playerCameraHeight = height;
@@ -289,13 +281,15 @@ void SceneResources::parse(std::istream& input, bool isTornadoScene) {
             }
             sceneHasSun = present != 0;
         } else {
-            settingsLines.push_back(std::move(line));
+            settingsValid = settingsValid && settings.parseRecord(key, sceneFile, line, configPath);
         }
     }
 
+    settingsValid = settingsValid && settings.finite();
+
     // Ignore old unnumbered model references from the standalone VFX preview.
     // Saved editor instances have stable root IDs and still belong to the scene.
-    if (isTornadoScene) {
+    if (configPath.filename() == "tornado.scene") {
         std::erase_if(modelReferences, [](const auto& model) { return !model.rootNodeId; });
         terrainPath.clear();
         roadLayoutPath.clear();
@@ -307,7 +301,8 @@ void SceneResources::parse(std::istream& input, bool isTornadoScene) {
     }
 }
 
-bool SceneSettings::parse(const std::vector<std::string>& lines, const std::filesystem::path& configPath) {
+bool SceneSettings::parseRecord(const std::string& key, std::istream& file, const std::string& record,
+                                const std::filesystem::path& configPath) {
     const auto resolveResourcePath = [&configPath](const std::string& value) {
         return resolveScenePath(configPath, std::u8string(value.begin(), value.end()));
     };
@@ -315,439 +310,396 @@ bool SceneSettings::parse(const std::vector<std::string>& lines, const std::file
         return glm::all(glm::greaterThanEqual(color, glm::vec3(0.0f))) &&
             glm::all(glm::lessThanEqual(color, glm::vec3(1.0f)));
     };
-    bool valid = true;
-    for (const auto& record : lines) {
-        std::istringstream file(record);
-        std::string key;
-        if (!(file >> key)) continue;
-        if (key == "position") {
-            if (!(file >> legacyTranslation.x >> legacyTranslation.y >> legacyTranslation.z)) {
-                valid = false;
-                break;
-            }
-            hasLegacyTransformSettings = true;
-        } else if (key == "rotation_degrees") {
-            if (!(file >> legacyRotationDegrees.x >> legacyRotationDegrees.y >>
-                  legacyRotationDegrees.z)) {
-                valid = false;
-                break;
-            }
-            hasLegacyTransformSettings = true;
-        } else if (key == "scale") {
-            if (!(file >> legacyScaleFactor)) {
-                valid = false;
-                break;
-            }
-            hasLegacyTransformSettings = true;
-        } else if (key == "node_transform") {
-            PendingNodeTransform transform;
-            if (!(file >> transform.nodeId >> transform.translation.x >>
-                  transform.translation.y >> transform.translation.z >>
-                  transform.rotationDegrees.x >> transform.rotationDegrees.y >>
-                  transform.rotationDegrees.z >> transform.scaleFactor) ||
-                transform.scaleFactor <= 0.0f) {
-                valid = false;
-                break;
-            }
-            pendingNodeTransforms.push_back(transform);
-        } else if (key == "node_render") {
-            PendingNodeRender render;
-            int enabled = 1;
-            if (!(file >> render.nodeId >> enabled) || (enabled != 0 && enabled != 1)) {
-                valid = false;
-                break;
-            }
-            render.enabled = enabled != 0;
-            pendingNodeRenderSettings.push_back(render);
-        } else if (key == "node_removed") {
-            PendingRemovedNode removed;
-            if (!(file >> removed.nodeId)) {
-                valid = false;
-                break;
-            }
-            pendingRemovedNodes.push_back(removed);
-        } else if (key == "node_animation") {
-            PendingNodeAnimation animation;
-            int enabled = 0;
-            if (!(file >> animation.nodeId >> enabled >>
-                  animation.initialDegrees.x >> animation.initialDegrees.y >>
-                  animation.initialDegrees.z >> animation.speedDegrees.x >>
-                  animation.speedDegrees.y >> animation.speedDegrees.z)) {
-                valid = false;
-                break;
-            }
-            if (enabled != 0 && enabled != 1) {
-                valid = false;
-                break;
-            }
-            animation.enabled = enabled != 0;
-            pendingNodeAnimations.push_back(animation);
-        } else if (key == "node_shaders") {
-            PendingNodeShaders shaders;
-            if (!(file >> shaders.nodeId)) {
-                valid = false;
-                break;
-            }
-            for (std::string& shaderName : shaders.configuration.shaderNames) {
-                std::string token;
-                if (!(file >> token)) {
-                    valid = false;
-                    break;
-                }
-                shaderName = shaderConfigToken(token);
-            }
-            if (!valid) {
-                break;
-            }
-            pendingNodeShaders.push_back(std::move(shaders));
-        } else if (key == "node_water") {
-            PendingNodeWater water;
-            if (!(file >> water.nodeId >> water.settings.flowDirection.x >>
-                  water.settings.flowDirection.y >> water.settings.flowSpeed >>
-                  water.settings.flowStrength >> water.settings.flowTurbulence >>
-                  water.settings.waveScale >> water.settings.waveHeight)) {
-                valid = false;
-                break;
-            }
-            pendingNodeWater.push_back(water);
-        } else if (key == "material") {
-            PendingMaterial pending;
-            int blendMode = 0;
-            int depthWrite = 1;
-            int doubleSided = 0;
-            std::string texturePath;
-            std::string materialLine;
-            std::getline(file, materialLine);
-            std::istringstream materialStream(materialLine);
-            if (!(materialStream >> pending.materialIndex >>
-                  std::quoted(pending.material.name) >>
-                  pending.material.baseColor.r >> pending.material.baseColor.g >>
-                  pending.material.baseColor.b >> pending.material.baseColor.a >>
-                  pending.material.metallic >> pending.material.roughness >>
-                  pending.material.opacity >> blendMode >> depthWrite >> doubleSided >>
-                  std::quoted(texturePath))) {
-                valid = false;
-                break;
-            }
-            if (blendMode < 0 || blendMode > 3 ||
-                (depthWrite != 0 && depthWrite != 1) ||
-                (doubleSided != 0 && doubleSided != 1)) {
-                valid = false;
-                break;
-            }
-            pending.material.blendMode = static_cast<MaterialData::BlendMode>(blendMode);
-            pending.material.depthWrite = depthWrite != 0;
-            pending.material.doubleSided = doubleSided != 0;
-            pending.keepEmbeddedBaseColor = texturePath == "@embedded";
-            if (!pending.keepEmbeddedBaseColor) {
-                pending.material.texturePath = resolveResourcePath(texturePath);
-            }
-            pending.material.userCreated = true;
-            // Material lines written by the first Material implementation did
-            // not contain shader/water fields. Keep those materials valid and
-            // use default shader/water settings when the optional suffix is
-            // absent.
-            std::string firstOptionalToken;
-            if (materialStream >> firstOptionalToken) {
-                pending.material.shaderConfiguration.shader(ShaderStage::Vertex) =
-                    shaderConfigToken(firstOptionalToken);
-                for (std::size_t stageIndex = 1; stageIndex < kShaderStageCount; ++stageIndex) {
-                    std::string token;
-                    if (!(materialStream >> token)) {
-                        valid = false;
-                        break;
-                    }
-                    pending.material.shaderConfiguration.shader(
-                        static_cast<ShaderStage>(stageIndex)
-                    ) = shaderConfigToken(token);
-                }
-                if (!valid || !(materialStream >> pending.material.waterShaderSettings.flowDirection.x >>
-                                pending.material.waterShaderSettings.flowDirection.y >>
-                                pending.material.waterShaderSettings.flowSpeed >>
-                                pending.material.waterShaderSettings.flowStrength >>
-                                pending.material.waterShaderSettings.flowTurbulence >>
-                                pending.material.waterShaderSettings.waveScale >>
-                                pending.material.waterShaderSettings.waveHeight)) {
-                    valid = false;
-                    break;
-                }
-                // Emission was added after the original material settings.
-                // Keep older config files valid when this optional suffix is
-                // absent.
-                if (materialStream >> pending.material.emissionColor.r) {
-                    if (!(materialStream >> pending.material.emissionColor.g >>
-                          pending.material.emissionColor.b >>
-                          pending.material.emissionStrength)) {
-                        valid = false;
-                        break;
-                    }
-                }
-            }
-            pendingMaterials.push_back(std::move(pending));
-        } else if (key == "hdr_composition") {
-            std::string line;
-            std::getline(file, line);
-            std::istringstream hdrStream(line);
-            int smaa = 0;
-            if (!(hdrStream >> hdr.bloomLevels >> hdr.bloomThreshold >> hdr.bloomSmoothing >>
-                               hdr.bloomIntensity >> hdr.bloomRadius >> hdr.exposure >> smaa >>
-                               hdr.clearColor.r >> hdr.clearColor.g >> hdr.clearColor.b) ||
-                hdr.bloomLevels < 0 || hdr.bloomLevels > 8 || hdr.bloomThreshold < 0 ||
-                hdr.bloomSmoothing < 0 || hdr.bloomIntensity < 0 || hdr.bloomRadius < 0 ||
-                hdr.bloomRadius > 1 || hdr.exposure <= 0 || (smaa != 0 && smaa != 1)) {
-                valid = false;
-                break;
-            }
-            hdr.enabled = true;
-            hdr.smaa = smaa != 0;
-            hdr.toneMap = false;
-            int toneMap = 0;
-            if (hdrStream >> toneMap) {
-                if (toneMap != 0 && toneMap != 1) {
-                    valid = false;
-                    break;
-                }
-                hdr.toneMap = toneMap != 0;
-            }
-        } else if (key == "distance_fog") {
-            if (!(file >> fog.startDistance >> fog.halfDistance >> fog.maxOpacity >>
-                         fog.horizonColor.r >> fog.horizonColor.g >> fog.horizonColor.b >>
-                         fog.upperColor.r >> fog.upperColor.g >> fog.upperColor.b) ||
-                !std::isfinite(fog.startDistance) || fog.startDistance < 0.0f ||
-                !std::isfinite(fog.halfDistance) || fog.halfDistance <= 0.0f ||
-                !std::isfinite(fog.maxOpacity) || fog.maxOpacity < 0.0f || fog.maxOpacity > 1.0f ||
-                !validFogColor(fog.horizonColor) || !validFogColor(fog.upperColor)) {
-                valid = false;
-                break;
-            }
-            fog.enabled = true;
-        } else if (key == "environment_fog") {
-            auto& env = fog.environment;
-            if (!(file >> env.startDistance >> env.endDistance >> env.opacity >>
-                         env.color.r >> env.color.g >> env.color.b >>
-                         env.baseHeight >> env.topHeight >> env.heightOpacity >>
-                         env.heightColor.r >> env.heightColor.g >> env.heightColor.b) ||
-                !std::isfinite(env.startDistance) || !std::isfinite(env.endDistance) ||
-                env.startDistance < 0.0f || env.endDistance <= env.startDistance ||
-                !std::isfinite(env.baseHeight) || !std::isfinite(env.topHeight) ||
-                env.topHeight <= env.baseHeight || !std::isfinite(env.opacity) ||
-                env.opacity < 0.0f || env.opacity > 1.0f || !std::isfinite(env.heightOpacity) ||
-                env.heightOpacity < 0.0f || env.heightOpacity > 1.0f ||
-                !validFogColor(env.color) || !validFogColor(env.heightColor)) {
-                valid = false;
-                break;
-            }
-            env.enabled = true;
-        } else if (key == "floating_mist") {
-            if (!(file >> fog.floatingMistOpacity) || !std::isfinite(fog.floatingMistOpacity) ||
-                fog.floatingMistOpacity < 0.0f || fog.floatingMistOpacity > 1.0f) {
-                valid = false;
-                break;
-            }
-        } else if (key == "authored_view") {
-            if (!(file >> authored.target.x >> authored.target.y >> authored.target.z >>
-                         authored.up.x >> authored.up.y >> authored.up.z >>
-                         authored.fov >> authored.minimumAspect) ||
-                glm::length(authored.up) < 0.001f || authored.fov <= 0 || authored.fov >= 179 ||
-                authored.minimumAspect < 0) {
-                valid = false;
-                break;
-            }
-            authored.enabled = true;
-            authored.up = glm::normalize(authored.up);
-        } else if (key == "effect_camera") {
-            EffectCamera framing;
-            if (!(file >> effectCameraTarget.x >> effectCameraTarget.y >> effectCameraTarget.z >>
-                  framing.up.x >> framing.up.y >> framing.up.z >> framing.fov >> framing.aspect) ||
-                !std::isfinite(glm::length(effectCameraTarget)) ||
-                !std::isfinite(glm::length(framing.up)) || glm::length(framing.up) < 0.001f ||
-                framing.fov <= 0.0f || framing.fov >= 179.0f || framing.aspect < 0.01f || framing.aspect > 100.0f) {
-                valid = false;
-                break;
-            }
-            framing.up = glm::normalize(framing.up);
-            effectCamera = framing;
-        } else if (key == "camera_orbit") {
-            auto& limits = authored.orbitPitchLimits;
-            if (!(file >> limits.x >> limits.y) || !std::isfinite(limits.x) ||
-                !std::isfinite(limits.y) || limits.x <= -90.0f ||
-                limits.y >= 90.0f || limits.x >= limits.y) {
-                valid = false;
-                break;
-            }
-            authored.orbitEnabled = true;
-        } else if (key == "material_transition") {
-            int autoplay = 0;
-            if (!(file >> transition.delay >> transition.duration >> transition.dwell >>
-                         autoplay >> transition.activeFov >> transition.distanceOffset) ||
-                transition.delay < 0 || transition.duration <= 0 || transition.dwell < 0 ||
-                (autoplay != 0 && autoplay != 1) || transition.activeFov < 0 ||
-                transition.activeFov >= 179) {
-                valid = false;
-                break;
-            }
-            transition.enabled = true;
-            transition.autoplay = autoplay != 0;
-        } else if (key == "material_effect") {
-            MaterialEffect effect{};
-            int twoPass = 0, lessEqual = 0, samplesOpaque = 0, hasProgress = 0, custom = 0;
-            auto& m = effect.settings;
-            if (!(file >> effect.index >> twoPass >> lessEqual >> samplesOpaque >> hasProgress >>
-                         m.transitionVisibleFrom >> m.transitionVisibleUntil >> custom >>
-                         m.shaderParameters0.x >> m.shaderParameters0.y >> m.shaderParameters0.z >> m.shaderParameters0.w >>
-                         m.shaderParameters1.x >> m.shaderParameters1.y >> m.shaderParameters1.z >> m.shaderParameters1.w) ||
-                (twoPass & ~1) || (lessEqual & ~1) || (samplesOpaque & ~1) || (hasProgress & ~1) ||
-                (custom & ~1) || m.transitionVisibleFrom < 0 || m.transitionVisibleUntil > 1 ||
-                m.transitionVisibleFrom > m.transitionVisibleUntil) {
-                valid = false;
-                break;
-            }
-            m.drawBackFacesFirst = twoPass != 0;
-            m.depthLessEqual = lessEqual != 0;
-            m.samplesOpaqueScene = samplesOpaque != 0;
-            m.transitionOpacity = hasProgress != 0;
-            m.customParameters = custom != 0;
-            materialEffects.push_back(std::move(effect));
-        } else if (key == "material_textures") {
-            PendingMaterialTextures pending;
-            std::string normalTexturePath;
-            std::string specularTexturePath;
-            if (!(file >> pending.materialIndex >> std::quoted(normalTexturePath) >>
-                  std::quoted(specularTexturePath))) {
-                valid = false;
-                break;
-            }
-            pending.normalTexturePath = resolveResourcePath(normalTexturePath);
-            pending.specularTexturePath = resolveResourcePath(specularTexturePath);
-            pendingMaterialTextures.push_back(std::move(pending));
-        } else if (key == "node_material") {
-            PendingNodeMaterial material;
-            if (!(file >> material.nodeId >> material.materialIndex) ||
-                material.materialIndex < -1) {
-                valid = false;
-                break;
-            }
-            pendingNodeMaterials.push_back(material);
-        } else if (key == "camera_position") {
-            if (!(file >> cameraPosition.x >> cameraPosition.y >> cameraPosition.z)) {
-                valid = false;
-                break;
-            }
-        } else if (key == "ambient_color") {
-            if (!(file >> ambientLightColor.r >> ambientLightColor.g >> ambientLightColor.b)) {
-                valid = false;
-                break;
-            }
-        } else if (key == "ambient_intensity") {
-            if (!(file >> ambientLightIntensity)) {
-                valid = false;
-                break;
-            }
-        } else if (key == "sun_light_direction") {
-            if (!(file >> sunLightDirection.x >> sunLightDirection.y >> sunLightDirection.z)) {
-                valid = false;
-                break;
-            }
-        } else if (key == "sun_light_color") {
-            if (!(file >> sunLightColor.r >> sunLightColor.g >> sunLightColor.b)) {
-                valid = false;
-                break;
-            }
-        } else if (key == "sun_light_intensity") {
-            if (!(file >> sunLightIntensity)) {
-                valid = false;
-                break;
-            }
-        } else if (key == "shader_demo") {
-            if (!(file >> postProcessEffect >> postProcessStrength >> postProcessParameter >>
-                  postProcessSplitPosition >> postProcessSplitView) ||
-                (postProcessSplitView != 0 && postProcessSplitView != 1)) {
-                valid = false;
-                break;
-            }
-        } else if (key == "realtime_effect") {
-            PendingRealtimeEffect effect;
-            std::string effectRecord;
-            std::getline(file, effectRecord);
-            std::istringstream effectStream(effectRecord);
-            if (!(effectStream >> effect.id >> std::quoted(effect.path) >> effect.autoPlay >> effect.loop)) {
-                continue;
-            }
-            std::string modifier;
-            if (effectStream >> modifier; modifier == "skill") {
-                char skillKey{};
-                auto& skill = effect.skill;
-                if (!(effectStream >> skillKey >> skill.forwardOffset >> skill.heightOffset >> skill.followPlayer) ||
-                    kPlayerSkillKeys.find(skillKey) == std::string_view::npos ||
-                    !std::isfinite(skill.forwardOffset) || !std::isfinite(skill.heightOffset)) {
-                    warnings.push_back("Invalid player skill binding: " + effect.path);
-                    continue;
-                }
-                if (effectStream >> modifier; modifier == "travel" &&
-                    (!(effectStream >> skill.travelSpeed >> skill.travelDelay) ||
-                     !std::isfinite(skill.travelSpeed) || skill.travelSpeed <= 0.0f ||
-                     !std::isfinite(skill.travelDelay) || skill.travelDelay < 0.0f || skill.followPlayer)) {
-                    warnings.push_back("Invalid player skill travel: " + effect.path);
-                    continue;
-                }
-                effect.skillIndex = kPlayerSkillKeys.find(skillKey);
-                skill.nodeId = effect.id;
-                effect.autoPlay = effect.loop = false;
-            }
-            pendingRealtimeEffects.push_back(std::move(effect));
-        } else if (key == "particle_system_object") {
-            int enabled = 0;
-            int playOnAwake = 0;
-            int looping = 0;
-            int shape = 0;
-            int blendMode = 0;
-            PendingParticleSystem pending;
-            ParticleSystemSettings& settings = pending.settings;
-            std::string particleLine;
-            std::getline(file, particleLine);
-            std::istringstream particleStream(particleLine);
-            if (!(particleStream >> pending.nodeId >> enabled >> playOnAwake >> looping
-                  >> settings.maxParticles >> settings.duration >> settings.emissionRate
-                  >> settings.startLifetime >> settings.lifetimeRandomness >> settings.startSpeed
-                  >> settings.speedRandomness >> settings.startSize >> settings.endSize
-                  >> settings.rotationSpeedDegrees >> settings.gravityModifier
-                  >> settings.position.x >> settings.position.y >> settings.position.z
-                  >> settings.emissionDirection.x >> settings.emissionDirection.y
-                  >> settings.emissionDirection.z >> settings.spreadDegrees >> settings.shapeRadius
-                  >> shape >> blendMode >> settings.startColor.r >> settings.startColor.g
-                  >> settings.startColor.b >> settings.startColor.a >> settings.endColor.r
-                  >> settings.endColor.g >> settings.endColor.b >> settings.endColor.a) ||
-                (enabled != 0 && enabled != 1) ||
-                (playOnAwake != 0 && playOnAwake != 1) ||
-                (looping != 0 && looping != 1) ||
-                shape < 0 || shape > static_cast<int>(ParticleSystemSettings::Shape::Ring) ||
-                blendMode < 0 ||
-                blendMode > static_cast<int>(ParticleSystemSettings::BlendMode::Additive)) {
-                valid = false;
-                break;
-            }
-            std::string texturePath;
-            if (particleStream >> std::quoted(texturePath)) {
-                settings.texturePath = resolveResourcePath(texturePath);
-            }
-            std::string mode;
-            if (particleStream >> mode; mode == "flipbook") {
-                // Retired atlas records must never turn into ordinary emitters.
-                const auto message = "Skipped retired atlas effect for node " + std::to_string(pending.nodeId);
-                warnings.push_back(message);
-                continue;
-            }
-            settings.enabled = enabled != 0;
-            settings.playOnAwake = playOnAwake != 0;
-            settings.looping = looping != 0;
-            settings.shape = static_cast<ParticleSystemSettings::Shape>(shape);
-            settings.blendMode = static_cast<ParticleSystemSettings::BlendMode>(blendMode);
-            pendingParticleSystems.push_back(std::move(pending));
-        } else {
-            if (record != "# VulkCore scene") extraRecords.push_back(record);
+    if (key == "position") {
+        if (!(file >> legacyTranslation.x >> legacyTranslation.y >> legacyTranslation.z)) {
+            return false;
         }
+        hasLegacyTransformSettings = true;
+    } else if (key == "rotation_degrees") {
+        if (!(file >> legacyRotationDegrees.x >> legacyRotationDegrees.y >>
+              legacyRotationDegrees.z)) {
+            return false;
+        }
+        hasLegacyTransformSettings = true;
+    } else if (key == "scale") {
+        if (!(file >> legacyScaleFactor)) {
+            return false;
+        }
+        hasLegacyTransformSettings = true;
+    } else if (key == "node_transform") {
+        PendingNodeTransform transform;
+        if (!(file >> transform.nodeId >> transform.translation.x >>
+              transform.translation.y >> transform.translation.z >>
+              transform.rotationDegrees.x >> transform.rotationDegrees.y >>
+              transform.rotationDegrees.z >> transform.scaleFactor) ||
+            transform.scaleFactor <= 0.0f) {
+            return false;
+        }
+        pendingNodeTransforms.push_back(transform);
+    } else if (key == "node_render") {
+        PendingNodeRender render;
+        int enabled = 1;
+        if (!(file >> render.nodeId >> enabled) || (enabled != 0 && enabled != 1)) {
+            return false;
+        }
+        render.enabled = enabled != 0;
+        pendingNodeRenderSettings.push_back(render);
+    } else if (key == "node_removed") {
+        PendingRemovedNode removed;
+        if (!(file >> removed.nodeId)) {
+            return false;
+        }
+        pendingRemovedNodes.push_back(removed);
+    } else if (key == "node_animation") {
+        PendingNodeAnimation animation;
+        int enabled = 0;
+        if (!(file >> animation.nodeId >> enabled >>
+              animation.initialDegrees.x >> animation.initialDegrees.y >>
+              animation.initialDegrees.z >> animation.speedDegrees.x >>
+              animation.speedDegrees.y >> animation.speedDegrees.z)) {
+            return false;
+        }
+        if (enabled != 0 && enabled != 1) {
+            return false;
+        }
+        animation.enabled = enabled != 0;
+        pendingNodeAnimations.push_back(animation);
+    } else if (key == "node_shaders") {
+        PendingNodeShaders shaders;
+        if (!(file >> shaders.nodeId)) {
+            return false;
+        }
+        for (std::string& shaderName : shaders.configuration.shaderNames) {
+            std::string token;
+            if (!(file >> token)) {
+                return false;
+            }
+            shaderName = shaderConfigToken(token);
+        }
+        pendingNodeShaders.push_back(std::move(shaders));
+    } else if (key == "node_water") {
+        PendingNodeWater water;
+        if (!(file >> water.nodeId >> water.settings.flowDirection.x >>
+              water.settings.flowDirection.y >> water.settings.flowSpeed >>
+              water.settings.flowStrength >> water.settings.flowTurbulence >>
+              water.settings.waveScale >> water.settings.waveHeight)) {
+            return false;
+        }
+        pendingNodeWater.push_back(water);
+    } else if (key == "material") {
+        PendingMaterial pending;
+        int blendMode = 0;
+        int depthWrite = 1;
+        int doubleSided = 0;
+        std::string texturePath;
+        auto& materialStream = file;
+        if (!(materialStream >> pending.materialIndex >>
+              std::quoted(pending.material.name) >>
+              pending.material.baseColor.r >> pending.material.baseColor.g >>
+              pending.material.baseColor.b >> pending.material.baseColor.a >>
+              pending.material.metallic >> pending.material.roughness >>
+              pending.material.opacity >> blendMode >> depthWrite >> doubleSided >>
+              std::quoted(texturePath))) {
+            return false;
+        }
+        if (blendMode < 0 || blendMode > 3 ||
+            (depthWrite != 0 && depthWrite != 1) ||
+            (doubleSided != 0 && doubleSided != 1)) {
+            return false;
+        }
+        pending.material.blendMode = static_cast<MaterialData::BlendMode>(blendMode);
+        pending.material.depthWrite = depthWrite != 0;
+        pending.material.doubleSided = doubleSided != 0;
+        pending.keepEmbeddedBaseColor = texturePath == "@embedded";
+        if (!pending.keepEmbeddedBaseColor) {
+            pending.material.texturePath = resolveResourcePath(texturePath);
+        }
+        pending.material.userCreated = true;
+        // Material lines written by the first Material implementation did
+        // not contain shader/water fields. Keep those materials valid and
+        // use default shader/water settings when the optional suffix is
+        // absent.
+        std::string firstOptionalToken;
+        if (materialStream >> firstOptionalToken) {
+            pending.material.shaderConfiguration.shader(ShaderStage::Vertex) =
+                shaderConfigToken(firstOptionalToken);
+            for (std::size_t stageIndex = 1; stageIndex < kShaderStageCount; ++stageIndex) {
+                std::string token;
+                if (!(materialStream >> token)) {
+                    return false;
+                }
+                pending.material.shaderConfiguration.shader(
+                    static_cast<ShaderStage>(stageIndex)
+                ) = shaderConfigToken(token);
+            }
+            if (!(materialStream >> pending.material.waterShaderSettings.flowDirection.x >>
+                            pending.material.waterShaderSettings.flowDirection.y >>
+                            pending.material.waterShaderSettings.flowSpeed >>
+                            pending.material.waterShaderSettings.flowStrength >>
+                            pending.material.waterShaderSettings.flowTurbulence >>
+                            pending.material.waterShaderSettings.waveScale >>
+                            pending.material.waterShaderSettings.waveHeight)) {
+                return false;
+            }
+            // Emission was added after the original material settings.
+            // Keep older config files valid when this optional suffix is
+            // absent.
+            if (materialStream >> pending.material.emissionColor.r) {
+                if (!(materialStream >> pending.material.emissionColor.g >>
+                      pending.material.emissionColor.b >>
+                      pending.material.emissionStrength)) {
+                    return false;
+                }
+            }
+        }
+        pendingMaterials.push_back(std::move(pending));
+    } else if (key == "hdr_composition") {
+        auto& hdrStream = file;
+        int smaa = 0;
+        if (!(hdrStream >> hdr.bloomLevels >> hdr.bloomThreshold >> hdr.bloomSmoothing >>
+                           hdr.bloomIntensity >> hdr.bloomRadius >> hdr.exposure >> smaa >>
+                           hdr.clearColor.r >> hdr.clearColor.g >> hdr.clearColor.b) ||
+            hdr.bloomLevels < 0 || hdr.bloomLevels > 8 || hdr.bloomThreshold < 0 ||
+            hdr.bloomSmoothing < 0 || hdr.bloomIntensity < 0 || hdr.bloomRadius < 0 ||
+            hdr.bloomRadius > 1 || hdr.exposure <= 0 || (smaa != 0 && smaa != 1)) {
+            return false;
+        }
+        hdr.enabled = true;
+        hdr.smaa = smaa != 0;
+        hdr.toneMap = false;
+        int toneMap = 0;
+        if (hdrStream >> toneMap) {
+            if (toneMap != 0 && toneMap != 1) {
+                return false;
+            }
+            hdr.toneMap = toneMap != 0;
+        }
+    } else if (key == "distance_fog") {
+        if (!(file >> fog.startDistance >> fog.halfDistance >> fog.maxOpacity >>
+                     fog.horizonColor.r >> fog.horizonColor.g >> fog.horizonColor.b >>
+                     fog.upperColor.r >> fog.upperColor.g >> fog.upperColor.b) ||
+            !std::isfinite(fog.startDistance) || fog.startDistance < 0.0f ||
+            !std::isfinite(fog.halfDistance) || fog.halfDistance <= 0.0f ||
+            !std::isfinite(fog.maxOpacity) || fog.maxOpacity < 0.0f || fog.maxOpacity > 1.0f ||
+            !validFogColor(fog.horizonColor) || !validFogColor(fog.upperColor)) {
+            return false;
+        }
+        fog.enabled = true;
+    } else if (key == "environment_fog") {
+        auto& env = fog.environment;
+        if (!(file >> env.startDistance >> env.endDistance >> env.opacity >>
+                     env.color.r >> env.color.g >> env.color.b >>
+                     env.baseHeight >> env.topHeight >> env.heightOpacity >>
+                     env.heightColor.r >> env.heightColor.g >> env.heightColor.b) ||
+            !std::isfinite(env.startDistance) || !std::isfinite(env.endDistance) ||
+            env.startDistance < 0.0f || env.endDistance <= env.startDistance ||
+            !std::isfinite(env.baseHeight) || !std::isfinite(env.topHeight) ||
+            env.topHeight <= env.baseHeight || !std::isfinite(env.opacity) ||
+            env.opacity < 0.0f || env.opacity > 1.0f || !std::isfinite(env.heightOpacity) ||
+            env.heightOpacity < 0.0f || env.heightOpacity > 1.0f ||
+            !validFogColor(env.color) || !validFogColor(env.heightColor)) {
+            return false;
+        }
+        env.enabled = true;
+    } else if (key == "floating_mist") {
+        if (!(file >> fog.floatingMistOpacity) || !std::isfinite(fog.floatingMistOpacity) ||
+            fog.floatingMistOpacity < 0.0f || fog.floatingMistOpacity > 1.0f) {
+            return false;
+        }
+    } else if (key == "authored_view") {
+        if (!(file >> authored.target.x >> authored.target.y >> authored.target.z >>
+                     authored.up.x >> authored.up.y >> authored.up.z >>
+                     authored.fov >> authored.minimumAspect) ||
+            glm::length(authored.up) < 0.001f || authored.fov <= 0 || authored.fov >= 179 ||
+            authored.minimumAspect < 0) {
+            return false;
+        }
+        authored.enabled = true;
+        authored.up = glm::normalize(authored.up);
+    } else if (key == "effect_camera") {
+        EffectCamera framing;
+        if (!(file >> effectCameraTarget.x >> effectCameraTarget.y >> effectCameraTarget.z >>
+              framing.up.x >> framing.up.y >> framing.up.z >> framing.fov >> framing.aspect) ||
+            !std::isfinite(glm::length(effectCameraTarget)) ||
+            !std::isfinite(glm::length(framing.up)) || glm::length(framing.up) < 0.001f ||
+            framing.fov <= 0.0f || framing.fov >= 179.0f || framing.aspect < 0.01f || framing.aspect > 100.0f) {
+            return false;
+        }
+        framing.up = glm::normalize(framing.up);
+        effectCamera = framing;
+    } else if (key == "camera_orbit") {
+        auto& limits = authored.orbitPitchLimits;
+        if (!(file >> limits.x >> limits.y) || !std::isfinite(limits.x) ||
+            !std::isfinite(limits.y) || limits.x <= -90.0f ||
+            limits.y >= 90.0f || limits.x >= limits.y) {
+            return false;
+        }
+        authored.orbitEnabled = true;
+    } else if (key == "material_transition") {
+        int autoplay = 0;
+        if (!(file >> transition.delay >> transition.duration >> transition.dwell >>
+                     autoplay >> transition.activeFov >> transition.distanceOffset) ||
+            transition.delay < 0 || transition.duration <= 0 || transition.dwell < 0 ||
+            (autoplay != 0 && autoplay != 1) || transition.activeFov < 0 ||
+            transition.activeFov >= 179) {
+            return false;
+        }
+        transition.enabled = true;
+        transition.autoplay = autoplay != 0;
+    } else if (key == "material_effect") {
+        MaterialEffect effect{};
+        int twoPass = 0, lessEqual = 0, samplesOpaque = 0, hasProgress = 0, custom = 0;
+        auto& m = effect.settings;
+        if (!(file >> effect.index >> twoPass >> lessEqual >> samplesOpaque >> hasProgress >>
+                     m.transitionVisibleFrom >> m.transitionVisibleUntil >> custom >>
+                     m.shaderParameters0.x >> m.shaderParameters0.y >> m.shaderParameters0.z >> m.shaderParameters0.w >>
+                     m.shaderParameters1.x >> m.shaderParameters1.y >> m.shaderParameters1.z >> m.shaderParameters1.w) ||
+            (twoPass & ~1) || (lessEqual & ~1) || (samplesOpaque & ~1) || (hasProgress & ~1) ||
+            (custom & ~1) || m.transitionVisibleFrom < 0 || m.transitionVisibleUntil > 1 ||
+            m.transitionVisibleFrom > m.transitionVisibleUntil) {
+            return false;
+        }
+        m.drawBackFacesFirst = twoPass != 0;
+        m.depthLessEqual = lessEqual != 0;
+        m.samplesOpaqueScene = samplesOpaque != 0;
+        m.transitionOpacity = hasProgress != 0;
+        m.customParameters = custom != 0;
+        materialEffects.push_back(std::move(effect));
+    } else if (key == "material_textures") {
+        PendingMaterialTextures pending;
+        std::string normalTexturePath;
+        std::string specularTexturePath;
+        if (!(file >> pending.materialIndex >> std::quoted(normalTexturePath) >>
+              std::quoted(specularTexturePath))) {
+            return false;
+        }
+        pending.normalTexturePath = resolveResourcePath(normalTexturePath);
+        pending.specularTexturePath = resolveResourcePath(specularTexturePath);
+        pendingMaterialTextures.push_back(std::move(pending));
+    } else if (key == "node_material") {
+        PendingNodeMaterial material;
+        if (!(file >> material.nodeId >> material.materialIndex) ||
+            material.materialIndex < -1) {
+            return false;
+        }
+        pendingNodeMaterials.push_back(material);
+    } else if (key == "camera_position") {
+        present.cameraPosition = true;
+        if (!(file >> cameraPosition.x >> cameraPosition.y >> cameraPosition.z)) {
+            return false;
+        }
+    } else if (key == "ambient_color") {
+        present.ambientLightColor = true;
+        if (!(file >> ambientLightColor.r >> ambientLightColor.g >> ambientLightColor.b)) {
+            return false;
+        }
+    } else if (key == "ambient_intensity") {
+        present.ambientLightIntensity = true;
+        if (!(file >> ambientLightIntensity)) {
+            return false;
+        }
+    } else if (key == "sun_light_direction") {
+        present.sunLightDirection = true;
+        if (!(file >> sunLightDirection.x >> sunLightDirection.y >> sunLightDirection.z)) {
+            return false;
+        }
+    } else if (key == "sun_light_color") {
+        present.sunLightColor = true;
+        if (!(file >> sunLightColor.r >> sunLightColor.g >> sunLightColor.b)) {
+            return false;
+        }
+    } else if (key == "sun_light_intensity") {
+        present.sunLightIntensity = true;
+        if (!(file >> sunLightIntensity)) {
+            return false;
+        }
+    } else if (key == "shader_demo") {
+        present.postProcess = true;
+        if (!(file >> postProcessEffect >> postProcessStrength >> postProcessParameter >>
+              postProcessSplitPosition >> postProcessSplitView) ||
+            (postProcessSplitView != 0 && postProcessSplitView != 1)) {
+            return false;
+        }
+    } else if (key == "realtime_effect") {
+        PendingRealtimeEffect effect;
+        auto& effectStream = file;
+        if (!(effectStream >> effect.id >> std::quoted(effect.path) >> effect.autoPlay >> effect.loop)) {
+            return true;
+        }
+        std::string modifier;
+        if (effectStream >> modifier; modifier == "skill") {
+            char skillKey{};
+            auto& skill = effect.skill;
+            if (!(effectStream >> skillKey >> skill.forwardOffset >> skill.heightOffset >> skill.followPlayer) ||
+                kPlayerSkillKeys.find(skillKey) == std::string_view::npos ||
+                !std::isfinite(skill.forwardOffset) || !std::isfinite(skill.heightOffset)) {
+                warnings.push_back("Invalid player skill binding: " + effect.path);
+                return true;
+            }
+            if (effectStream >> modifier; modifier == "travel" &&
+                (!(effectStream >> skill.travelSpeed >> skill.travelDelay) ||
+                 !std::isfinite(skill.travelSpeed) || skill.travelSpeed <= 0.0f ||
+                 !std::isfinite(skill.travelDelay) || skill.travelDelay < 0.0f || skill.followPlayer)) {
+                warnings.push_back("Invalid player skill travel: " + effect.path);
+                return true;
+            }
+            effect.skillIndex = kPlayerSkillKeys.find(skillKey);
+            skill.nodeId = effect.id;
+            effect.autoPlay = effect.loop = false;
+        }
+        pendingRealtimeEffects.push_back(std::move(effect));
+    } else if (key == "particle_system_object") {
+        int enabled = 0;
+        int playOnAwake = 0;
+        int looping = 0;
+        int shape = 0;
+        int blendMode = 0;
+        PendingParticleSystem pending;
+        ParticleSystemSettings& settings = pending.settings;
+        auto& particleStream = file;
+        if (!(particleStream >> pending.nodeId >> enabled >> playOnAwake >> looping
+              >> settings.maxParticles >> settings.duration >> settings.emissionRate
+              >> settings.startLifetime >> settings.lifetimeRandomness >> settings.startSpeed
+              >> settings.speedRandomness >> settings.startSize >> settings.endSize
+              >> settings.rotationSpeedDegrees >> settings.gravityModifier
+              >> settings.position.x >> settings.position.y >> settings.position.z
+              >> settings.emissionDirection.x >> settings.emissionDirection.y
+              >> settings.emissionDirection.z >> settings.spreadDegrees >> settings.shapeRadius
+              >> shape >> blendMode >> settings.startColor.r >> settings.startColor.g
+              >> settings.startColor.b >> settings.startColor.a >> settings.endColor.r
+              >> settings.endColor.g >> settings.endColor.b >> settings.endColor.a) ||
+            (enabled != 0 && enabled != 1) ||
+            (playOnAwake != 0 && playOnAwake != 1) ||
+            (looping != 0 && looping != 1) ||
+            shape < 0 || shape > static_cast<int>(ParticleSystemSettings::Shape::Ring) ||
+            blendMode < 0 ||
+            blendMode > static_cast<int>(ParticleSystemSettings::BlendMode::Additive)) {
+            return false;
+        }
+        std::string texturePath;
+        if (particleStream >> std::quoted(texturePath)) {
+            settings.texturePath = resolveResourcePath(texturePath);
+        }
+        std::string mode;
+        if (particleStream >> mode; mode == "flipbook") {
+            // Retired atlas records must never turn into ordinary emitters.
+            const auto message = "Skipped retired atlas effect for node " + std::to_string(pending.nodeId);
+            warnings.push_back(message);
+            return true;
+        }
+        settings.enabled = enabled != 0;
+        settings.playOnAwake = playOnAwake != 0;
+        settings.looping = looping != 0;
+        settings.shape = static_cast<ParticleSystemSettings::Shape>(shape);
+        settings.blendMode = static_cast<ParticleSystemSettings::BlendMode>(blendMode);
+        pendingParticleSystems.push_back(std::move(pending));
+    } else {
+        if (record != "# VulkCore scene") extraRecords.push_back(record);
     }
+    return true;
+}
 
+bool SceneSettings::finite() const {
     const bool finiteValues =
         std::isfinite(legacyTranslation.x) && std::isfinite(legacyTranslation.y) &&
         std::isfinite(legacyTranslation.z) && std::isfinite(legacyRotationDegrees.x) &&
@@ -854,7 +806,7 @@ bool SceneSettings::parse(const std::vector<std::string>& lines, const std::file
                 finiteColor(settings.endColor);
         }
     );
-    if (!valid || !finiteValues || !finiteLightingValues || !finiteNodeValues ||
+    if (!finiteValues || !finiteLightingValues || !finiteNodeValues ||
         !finiteNodeTransformValues || !finiteWaterValues || !finiteMaterialValues ||
         !finiteParticleValues) {
         return false;

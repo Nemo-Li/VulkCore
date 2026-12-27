@@ -382,9 +382,8 @@ void SceneSnapshot::save(const std::filesystem::path& target) const {
         file.close();
 
         // Check staged data before publishing either file.
-        const auto parsed = SceneResources::read(staged);
-        SceneSettings check;
-        if (!check.parse(parsed.settingsLines, target)) throw std::runtime_error("Invalid staged scene");
+        const auto parsed = SceneSource::read(staged);
+        if (!parsed.settingsValid) throw std::runtime_error("Invalid staged scene");
         if (!placements.empty()) {
             if (fs::exists(layout)) backedUp = fs::copy_file(layout, backup);
             saveScenePlacements(layout, placements);

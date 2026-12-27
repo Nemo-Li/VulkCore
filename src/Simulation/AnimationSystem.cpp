@@ -448,7 +448,7 @@ EstimatedPlayerRunGait estimatePlayerRunGait(
             ? 0.5f * (stanceSpeeds[middle - 1] + stanceSpeeds[middle])
             : stanceSpeeds[middle];
     }
-    const float playerHeight = PlayerController::kBotwLinkHeight;
+    const float playerHeight = PlayerSettings::kBotwLinkHeight;
     if (!std::isfinite(gait.groundSpeed) || gait.groundSpeed <= 0.0f) {
         constexpr float kFallbackStrideHeightRatio = 1.3f;
         gait.groundSpeed = playerHeight * kFallbackStrideHeightRatio /

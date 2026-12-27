@@ -56,7 +56,7 @@ Renderer::Renderer(
     };
     gpu_.initialize(window);
     if (mode_ == Mode::Scene) loadResourceSettings();
-    createMeshData();
+    initializeEmptyScene();
     if (mode_ == Mode::Scene) {
         discoverModelResources();
         discoverSceneResources();
@@ -64,7 +64,7 @@ Renderer::Renderer(
         ambientLightColor_ = glm::vec3(0.45f, 0.47f, 0.48f);
     }
     createVertexBuffer();
-    gpu_.commitMesh(document_.mesh.indices);
+    gpu_.commitMesh(session_.document_.mesh.indices);
     gpu_.createParticleBuffer(static_cast<std::size_t>(ParticleSystem::kMaximumSupportedParticles) *
         ParticleSystem::kVerticesPerParticle * kMaximumParticleSystems + kMoveMarkerVertexCount);
     gpu_.createBoundingBoxBuffers(sizeof(boundingBoxVertices_));

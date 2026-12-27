@@ -9,6 +9,7 @@
 #include <glm/glm.hpp>
 
 #include "vulkcore/Geometry/Vertex.hpp"
+#include "vulkcore/Gameplay/PlayerSettings.hpp"
 
 #include "vulkcore/Platform/WindowInput.hpp"
 
@@ -29,10 +30,6 @@ CapsuleMeshData createCapsuleMesh(
 class TerrainScene;
 class PhysicsWorld;
 
-enum class PlayerSkill : std::uint8_t { Q, W, E, R, None };
-inline constexpr std::string_view kPlayerSkillKeys = "QWER";
-inline constexpr auto kPlayerSkillCount = static_cast<std::size_t>(PlayerSkill::None);
-
 struct PlayerCameraView {
     glm::vec3 position;
     glm::vec3 target;
@@ -40,16 +37,6 @@ struct PlayerCameraView {
 
 class PlayerController {
 public:
-    static constexpr float kBotwLinkHeight = 1.58f;
-    static constexpr float kBotwLinkRadius = 0.27f;
-    static constexpr float kDefaultCameraFollowDistance = 2.0f;
-    static constexpr float kMinCameraFollowDistance = 0.75f;
-    static constexpr float kMaxCameraFollowDistance = 20.0f;
-    static constexpr float kMinCameraHeight = 0.5f;
-    static constexpr float kMaxCameraHeight = 20.0f;
-    static constexpr float kDefaultMoveSpeedMultiplier = 1.0f;
-    static constexpr float kMinMoveSpeedMultiplier = 0.1f;
-    static constexpr float kMaxMoveSpeedMultiplier = 5.0f;
     static constexpr float kDashDurationSeconds = 0.25f;
     static constexpr float kDashDistance = 4.0f;
 
@@ -152,7 +139,7 @@ private:
     float runAnimationTimeSeconds_ = 0.0f;
     float runCycleDurationSeconds_ = 0.0f;
     float runGroundSpeed_ = 0.0f;
-    float moveSpeedMultiplier_ = kDefaultMoveSpeedMultiplier;
+    float moveSpeedMultiplier_ = PlayerSettings::kDefaultMoveSpeedMultiplier;
     float attackAnimationTimeSeconds_ = 0.0f;
     static constexpr std::array<float, kPlayerSkillCount> kDefaultSkillAnimationSeconds{0.72f, 0.6f, 1.05f, 0.85f};
     std::array<float, kPlayerSkillCount> skillAnimationSeconds_ = kDefaultSkillAnimationSeconds;

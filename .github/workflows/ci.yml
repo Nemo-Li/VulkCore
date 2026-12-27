@@ -1,0 +1,41 @@
+name: Engine checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [debug, release]
+    env:
+      CL: /MP2
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          $sdk = "$env:RUNNER_TEMP\VulkanSDK"
+          $installer = "$env:RUNNER_TEMP\vulkan_sdk.exe"
+          Invoke-WebRequest https://sdk.lunarg.com/sdk/download/1.4.321.1/windows/vulkan_sdk.exe -OutFile $installer
+          if ((Get-AuthenticodeSignature $installer).Status -ne 'Valid') { throw 'Invalid SDK signature' }
+          $process = Start-Process -FilePath $installer -WindowStyle Hidden -Wait -PassThru -ArgumentList @(
+            '--root', $sdk, '--accept-licenses', '--default-answer', '--confirm-command', 'install', 'copy_only=1')
+          if ($process.ExitCode -ne 0 -or !(Test-Path "$sdk\Bin\glslc.exe")) { throw 'SDK install failed' }
+          "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
+          "$sdk\Bin" >> $env:GITHUB_PATH
+      - run: cmake --preset windows
+      - run: cmake --build --preset windows-$env:MODE --parallel 4
+      - run: ctest --preset windows-$env:MODE --output-on-failure --no-tests=error
+      - name: Compile regression drivers and player without desktop editor
+        run: cmake --build --preset windows-$env:MODE --parallel 4 --target vulkcore_editor_runtime_smoke vulkcore_scene_runtime_smoke vulkcore_renderer_baseline vulkcore_player_smoke
+      - run: node scripts/check-boundaries.mjs $env:MODE
+      - run: ./scripts/check-incremental.ps1 -Configuration $env:MODE

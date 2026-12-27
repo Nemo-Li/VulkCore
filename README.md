@@ -24,6 +24,7 @@
 - [能力差距、问题分析与演进路线](docs/03-gap-analysis-and-roadmap.md)
 - [高扩展性引擎架构设计方案](docs/04-scalable-engine-architecture.md)
 - [C++20 引擎重构实施方案：拆分 Renderer 与模块解耦](docs/13-renderer-refactoring.md)
+- [P7 模块依赖图、CI 检查与回归性能](docs/20-module-boundaries-p7.md)
 - [敌人行为编辑与巡逻](docs/10-enemy-behavior.md)
 
 ## 项目结构
@@ -32,7 +33,13 @@
 include/vulkcore/       对外头文件和模块接口
   Core/                  构建配置和通用配置
   Physics/               PhysX 后端隔离与物理世界接口
-  Renderer/              Vulkan 上下文、交换链、buffer、渲染器
+  Scene/                 文档、场景读写与引用规则
+  Simulation/            节点变换、巡逻、重力与动画
+  Session/               场景状态与编辑命令
+  Editor/                桌面面板、资源管理和选择状态
+  Runtime/               帧调度
+  Render/                渲染提取和帧数据协议
+  Renderer/              运行时宿主与 Vulkan 后端
   Utils/                 文件读取和 Assimp 模型加载
 src/                    C++ 实现
   Application.cpp        应用生命周期和 GLFW 窗口

@@ -23,7 +23,8 @@ try {
         }
         foreach ($file in 'src/Scene/SceneReader.cpp','src/Scene/SceneWriter.cpp',
                            'src/Scene/SceneDocument.cpp','src/Scene/SceneReferences.cpp',
-                           'include/vulkcore/Scene/SceneSerializer.hpp',
+                           'include/vulkcore/Scene/SceneSerializer.hpp','include/vulkcore/Gameplay/PlayerSettings.hpp',
+                           'src/Renderer/Vulkan/MaterialBindings.cpp','src/Renderer/ParticleSystem.cpp',
                            'src/Simulation/TransformSystem.cpp','src/Simulation/AnimationSystem.cpp',
                            'include/vulkcore/Simulation/SimulationWorld.hpp','src/Session/SceneSession.cpp',
                            'include/vulkcore/Render/FramePlan.hpp','include/vulkcore/Renderer/Vulkan/SubmissionTracker.hpp',

@@ -3,6 +3,31 @@
 
 namespace VulkCore {
 
+
+const FrameMetrics& FrameScheduler::enableMetrics() {
+    if (metrics) return *metrics;
+    const auto physical = context_->physicalDevice();
+    const auto family = context_->findQueueFamilies(physical).graphicsFamily.value();
+    uint32_t count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, nullptr);
+    std::vector<VkQueueFamilyProperties> families(count);
+    vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, families.data());
+    const auto bits = families.at(family).timestampValidBits;
+    if (bits) {
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(physical, &properties);
+        tickMs = properties.limits.timestampPeriod / 1e6;
+        timestampMask = UINT64_MAX >> (64 - bits);
+        VkQueryPoolCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        info.queryCount = 2 * kMaxFramesInFlight;
+        if (vkCreateQueryPool(context_->device(), &info, nullptr, &timestamps) != VK_SUCCESS)
+            throw std::runtime_error("Cannot allocate timestamp queries");
+    }
+    return metrics.emplace();
+}
+
 void FrameScheduler::createCommandBuffers() {
     commandBuffers_.resize(kMaxFramesInFlight);
 
@@ -55,6 +80,8 @@ void FrameScheduler::recreatePresentSemaphores() {
 }
 
 void FrameScheduler::releaseSync() {
+    vkDestroyQueryPool(context_->device(), timestamps, nullptr);
+    timestamps = VK_NULL_HANDLE;
     for (size_t i = 0; i < imageAvailableSemaphores_.size(); ++i) {
         vkDestroySemaphore(context_->device(), imageAvailableSemaphores_[i], nullptr);
         vkDestroyFence(context_->device(), inFlightFences_[i], nullptr);
@@ -76,6 +103,15 @@ std::optional<PresentStatus> FrameScheduler::acquire(FrameTicket& ticket) {
     }
 
     submissions.signaled(currentFrame_);
+    // The slot fence guarantees completion. Do not wait on the GPU again.
+    if (recorded[currentFrame_]) {
+        std::uint64_t values[2]{};
+        if (vkGetQueryPoolResults(context_->device(), timestamps, 2 * currentFrame_, 2,
+                sizeof(values), values, sizeof(values[0]), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
+            throw std::runtime_error("Frame timestamps unavailable after fence");
+        metrics->gpuMs = static_cast<double>((values[1] - values[0]) & timestampMask) * tickMs;
+        recorded[currentFrame_] = false;
+    }
     const VkResult acquireResult = vkAcquireNextImageKHR(
         context_->device(),
         swapChain_->handle(),

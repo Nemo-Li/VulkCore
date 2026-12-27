@@ -99,7 +99,7 @@ void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, 
         }
         const auto preview = resources / model.filename();
         fs::copy_file(model, preview);
-        renderer.initializeResourceBrowser(resources);
+        renderer.desktopEditor().initializeResourceBrowser(resources);
         auto& editor = renderer.desktopEditor();
         const auto& session = editor.scene();
         const auto frame = [&] {
@@ -122,7 +122,7 @@ void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, 
         check(!editor.resourcePreviewVisible(), "Stale resource preview");
         editor.activateTool(Tool::SelectTransform);
         frame();
-        renderer.queueEditorDrop({mesh}, 110, 590); // Resource files child at 1280 x 720.
+        renderer.desktopEditor().queueEditorDrop({mesh}, 110, 590); // Resource files child at 1280 x 720.
         frame();
         const auto imported = resources / mesh.filename();
         check(fs::exists(imported) && fs::exists(mesh) && !session.dirty(), "Resource browser import");
@@ -148,7 +148,7 @@ void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, 
         const auto area = editor.viewport();
         const double x = (area.x + area.z) * 0.5;
         const double y = area.y * 0.25 + area.w * 0.75;
-        renderer.queueEditorDrop({model}, x, y);
+        renderer.desktopEditor().queueEditorDrop({model}, x, y);
         frame(); // Resolve the drop against the current terrain camera.
         frame(); // Import before recording the next frame.
         check(session.placements().size() == 1 && !session.placements().front().layout.instances.empty(),

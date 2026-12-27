@@ -1,6 +1,6 @@
 # VulkCore C++20 引擎重构实施方案
 
-**基线为 `9f7659b`，P0 至 P5 和 P6 的 Vulkan 后端拆分已实施，P7 为提案。** [P0 与 P1 验证记录](14-renderer-p0-p1.md)、[P2 场景读写与导出验证](15-scene-io-p2.md)、[P3 场景模拟与蒙皮回归](16-simulation-p3.md)、[P4 场景会话与桌面编辑器](17-session-editor-p4.md)、[P5 帧调度与渲染提取](18-frame-protocol-p5.md) 和 [P6 Vulkan 后端](19-vulkan-backend-p6.md) 提供复跑命令和测试范围。保留 C++20、Vulkan、GLM、PhysX、ImGui、现有文件格式和三个运行入口。[长期架构](04-scalable-engine-architecture.md) 中的完整 ECS、多后端 RHI、自动 Render Graph 和插件系统暂缓，待下面的边界经实际功能验证后再决定。
+**基线为 `9f7659b`，P0 至 P7 已实施。** [P0 与 P1 验证记录](14-renderer-p0-p1.md)、[P2 场景读写与导出验证](15-scene-io-p2.md)、[P3 场景模拟与蒙皮回归](16-simulation-p3.md)、[P4 场景会话与桌面编辑器](17-session-editor-p4.md)、[P5 帧调度与渲染提取](18-frame-protocol-p5.md)、[P6 Vulkan 后端](19-vulkan-backend-p6.md) 和 [P7 模块边界与性能记录](20-module-boundaries-p7.md) 提供复跑命令和测试范围。保留 C++20、Vulkan、GLM、PhysX、ImGui、现有文件格式和三个运行入口。[长期架构](04-scalable-engine-architecture.md) 中的完整 ECS、多后端 RHI、自动 Render Graph 和插件系统暂缓，待下面的边界经实际功能验证后再决定。
 
 **完成标准**：改敌人巡逻无需编译 Vulkan 实现，新增编辑器面板无需修改渲染器，替换交换链无需访问场景加载器内部状态。能用无窗口测试从文件生成一帧的 CPU 数据，也能跳过游戏逻辑，给渲染器提交一个合成场景。
 
@@ -11,43 +11,45 @@
 | 入口 | 当前交叉写入 | 造成的约束 |
 |---|---|---|
 | [构造与析构](../src/Renderer/Renderer.cpp) | 同时创建物理世界、交换链、场景、GPU 资源、ImGui，并注册窗口指针 | 即使只验证场景逻辑也很难单独构造对象 |
-| [drawFrame](../src/Renderer/RendererFrame.cpp#L1340) | 文件删除、导入、场景确认、玩家更新、编辑器、骨骼、GPU 提交与截图 | 改一个面板可能改变模拟或提交时序 |
-| [loadSceneSteps](../src/Renderer/RendererScene.cpp#L1294) | 解析、后台准备、清空旧场景、分段上传、更新编辑器状态 | 进入应用阶段后失败可能清空场景。调整清理顺序涉及在途帧 |
-| [updateSceneNodeTransforms](../src/Renderer/RendererSceneGraph.cpp#L1325) | 遍历树期间处理选中、脏标记、巡逻、重力和动画，蒙皮回调直接上传顶点 | 测试一次巡逻需要绕开编辑器和 GPU |
+| [drawFrame](../src/Renderer/RendererFrameAdapter.cpp) | 文件删除、导入、场景确认、玩家更新、编辑器、骨骼、GPU 提交与截图 | 改一个面板可能改变模拟或提交时序 |
+| [loadSceneSteps](../src/Renderer/RendererScene.cpp) | 解析、后台准备、清空旧场景、分段上传、更新编辑器状态 | 进入应用阶段后失败可能清空场景。调整清理顺序涉及在途帧 |
+| [updateSceneNodeTransforms](../src/Renderer/RendererSceneGraph.cpp) | 遍历树期间处理选中、脏标记、巡逻、重力和动画，蒙皮回调直接上传顶点 | 测试一次巡逻需要绕开编辑器和 GPU |
 
-第一条依赖链很小，却影响整个项目。`Player.hpp`、`Terrain.hpp` 和 `Mesh.hpp` 都包含 [Renderer/Vertex.hpp](../include/vulkcore/Renderer/Vertex.hpp)，后者把顶点数据与 Vulkan 输入描述放在一起。先从这里建立一条可由编译器验证的边界。
+基线中三个 CPU 头经旧的 Renderer/Vertex.hpp 引入 Vulkan。P7 已移除转发头，调用方直接使用 [Geometry/Vertex.hpp](../include/vulkcore/Geometry/Vertex.hpp) 和 [Vulkan/VertexLayout.hpp](../include/vulkcore/Renderer/Vulkan/VertexLayout.hpp)。
 
-## 2. 目标模块与构建依赖
+## 2. P7 实际模块与构建依赖
 
-下图箭头表示编译依赖。各平台在最外层组装对象。下层只接收参数，不查找全局引擎实例。
+箭头从使用方指向依赖。图中 `Host` 代表共用宿主源码的构建结果。桌面运行时还会组装 Editor 和 Export。虚线表示编译时注入的对象库或运行时回调。
 
 ```mermaid
 flowchart TD
-    Desktop[Desktop / Viewer] --> Host[FrameCoordinator]
-    OHOS[OHOS Host] --> Host
-    Desktop --> Editor
-    Desktop --> Export
-    Editor --> API[Session API / Commands]
-    Host --> API
-    Host --> Session[SceneSession]
-    Host --> Extract[RenderExtract]
-    Host --> GPU[VulkanRenderer]
-    Session --> IO[SceneIO]
-    Session --> Sim[Simulation]
-    Session --> Assets[AssetIO]
-    Sim --> Physics[PhysicsWorld]
-    Sim --> Data[SceneData / Geometry]
-    IO --> Data
-    Assets --> Data
+    Desktop[桌面应用 / Viewer] --> DesktopRuntime[vulkcore_runtime]
+    DesktopRuntime --> Editor[vulkcore_editor]
+    DesktopRuntime --> Export[vulkcore_export]
+    DesktopRuntime --> Host[Renderer 宿主 / FrameCoordinator]
+    Player[无编辑器播放器 / OHOS] --> Host
+    Editor --> Browser[vulkcore_browser]
+    Editor --> Session[vulkcore_session]
+    Host --> Session
+    Host --> IO[vulkcore_scene_io]
     Export --> IO
-    Extract --> Data
-    Extract --> Packet[RenderData]
-    GPU --> Packet
-    Packet --> Geometry[Geometry]
-    Data --> Geometry
+    IO --> Placement[vulkcore_placement]
+    IO --> Data[vulkcore_scene_data]
+    Session --> Sim[vulkcore_simulation]
+    Sim --> Data
+    Sim --> Physics[vulkcore_physics]
+    Host --> Terrain[vulkcore_terrain]
+    Terrain --> Support[vulkcore_support]
+    Host --> Packet[vulkcore_render_data / RenderExtract / RenderPacket]
+    Host -.-> VK[vulkcore_render_vk]
+    VK --> Packet
+    VK -. overlay .-> UI[宿主 UI 回调]
+    Sample[vulkcore_render_sample] --> VK
+    Sample --> Terrain
+    Sample --> Support
 ```
 
-图中省略底层平台适配和共用库。源码按 `include/vulkcore/<模块>` 与 `src/<模块>` 对齐。先在现有目标内抽函数，边界稳定后再升为下表的 CMake 目标。小型系统保持为库内类。
+[检查规则](../scripts/check-boundaries.mjs)以 Windows 构建产物为准。图中省略了公共值类型、平台适配与第三方依赖。Editor 与 Renderer 宿主仍共享桌面类型，场景导入与 GPU 资源准备仍在宿主协调。后续演进可参考下表的职责目标，表中的 Geometry 仍为头文件，Extract 编入 render_data，模型导入仍由宿主组装。
 
 | 目标或目录 | 唯一写入职责 | 允许依赖及限制 |
 |---|---|---|
@@ -222,9 +224,9 @@ New-Item -ItemType Directory -Force build/regression
 | 桌面与查看器 | game.scene 检查地形、草地、阴影、道路、摆放和水面。solid_to_wireframe.scene 检查过渡。yasuo_high_noon_q3.scene 检查动画和特效。独立查看器拖放模型、切纹理、调整窗口 |
 | OHOS 与 macOS | 导出到新目录并用 Native 工具链构建，真机验证首帧通知、旋转、触控、Surface 重建。macOS 验证文件操作与可选特效编辑器开关 |
 
-**可执行的边界检查建议。** CMake 为每个公共头生成只包含该头的编译单元。CI 读取实际编译依赖与目标链接关系，检测间接引入的禁用模块。为遗留依赖建精确到文件的临时清单，只允许缩小。新增 Renderer 成员若包含文件选择、玩家控制或场景存盘信息，必须移回对应所有者。
+**边界检查。** CMake 为每个公共头生成只包含该头的编译单元。CI 读取实际编译依赖与目标链接关系，检测间接引入的禁用模块。为遗留依赖建精确到文件的临时清单，只允许缩小。新增 Renderer 成员若包含文件选择、玩家控制或场景存盘信息，必须移回对应所有者。
 
-**建议的首轮性能门槛，待 P0 实测校准。** 每个场景预热 120 帧，采样 600 帧，重复三次取各轮 p95 的中位数。分开记录模拟、提取、上传字节、录制、GPU 时间和内存峰值。稳定场景 CPU 或 GPU p95 上升超过 5% 时先定位原因；检查是否全量复制网格、反复建描述符或引入等待。候选加载峰值与稳定状态分开审查。截图先重复采样确定基线噪声，对变化区域做差分并人工核对。要求无新增 Vulkan 验证错误。
+**性能复查门槛。** 每个场景预热 120 帧，采样 600 帧，重复三次取各轮 p95 的中位数。分开记录模拟、提取、上传字节、录制、GPU 时间和内存峰值。稳定场景 CPU 或 GPU p95 上升超过 5% 时先定位原因；检查是否全量复制网格、反复建描述符或引入等待。候选加载峰值与稳定状态分开审查。截图先重复采样确定基线噪声，对变化区域做差分并人工核对。要求无新增 Vulkan 验证错误。
 
 ## 9. 何时再引入更大抽象
 

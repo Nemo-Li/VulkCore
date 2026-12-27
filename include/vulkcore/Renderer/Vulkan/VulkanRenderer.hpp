@@ -41,6 +41,13 @@ struct PreviewResources {
 };
 
 struct FrameScheduler {
+    const FrameMetrics& enableMetrics();
+    std::optional<FrameMetrics> metrics;
+    VkQueryPool timestamps = VK_NULL_HANDLE;
+    double tickMs = 0;
+    std::uint64_t timestampMask = 0;
+    std::array<bool, kMaxFramesInFlight> recorded{};
+
     SubmissionTracker submissions;
     std::unique_ptr<VulkanContext> context_;
     std::unique_ptr<SwapChain> swapChain_;

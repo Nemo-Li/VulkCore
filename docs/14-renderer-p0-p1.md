@@ -4,7 +4,7 @@
 
 ## P1 边界
 
-- [Vertex](../include/vulkcore/Geometry/Vertex.hpp) 与 [ParticleVertex](../include/vulkcore/Geometry/ParticleVertex.hpp) 仅定义 CPU 数据。旧的 `Renderer/Vertex.hpp` 转发到新路径。外部调用原有静态描述函数的代码需要改用 [Vulkan/VertexLayout.hpp](../include/vulkcore/Renderer/Vulkan/VertexLayout.hpp) 中的常量。
+- [Vertex](../include/vulkcore/Geometry/Vertex.hpp) 与 [ParticleVertex](../include/vulkcore/Geometry/ParticleVertex.hpp) 仅定义 CPU 数据。旧的 `Renderer/Vertex.hpp` 曾转发到新路径，P7 已移除此兼容头。外部调用原有静态描述函数的代码需要改用 [Vulkan/VertexLayout.hpp](../include/vulkcore/Renderer/Vulkan/VertexLayout.hpp) 中的常量。
 - 7 个网格输入的偏移依次为 0、12、24、32、48、64、80 字节，步长 96。3 个粒子输入的偏移为 0、12、20 字节，步长 36。[布局检查](../tests/VertexLayoutSmoke.cpp) 同时锁定原来的格式、位置、绑定和输入频率。草地实例仍走独立布局。
 - [WindowInput.hpp](../include/vulkcore/Platform/WindowInput.hpp) 隔离玩家所需的输入声明。CMake 中的 `vulkcore_cpu_headers` 分别编译 7 个独立翻译单元，若包含 Vulkan 或 ImGui 则报错。粒子和地形测试已去掉 Vulkan 链接。整个项目配置仍需 Vulkan SDK。
 

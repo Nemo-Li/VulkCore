@@ -23,6 +23,7 @@ public:
     VkDeviceMemory memory() const;
     VkDeviceSize size() const;
 
+    static VkDeviceSize uploadedBytes() { return uploadedBytes_; }
     void upload(
         const void* data,
         VkDeviceSize dataSize,
@@ -31,6 +32,7 @@ public:
     void download(void* data, VkDeviceSize dataSize) const;
 
 private:
+    static inline thread_local VkDeviceSize uploadedBytes_ = 0;
     VulkanContext& context_;
     VkBuffer buffer_ = VK_NULL_HANDLE;
     VkDeviceMemory memory_ = VK_NULL_HANDLE;

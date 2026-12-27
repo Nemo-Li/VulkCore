@@ -932,22 +932,22 @@ void DesktopEditor::drawGameInspector() {
             const float previous = backend_.playerController_.moveSpeedMultiplier();
             float multiplier = previous;
             if (ImGui::SliderFloat("Move Speed", &multiplier,
-                PlayerController::kMinMoveSpeedMultiplier, PlayerController::kMaxMoveSpeedMultiplier,
+                PlayerSettings::kMinMoveSpeedMultiplier, PlayerSettings::kMaxMoveSpeedMultiplier,
                 "%.2fx", ImGuiSliderFlags_AlwaysClamp)) {
                 backend_.playerController_.setMoveSpeedMultiplier(multiplier);
                 session_.changed(backend_.playerController_.moveSpeedMultiplier() != previous);
             }
             float cameraDistance = backend_.playerController_.cameraFollowDistance().value_or(
-                PlayerController::kDefaultCameraFollowDistance);
+                PlayerSettings::kDefaultCameraFollowDistance);
             if (ImGui::SliderFloat("Camera Distance", &cameraDistance,
-                PlayerController::kMinCameraFollowDistance, PlayerController::kMaxCameraFollowDistance,
+                PlayerSettings::kMinCameraFollowDistance, PlayerSettings::kMaxCameraFollowDistance,
                 "%.2f m", ImGuiSliderFlags_AlwaysClamp)) {
                 backend_.playerController_.setCameraFollowDistance(cameraDistance);
                 session_.changed();
             }
             float cameraHeight = backend_.playerController_.cameraHeight();
             if (ImGui::SliderFloat("Camera Height", &cameraHeight,
-                PlayerController::kMinCameraHeight, PlayerController::kMaxCameraHeight,
+                PlayerSettings::kMinCameraHeight, PlayerSettings::kMaxCameraHeight,
                 "%.2f m", ImGuiSliderFlags_AlwaysClamp)) {
                 backend_.playerController_.setCameraHeight(cameraHeight);
                 session_.changed();

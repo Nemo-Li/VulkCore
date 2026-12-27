@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <chrono>
 #include <utility>
 #include "vulkcore/Render/RenderPacket.hpp"
 
@@ -43,10 +44,20 @@ struct FrameTiming {
     }
 };
 
+struct FrameMetrics {
+    using Clock = std::chrono::steady_clock;
+    static double elapsedMs(Clock::time_point start) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    }
+    double simulationMs{}, extractMs{}, recordMs{};
+    std::uint64_t uploadBytes{};
+    std::optional<double> gpuMs;
+};
+
 class FrameCoordinator {
 public:
     template<class Backend, class Source>
-    PresentStatus run(Backend& backend, Source& source) {
+    PresentStatus run(Backend& backend, Source& source, FrameMetrics* metrics = nullptr) {
         backend.beforeFrame();
         FrameTicket ticket;
         if (auto skip = backend.acquireFrame(ticket)) return *skip;
@@ -59,8 +70,15 @@ public:
             } else {
                 const bool hovered = backend.buildImGuiFrame();
                 const auto timing = source.frameTiming();
+                FrameMetrics::Clock::time_point start;
+                if (metrics) start = FrameMetrics::Clock::now();
                 source.simulateFrame(timing, hovered, storage_);
+                if (metrics) {
+                    metrics->simulationMs = FrameMetrics::elapsedMs(start);
+                    start = FrameMetrics::Clock::now();
+                }
                 packet = source.extractFrame(timing, hovered, storage_);
+                if (metrics) metrics->extractMs = FrameMetrics::elapsedMs(start);
             }
             const auto status = backend.submitFrame(std::move(ticket), packet);
             storage_.clear();

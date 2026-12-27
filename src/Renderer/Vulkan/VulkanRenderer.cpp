@@ -136,7 +136,10 @@ PresentStatus VulkanRenderer::submitFrame(const FrameTicket& ticket, const Rende
     if (vkResetCommandBuffer(frames.commandBuffers_[frames.currentFrame_], 0) != VK_SUCCESS) {
         throw std::runtime_error("failed to reset command buffer!");
     }
+    FrameMetrics::Clock::time_point start;
+    if (frames.metrics) start = FrameMetrics::Clock::now();
     recordCommandBuffer(frames.commandBuffers_[frames.currentFrame_], imageIndex, captureScreenshot, packet, plan);
+    if (frames.metrics) frames.metrics->recordMs = FrameMetrics::elapsedMs(start);
     const auto status = frames.present(ticket);
     if (captureScreenshot) {
         try {

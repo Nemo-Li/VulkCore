@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory)][string] $OutputDirectory,
     [string] $ReferenceDirectory,
     [switch] $Benchmark,
+    [switch] $Stages,
     [switch] $CompareOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -54,6 +55,7 @@ function Compare-Scene([string] $Name, [string] $Reference, [string] $Output) {
 
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
+    if ($Stages) { $Benchmark = $true }
     if ($CompareOnly -and (!$ReferenceDirectory -or $Benchmark)) {
         throw 'CompareOnly requires a reference and cannot run a benchmark'
     }
@@ -78,7 +80,9 @@ try {
         Write-Output "$name $summary"
         if ($ReferenceDirectory) { Compare-Scene $name $reference $out }
         if ($Benchmark) {
-            $process = Start-Process ./build/windows/Release/vulkcore_renderer_baseline.exe -ArgumentList $scene -WindowStyle Hidden -PassThru -RedirectStandardOutput "$out/$name.perf" -RedirectStandardError "$out/$name.perf.err"
+            $arguments = @($scene)
+            if ($Stages) { $arguments += '--stages' }
+            $process = Start-Process ./build/windows/Release/vulkcore_renderer_baseline.exe -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput "$out/$name.perf" -RedirectStandardError "$out/$name.perf.err"
             $peak = 0
             while (!$process.WaitForExit(100)) {
                 $process.Refresh()
@@ -86,7 +90,7 @@ try {
             }
             if ($process.ExitCode -ne 0) { throw "Benchmark failed for $name" }
             "PeakWorkingSetBytes=$peak" | Add-Content "$out/$name.perf"
-            Get-Content "$out/$name.perf" | Where-Object { $_ -match '^(FrameP95Ms|LoadMs|PeakWorkingSetBytes)=' }
+            Get-Content "$out/$name.perf" | Where-Object { $_ -match '^(\w+P95(?:Ms|Bytes)|LoadMs|PeakWorkingSetBytes)=' }
         }
     }
 } finally {

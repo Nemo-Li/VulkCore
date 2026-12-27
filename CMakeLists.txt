@@ -295,7 +295,7 @@ target_include_directories(vulkcore_physics
         ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 target_compile_definitions(vulkcore_physics PRIVATE PX_PHYSX_STATIC_LIB)
-target_link_libraries(vulkcore_physics PUBLIC Vulkan::Headers ${VULKCORE_GLM_TARGET})
+target_link_libraries(vulkcore_physics PUBLIC ${VULKCORE_GLM_TARGET})
 if(TARGET vulkcore_ohos_physx)
     target_link_libraries(vulkcore_physics PRIVATE vulkcore_ohos_physx)
 else()
@@ -339,15 +339,34 @@ set_target_properties(vulkcore_placement PROPERTIES POSITION_INDEPENDENT_CODE ON
 target_include_directories(vulkcore_placement PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(vulkcore_placement PUBLIC ${VULKCORE_GLM_TARGET} PRIVATE yaml-cpp::yaml-cpp)
 
+add_library(vulkcore_scene_data STATIC src/Scene/SceneDocument.cpp src/Terrain/RoadPaint.cpp)
+add_library(vulkcore_support STATIC
+    src/Utils/FileUtils.cpp
+    src/Utils/Screenshot.cpp
+    src/Utils/StbImage.cpp)
+add_library(vulkcore_terrain STATIC
+    src/Terrain/Grass.cpp
+    src/Terrain/RoadLayout.cpp
+    src/Terrain/Terrain.cpp
+    src/Utils/SbfresLoader.cpp)
+foreach(target IN ITEMS vulkcore_scene_data vulkcore_support vulkcore_terrain)
+    target_include_directories(${target} PUBLIC include)
+    set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    if(VULKCORE_OHOS)
+        target_compile_definitions(${target} PUBLIC VULKCORE_OHOS)
+    endif()
+endforeach()
+target_include_directories(vulkcore_support PRIVATE third_party/stb)
+target_link_libraries(vulkcore_scene_data PUBLIC ${VULKCORE_GLM_TARGET})
+target_link_libraries(vulkcore_terrain PUBLIC ${VULKCORE_GLM_TARGET} PRIVATE vulkcore_support yaml-cpp::yaml-cpp)
+
 add_library(vulkcore_scene_io STATIC
-    src/Scene/SceneDocument.cpp
     src/Scene/SceneReader.cpp
     src/Scene/SceneReferences.cpp
     src/Scene/SceneWriter.cpp
-    src/Terrain/RoadPaint.cpp
 )
 target_include_directories(vulkcore_scene_io PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(vulkcore_scene_io PUBLIC ${VULKCORE_GLM_TARGET} PRIVATE vulkcore_placement)
+target_link_libraries(vulkcore_scene_io PUBLIC vulkcore_scene_data PRIVATE vulkcore_placement)
 if(VULKCORE_OHOS)
     target_compile_definitions(vulkcore_scene_io PUBLIC VULKCORE_OHOS)
 endif()
@@ -356,10 +375,11 @@ if(MSVC)
 endif()
 
 add_library(vulkcore_simulation STATIC
+    src/Renderer/ParticleSystem.cpp
     src/Simulation/TransformSystem.cpp
     src/Simulation/AnimationSystem.cpp
 )
-target_link_libraries(vulkcore_simulation PUBLIC vulkcore_scene_io PRIVATE vulkcore_physics)
+target_link_libraries(vulkcore_simulation PUBLIC vulkcore_scene_data PRIVATE vulkcore_physics)
 if(MSVC)
     target_compile_options(vulkcore_simulation PRIVATE /W4 /permissive- /utf-8)
 endif()
@@ -405,7 +425,6 @@ endif()
 
 set(VULKCORE_RUNTIME_SOURCES
     $<TARGET_OBJECTS:vulkcore_render_vk>
-    src/Renderer/ParticleSystem.cpp
     src/Renderer/Renderer.cpp
     src/Platform/WindowBindings.cpp
     src/Renderer/RendererFrameAdapter.cpp
@@ -422,14 +441,7 @@ set(VULKCORE_RUNTIME_SOURCES
     src/Renderer/RendererSunShadows.cpp
     src/Renderer/RendererUI.cpp
     src/Gameplay/Player.cpp
-    src/Terrain/Grass.cpp
-    src/Terrain/RoadLayout.cpp
-    src/Terrain/Terrain.cpp
-    src/Utils/FileUtils.cpp
     src/Utils/ModelLoader.cpp
-    src/Utils/SbfresLoader.cpp
-    src/Utils/Screenshot.cpp
-    src/Utils/StbImage.cpp
 )
 
 if(VULKCORE_OHOS)
@@ -456,7 +468,7 @@ else()
     set(VULKCORE_RUNTIME_TARGET vulkcore_runtime)
     add_library(vulkcore_browser STATIC src/Editor/BrowserModel.cpp)
     target_include_directories(vulkcore_browser PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-    add_library(vulkcore_runtime STATIC ${VULKCORE_RUNTIME_SOURCES} src/Platform/DesktopWindow.cpp)
+    add_library(vulkcore_runtime STATIC ${VULKCORE_RUNTIME_SOURCES} src/Platform/DesktopWindow.cpp src/Platform/DesktopImGui.cpp)
     add_library(vulkcore_editor OBJECT
         src/Editor/GameEditor.cpp
         src/Editor/ShaderEditor.cpp
@@ -465,7 +477,6 @@ else()
         src/Editor/RoadEditor.cpp
         src/Editor/PlacementEditor.cpp
         src/Editor/InspectorControls.cpp
-        src/Editor/EditorAdapter.cpp
         src/Renderer/RendererResourcePreview.cpp)
     target_link_libraries(vulkcore_editor PRIVATE vulkcore_session vulkcore_browser Vulkan::Vulkan
         vulkcore_imgui ${VULKCORE_GLFW_TARGET} ${VULKCORE_ASSIMP_TARGET} vulkcore_physics)
@@ -565,6 +576,7 @@ target_link_libraries(${VULKCORE_RUNTIME_TARGET}
         ${VULKCORE_GLFW_TARGET}
         ${VULKCORE_GLM_TARGET}
     PRIVATE
+        vulkcore_scene_io vulkcore_terrain vulkcore_support
         ${VULKCORE_ASSIMP_TARGET}
         yaml-cpp::yaml-cpp
         vulkcore_placement
@@ -572,7 +584,7 @@ target_link_libraries(${VULKCORE_RUNTIME_TARGET}
         vulkcore_physics
 )
 
-set(VULKCORE_BUILD_TARGETS ${VULKCORE_RUNTIME_TARGET} vulkcore_session vulkcore_render_vk)
+set(VULKCORE_BUILD_TARGETS ${VULKCORE_RUNTIME_TARGET} vulkcore_session vulkcore_render_vk vulkcore_scene_data vulkcore_support vulkcore_terrain)
 if(NOT VULKCORE_OHOS)
     list(APPEND VULKCORE_BUILD_TARGETS VulkCore sbfres_viewer vulkcore_editor vulkcore_browser)
 endif()
@@ -595,11 +607,11 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     # Requires a real Vulkan surface. Keep it out of unattended CTest runs.
     # Compile the same source set as the mobile player using a desktop test surface.
     add_library(vulkcore_player_runtime STATIC EXCLUDE_FROM_ALL
-        ${VULKCORE_RUNTIME_SOURCES} src/Platform/DesktopWindow.cpp)
+        ${VULKCORE_RUNTIME_SOURCES} src/Platform/DesktopWindow.cpp src/Platform/DesktopImGui.cpp)
     target_include_directories(vulkcore_player_runtime PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb)
     target_link_libraries(vulkcore_player_runtime
         PUBLIC vulkcore_session vulkcore_render_data Vulkan::Vulkan ${VULKCORE_GLFW_TARGET}
-        PRIVATE ${VULKCORE_ASSIMP_TARGET} yaml-cpp::yaml-cpp vulkcore_placement vulkcore_imgui vulkcore_physics Threads::Threads)
+        PRIVATE vulkcore_scene_io vulkcore_terrain vulkcore_support ${VULKCORE_ASSIMP_TARGET} yaml-cpp::yaml-cpp vulkcore_placement vulkcore_imgui vulkcore_physics Threads::Threads)
     target_compile_definitions(vulkcore_player_runtime PUBLIC ${VULKCORE_RUNTIME_PATHS})
     if(MSVC)
         target_compile_options(vulkcore_player_runtime PRIVATE /utf-8 /permissive-)
@@ -612,6 +624,10 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     target_link_libraries(vulkcore_renderer_baseline PRIVATE vulkcore_runtime)
     add_executable(vulkcore_scene_runtime_smoke EXCLUDE_FROM_ALL tests/SceneRuntimeSmoke.cpp)
     target_link_libraries(vulkcore_scene_runtime_smoke PRIVATE vulkcore_runtime)
+    add_executable(vulkcore_render_sample src/Tools/RenderSample.cpp src/Platform/DesktopWindow.cpp)
+    target_link_libraries(vulkcore_render_sample PRIVATE vulkcore_render_vk vulkcore_terrain vulkcore_support ${VULKCORE_GLFW_TARGET})
+    add_dependencies(vulkcore_render_sample VulkCoreShaders)
+
     add_executable(vulkcore_frame_protocol tests/FrameProtocol.cpp)
     target_link_libraries(vulkcore_frame_protocol PRIVATE vulkcore_render_data)
     add_test(NAME vulkcore_frame_protocol COMMAND vulkcore_frame_protocol)
@@ -622,7 +638,7 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     add_executable(vulkcore_editor_runtime_smoke EXCLUDE_FROM_ALL tests/EditorRuntimeSmoke.cpp)
     target_link_libraries(vulkcore_editor_runtime_smoke PRIVATE vulkcore_runtime)
     add_executable(vulkcore_simulation_replay tests/SimulationReplay.cpp)
-    target_link_libraries(vulkcore_simulation_replay PRIVATE vulkcore_simulation)
+    target_link_libraries(vulkcore_simulation_replay PRIVATE vulkcore_simulation vulkcore_scene_io)
     add_test(NAME vulkcore_simulation_replay COMMAND vulkcore_simulation_replay)
     add_executable(vulkcore_scene_io_smoke tests/SceneIoSmoke.cpp)
     target_link_libraries(vulkcore_scene_io_smoke PRIVATE vulkcore_scene_io vulkcore_placement)
@@ -632,14 +648,20 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     add_library(vulkcore_cpu_headers OBJECT)
     target_include_directories(vulkcore_cpu_headers PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(vulkcore_cpu_headers PRIVATE ${VULKCORE_GLM_TARGET})
-    foreach(header Geometry/Vertex Geometry/ParticleVertex Gameplay/Player Terrain/Terrain
-                   Renderer/Mesh Renderer/ParticleSystem Platform/WindowInput
-                   Render/RenderPacket Render/RenderExtract Runtime/FrameCoordinator
-                   Render/FramePlan Renderer/Vulkan/SubmissionTracker)
-        set(unit "${CMAKE_CURRENT_BINARY_DIR}/cpu_headers/${header}.cpp")
-        file(GENERATE OUTPUT "${unit}" CONTENT
-            "#include \"vulkcore/${header}.hpp\"\n#if defined(VK_VERSION_1_0) || defined(IMGUI_VERSION)\n#error CPU header includes Vulkan or ImGui\n#endif\n")
-        target_sources(vulkcore_cpu_headers PRIVATE "${unit}")
+    add_library(vulkcore_desktop_headers OBJECT)
+    target_link_libraries(vulkcore_desktop_headers PRIVATE vulkcore_runtime)
+    file(GLOB_RECURSE public_headers CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/include" "include/vulkcore/*.hpp")
+    foreach(header IN LISTS public_headers)
+        set(unit "${CMAKE_CURRENT_BINARY_DIR}/headers/${header}.cpp")
+        file(GENERATE OUTPUT "${unit}" CONTENT "#include \"${header}\"\n")
+        if(header STREQUAL "vulkcore/Platform/OhosWindow.hpp")
+            set_source_files_properties("${unit}" PROPERTIES COMPILE_DEFINITIONS VULKCORE_OHOS)
+        endif()
+        if(header MATCHES "/(Application|Editor/DesktopEditor|Platform/(Window|OhosWindow)|Renderer/(Buffer|Renderer|SurfacePresentation|SwapChain|Texture|VulkanContext|Vulkan/(VertexLayout|VulkanRenderer)))[.]hpp$")
+            target_sources(vulkcore_desktop_headers PRIVATE "${unit}")
+        else()
+            target_sources(vulkcore_cpu_headers PRIVATE "${unit}")
+        endif()
     endforeach()
 
     add_executable(vulkcore_vertex_layout_smoke tests/VertexLayoutSmoke.cpp)
@@ -677,21 +699,15 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
 
     add_executable(vulkcore_particle_smoke
         tests/ParticleSystemSmoke.cpp
-        src/Renderer/ParticleSystem.cpp
     )
     target_include_directories(vulkcore_particle_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_link_libraries(vulkcore_particle_smoke PRIVATE ${VULKCORE_GLM_TARGET})
+    target_link_libraries(vulkcore_particle_smoke PRIVATE vulkcore_simulation)
     add_test(NAME vulkcore_particle_smoke COMMAND vulkcore_particle_smoke)
 
     add_executable(vulkcore_terrain_smoke
         tests/TerrainSmoke.cpp
-        src/Terrain/Grass.cpp
-        src/Terrain/RoadLayout.cpp
-        src/Terrain/Terrain.cpp
-        src/Utils/FileUtils.cpp
-        src/Utils/SbfresLoader.cpp
     )
     target_include_directories(vulkcore_terrain_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_link_libraries(vulkcore_terrain_smoke PRIVATE ${VULKCORE_GLM_TARGET} yaml-cpp::yaml-cpp)
+    target_link_libraries(vulkcore_terrain_smoke PRIVATE vulkcore_terrain)
     add_test(NAME vulkcore_terrain_smoke COMMAND vulkcore_terrain_smoke)
 endif()

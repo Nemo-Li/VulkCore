@@ -10,7 +10,13 @@ namespace VulkCore {
 using namespace renderer_detail;
 
 bool Renderer::drawFrame() {
-    return wasPresented(coordinator_.run(*this, *this));
+    auto& metrics = gpu_.frames.metrics;
+    if (!metrics) return wasPresented(coordinator_.run(*this, *this));
+    const auto start = Buffer::uploadedBytes();
+    *metrics = {};
+    const auto result = coordinator_.run(*this, *this, &*metrics);
+    metrics->uploadBytes = Buffer::uploadedBytes() - start;
+    return wasPresented(result);
 }
 
 void Renderer::beforeFrame() {
@@ -36,9 +42,9 @@ void Renderer::beforeFrame() {
         }
 #endif
         else {
-            const auto before = document_.path;
+            const auto before = session_.document_.path;
             const bool changed = action == SceneChange::Create ? createNewEmptyScene() : loadSceneResource(path);
-            if (changed || document_.path != before) session_.markSaved();
+            if (changed || session_.document_.path != before) session_.markSaved();
         }
     }
 }
@@ -110,7 +116,7 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     updateRoadIndex();
     updateGrassCoverage();
 
-    packet.tornadoBackground = document_.path.filename() == "tornado.scene";
+    packet.tornadoBackground = session_.document_.path.filename() == "tornado.scene";
     packet.transitionEnabled = transitionSettings_.enabled;
     packet.transitionProgress = transitionPlayer_.progress;
     packet.worldEye = cameraPosition_ / modelScale_ + modelCenter_;
@@ -132,8 +138,8 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
         selection && selection->hasBounds) packet.boundingBox = boundingBoxVertices_;
 
     RenderWorldView world;
-    world.parts = document_.mesh.parts;
-    world.materials = document_.mesh.materials;
+    world.parts = session_.document_.mesh.parts;
+    world.materials = session_.document_.mesh.materials;
     world.materialSlots = gpu_.uploads.materialTextures_.size();
     world.visible = [this](auto id) { return isSceneNodeRenderEnabled(id); };
     world.transform = [this](auto id) { return transformForSceneNode(id); };
@@ -174,11 +180,11 @@ void Renderer::logCapture(bool hdr, bool directSdr, bool needsOpaqueSnapshot,
     std::uint32_t postProcessEffect, std::uint32_t materialCount) const {
     std::cout << "Capture path=" << (hdr ? "hdr" : directSdr ? "direct-sdr" : "offscreen-sdr")
               << " snapshot=" << needsOpaqueSnapshot << " post=" << postProcessEffect
-              << " nodes=" << simulation_.transforms.size() << " materials=" << materialCount
+              << " nodes=" << session_.simulation_.transforms.size() << " materials=" << materialCount
               << " warnings=" << sceneResourceWarnings_.size() << '\n';
-    for (const auto& [id, config] : document_.patrols) {
-        const auto state = simulation_.patrolStates.find(id);
-        const auto patrol = state == simulation_.patrolStates.end() ? PatrolState{} : state->second;
+    for (const auto& [id, config] : session_.document_.patrols) {
+        const auto state = session_.simulation_.patrolStates.find(id);
+        const auto patrol = state == session_.simulation_.patrolStates.end() ? PatrolState{} : state->second;
         const auto transform = transformForSceneNode(id);
         std::cout << "Patrol node=" << id << " distance=" << patrol.distance
                   << " returning=" << patrol.returning << " matrix=";

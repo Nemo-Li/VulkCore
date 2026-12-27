@@ -98,7 +98,7 @@ void Renderer::refreshPlacementInstances() {
                 glm::length(glm::vec3(tree.transform[0])));
         }
     }
-    for (const auto& batch : placementBatches_) {
+    for (const auto& batch : session_.placementBatches_) {
         if (!batch.modelIndex) continue;
         const auto& bounds = forestModels_[*batch.modelIndex].bounds;
         const glm::vec3 pivot((bounds.minimum.x + bounds.maximum.x) * 0.5f, bounds.minimum.y,
@@ -127,7 +127,7 @@ void Renderer::loadPlacementLayout(const std::filesystem::path& path) {
             sceneResourceWarnings_.push_back(warning);
             std::cerr << "warning: " << warning << '\n';
         }
-        placementBatches_.push_back({std::move(layout), model});
+        session_.placementBatches_.push_back({std::move(layout), model});
     }
     refreshPlacementInstances();
 }
