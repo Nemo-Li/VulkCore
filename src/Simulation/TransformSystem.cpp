@@ -1,0 +1,239 @@
+#include "vulkcore/Simulation/SimulationWorld.hpp"
+#include "vulkcore/Physics/PhysicsWorld.hpp"
+
+#include <glm/gtc/matrix_transform.hpp>
+#include <cmath>
+
+namespace VulkCore {
+
+glm::mat4 nodeManualTransform(const ModelNode& node, const ModelNode& root,
+    const glm::vec3& modelCenter, float modelScale) {
+    if (!hasNodeTransformSettings(node)) {
+        return glm::mat4(1.0f);
+    }
+
+    const float safeModelScale = std::max(modelScale, std::numeric_limits<float>::epsilon());
+    const glm::mat4 rotation =
+        glm::rotate(
+            glm::mat4(1.0f),
+            glm::radians(node.transformRotationDegrees.z),
+            glm::vec3(0.0f, 0.0f, 1.0f)
+        ) *
+        glm::rotate(
+            glm::mat4(1.0f),
+            glm::radians(node.transformRotationDegrees.y),
+            glm::vec3(0.0f, 1.0f, 0.0f)
+        ) *
+        glm::rotate(
+            glm::mat4(1.0f),
+            glm::radians(node.transformRotationDegrees.x),
+            glm::vec3(1.0f, 0.0f, 0.0f)
+        );
+    const glm::mat4 localTransform =
+        glm::translate(
+            glm::mat4(1.0f),
+            node.transformTranslation / safeModelScale
+        ) *
+        rotation *
+        glm::scale(
+            glm::mat4(1.0f),
+            glm::vec3(std::max(node.transformScaleFactor, kMinimumModelScaleFactor))
+        );
+
+    // The imported geometry has already been flattened into model-root
+    // coordinates. Conjugating the local transform keeps the selected node
+    // as the pivot. The root uses the scene center to retain the previous
+    // whole-model transform behavior.
+    const glm::mat4 pivot = &node == &root
+        ? glm::translate(glm::mat4(1.0f), modelCenter)
+        : node.globalTransform;
+    return pivot * localTransform * glm::inverse(pivot);
+}
+
+bool translateSceneNode(ModelNode& node, const glm::mat4& parentTransform, const glm::vec3& movement) {
+    // Convert normalized scene displacement to the node's authored pivot axes.
+    const glm::mat3 basis(parentTransform * node.globalTransform);
+    if (glm::determinant(basis) == 0.0f) return false;
+    const glm::vec3 position = node.transformTranslation + glm::inverse(basis) * movement;
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) return false;
+    node.transformTranslation = position;
+    return true;
+}
+
+namespace {
+glm::mat4 nodeAnimationTransform(
+    const ModelNode& node,
+    float elapsedSeconds
+) {
+    if (!node.rotationAnimationEnabled) {
+        return glm::mat4(1.0f);
+    }
+
+    const glm::vec3 rotationDegrees = node.rotationAnimationInitialDegrees +
+        node.rotationAnimationSpeedDegrees * elapsedSeconds;
+    const glm::mat4 rotation =
+        glm::rotate(glm::mat4(1.0f), glm::radians(rotationDegrees.z), glm::vec3(0.0f, 0.0f, 1.0f)) *
+        glm::rotate(glm::mat4(1.0f), glm::radians(rotationDegrees.y), glm::vec3(0.0f, 1.0f, 0.0f)) *
+        glm::rotate(glm::mat4(1.0f), glm::radians(rotationDegrees.x), glm::vec3(1.0f, 0.0f, 0.0f));
+
+    // The flattened vertex buffer is in model-root coordinates. Conjugating
+    // the local rotation by the node's global transform makes the selected
+    // node's own coordinate system the animation frame.
+    return node.globalTransform * rotation * glm::inverse(node.globalTransform);
+}
+
+bool updateEnemyPatrol(const EnemyPatrol& config, PatrolState& state, const ModelNode& node,
+    glm::mat4& transform, bool visible, const TransformInput& input
+) {
+    const float deltaSeconds = input.deltaSeconds;
+    const float routeLength = glm::length(config.offset);
+    if (!config.enabled || !visible || input.editing || routeLength < 0.01f) {
+        state.distance = 0.0f;
+        state.waitRemaining = 0.0f;
+        state.animationTime = 0.0f;
+        state.returning = false;
+        state.walking = false;
+        return false;
+    }
+
+    const glm::vec3 center(transform * glm::vec4((node.boundsMinimum + node.boundsMaximum) * 0.5f, 1.0f));
+    const glm::vec2 start(center.x, center.z);
+    const glm::vec2 direction = config.offset / routeLength;
+    const bool wasWalking = state.walking;
+    const bool wasReturning = state.returning;
+    state.walking = false;
+    if (state.waitRemaining > 0.0f) {
+        state.waitRemaining = std::max(0.0f, state.waitRemaining - deltaSeconds);
+    } else {
+        const float end = state.returning ? 0.0f : routeLength;
+        const float stride = config.speed * deltaSeconds;
+        const float next = state.returning ? std::max(end, state.distance - stride)
+            : std::min(end, state.distance + stride);
+        const bool wantsToMove = next != state.distance;
+        if (wantsToMove && (!input.groundHeight || input.groundHeight(start + direction * next))) {
+            state.walking = true;
+            state.distance = next;
+        }
+        if (state.distance == end || (wantsToMove && !state.walking)) {
+            state.returning = !state.returning;
+            state.waitRemaining = config.wait;
+        }
+    }
+    if (state.walking != wasWalking) state.animationTime = 0.0f;
+    state.animationTime += deltaSeconds;
+
+    const glm::vec2 position = start + direction * state.distance;
+    glm::vec3 patrolCenter(position.x, center.y, position.y);
+    if (input.groundHeight) {
+        const auto ground = input.groundHeight(position);
+        if (!ground) {
+            state.walking = false;
+            return false;
+        }
+        const glm::vec3 halfSize = (node.boundsMaximum - node.boundsMinimum) * 0.5f;
+        const glm::vec3 verticalAxis(transform[0].y, transform[1].y, transform[2].y);
+        patrolCenter.y = *ground + glm::dot(glm::abs(verticalAxis), halfSize);
+    }
+    // Finish the current stride facing the endpoint, then turn as the next leg starts.
+    const bool facingReturn = !state.walking && state.waitRemaining > 0.0f ? !state.returning : wasReturning;
+    const glm::vec2 facing = facingReturn ? -direction : direction;
+    const float yaw = std::atan2(facing.x, facing.y) + glm::radians(config.facingOffsetDegrees);
+    transform = glm::translate(glm::mat4(1.0f), patrolCenter) *
+        glm::rotate(glm::mat4(1.0f), yaw, glm::vec3(0.0f, 1.0f, 0.0f)) *
+        glm::translate(glm::mat4(1.0f), -center) * transform;
+    return true;
+}
+
+void updateModelGravity(
+    const TransformInput& input, const ModelNode& root, std::optional<glm::mat4>& lastTransform,
+    ModelNode& node, const glm::mat4& parentTransform, glm::mat4& transform, bool visible, bool patrolControlled
+) {
+    if (!visible) {
+        input.physics->removeGravityBox(node.nodeId);
+        lastTransform.reset();
+        return;
+    }
+
+    const glm::vec3 center(transform * glm::vec4((node.boundsMinimum + node.boundsMaximum) * 0.5f, 1.0f));
+    if (patrolControlled || !lastTransform || *lastTransform != transform) {
+        const glm::vec3 halfSize = (node.boundsMaximum - node.boundsMinimum) * 0.5f;
+        const glm::vec3 halfExtents = glm::max(glm::vec3(0.02f),
+            glm::abs(glm::vec3(transform[0])) * halfSize.x +
+            glm::abs(glm::vec3(transform[1])) * halfSize.y +
+            glm::abs(glm::vec3(transform[2])) * halfSize.z);
+        glm::vec3 bodyCenter = center;
+        // An editor move or resize can place the box under a rising terrain surface.
+        if (const auto ground = input.groundHeight({center.x, center.z});
+            ground && center.y - halfExtents.y < *ground - 0.03f) {
+            bodyCenter.y = *ground + halfExtents.y + 0.02f;
+        }
+        input.physics->placeGravityBox(node.nodeId, bodyCenter, halfExtents, patrolControlled);
+    }
+    if (patrolControlled) {
+        // Restore the editable pose and a dynamic collider when play is paused.
+        lastTransform.reset();
+        return;
+    }
+    if (const auto position = input.physics->gravityBoxRenderCenter(node.nodeId);
+        position && *position != center &&
+        translateSceneNode(node, parentTransform, (*position - center) * input.modelScale)) {
+        transform = parentTransform * nodeManualTransform(node, root, input.modelCenter, input.modelScale);
+    }
+    lastTransform = transform;
+}
+
+} // namespace
+
+bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformInput& input) {
+    bool edited = false;
+    const auto& root = document.mesh.hierarchy;
+    transforms.clear();
+    visibility.clear();
+
+    const auto updateNode = [&](
+                                const auto& self,
+                                ModelNode& node,
+                                const glm::mat4& parentTransform,
+                                bool parentRenderEnabled
+                            ) -> void {
+        glm::mat4 objectTransform = parentTransform;
+        if (node.objectType == SceneObjectType::Player) {
+            objectTransform *= input.playerTransform;
+        }
+        if (input.editMovement != glm::vec3(0.0f) && input.selected == document.reference(node.nodeId)) {
+            edited |= translateSceneNode(node, objectTransform, input.editMovement);
+        }
+        const bool isPreview = node.nodeId == input.previewNode;
+        const bool renderEnabled = parentRenderEnabled && node.renderEnabled &&
+            !document.removed.contains(node.nodeId);
+        glm::mat4 transform = isPreview
+            ? input.previewTransform
+            : objectTransform * nodeManualTransform(node, root, input.modelCenter, input.modelScale);
+        const auto patrol = document.patrols.find(node.nodeId);
+        const bool patrolControlled = patrol != document.patrols.end() &&
+            updateEnemyPatrol(patrol->second, patrolStates[node.nodeId], node, transform, renderEnabled, input);
+        if (input.groundHeight && input.physics) {
+            if (auto body = gravity.find(node.nodeId); body != gravity.end()) {
+                updateModelGravity(input, root, body->second, node, objectTransform, transform, renderEnabled, patrolControlled);
+            }
+        }
+        if (!isPreview && node.rotationAnimationEnabled) {
+            // Parent animation is applied after child-local animation, so
+            // transforms are accumulated in hierarchy order from root to leaf.
+            transform *= nodeAnimationTransform(node, input.elapsedSeconds);
+        }
+        transforms.insert_or_assign(node.nodeId, transform);
+        visibility.insert_or_assign(node.nodeId, renderEnabled);
+        for (ModelNode& child : node.children) {
+            self(self, child, transform, renderEnabled);
+        }
+    };
+
+    updateNode(updateNode, document.mesh.hierarchy, glm::mat4(1.0f), true);
+    for (ModelNode& node : document.mesh.additionalNodes) {
+        updateNode(updateNode, node, glm::mat4(1.0f), true);
+    }
+    return edited;
+}
+
+} // namespace VulkCore

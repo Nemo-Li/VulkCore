@@ -199,10 +199,11 @@ void Renderer::processSceneModelDrop() {
         auto assetName = utf8(path.stem());
         std::transform(assetName.begin(), assetName.end(), assetName.begin(),
             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (assetName.starts_with("enemy_")) enemyPatrols_.try_emplace(node->nodeId);
-        modelGravity_.try_emplace(node->nodeId);
+        if (assetName.starts_with("enemy_")) document_.patrols.try_emplace(node->nodeId);
+        simulation_.gravity.try_emplace(node->nodeId);
         if (terrainScene_) {
-            const glm::mat4 parentTransform = nodeManualTransform(document_.mesh.hierarchy);
+            const glm::mat4 parentTransform = nodeManualTransform(document_.mesh.hierarchy,
+                document_.mesh.hierarchy, modelCenter_, modelScale_);
             const glm::vec3 halfSize = (node->boundsMaximum - node->boundsMinimum) * 0.5f;
             const glm::vec3 halfExtents = glm::abs(glm::vec3(parentTransform[0])) * halfSize.x +
                 glm::abs(glm::vec3(parentTransform[1])) * halfSize.y +

@@ -240,8 +240,7 @@ void Renderer::initializeEmptyScene() {
     if (physicsWorld_) {
         physicsWorld_->clear();
     }
-    modelGravity_.clear();
-    enemyPatrols_.clear();
+    simulation_ = {};
     terrainScene_.reset();
     grassCoverage_ = {};
     ++grassRevision_;
@@ -273,10 +272,7 @@ void Renderer::initializeEmptyScene() {
     playerModelResourcePath_.clear();
     playerModelAutoScale_ = 1.0f;
     playerModelGroundOffset_ = 0.0f;
-    playerRunAnimationClipIndex_.reset();
-    playerDashAnimationClipIndex_.reset();
     clearPlayerAfterimages();
-    playerSkillAnimationClips_.fill(std::nullopt);
     playerSkillEffects_.fill(std::nullopt);
     MaterialData defaultMaterial;
     defaultMaterial.name = "DefaultMaterial";
@@ -676,7 +672,7 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetai
 
 void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) {
     if (!terrainScene_ || !playerController_.active()) {
-        if (terrainScene_ && !modelGravity_.empty()) physicsWorld_->simulate(deltaSeconds);
+        if (terrainScene_ && !simulation_.gravity.empty()) physicsWorld_->simulate(deltaSeconds);
         return;
     }
     postProcessSplitView_ = false;
@@ -822,8 +818,8 @@ void Renderer::clearSceneData(bool rebuildResources) {
     postProcessParameter_ = 0.5f;
     postProcessSplitPosition_ = 0.5f;
     document_.removed.clear();
-    sceneNodeTransforms_.clear();
-    sceneNodeRenderEnabled_.clear();
+    simulation_.transforms.clear();
+    simulation_.visibility.clear();
     particleSystems_.clear();
     realtimeEffects_.clear();
     particleDrawRanges_.clear();
@@ -1737,11 +1733,11 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     for (const auto& resource : document_.models) {
         if (!resource.playerModel && std::find(source.gravityNodeIds.begin(), source.gravityNodeIds.end(),
             resource.rootNodeId) != source.gravityNodeIds.end()) {
-            modelGravity_.try_emplace(resource.rootNodeId);
+            simulation_.gravity.try_emplace(resource.rootNodeId);
         }
         if (!resource.playerModel) {
             if (auto patrol = source.savedPatrols.find(resource.rootNodeId); patrol != source.savedPatrols.end()) {
-                enemyPatrols_.emplace(resource.rootNodeId, std::move(patrol->second));
+                document_.patrols.emplace(resource.rootNodeId, std::move(patrol->second));
             }
         }
         const auto saved = source.savedAnimations.find(resource.rootNodeId);
@@ -2194,8 +2190,8 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
     resources.playerCameraHeight = playerController_.configuredCameraHeight();
     resources.forestPatch = forestPatch_;
     resources.forestSpecies = forestSpecies_;
-    resources.savedPatrols = enemyPatrols_;
-    for (const auto& entry : modelGravity_) resources.gravityNodeIds.push_back(entry.first);
+    resources.savedPatrols = document_.patrols;
+    for (const auto& entry : simulation_.gravity) resources.gravityNodeIds.push_back(entry.first);
     for (const auto& batch : placementBatches_) snapshot.placements.push_back(batch.layout);
     if (terrainScene_) {
         snapshot.hasTerrain = true;
@@ -2395,8 +2391,9 @@ bool Renderer::removeSceneNodeById(std::uint32_t nodeId) {
 
     for (const std::uint32_t removedNodeId : removedNodeIds) {
         document_.removed.insert(removedNodeId);
-        if (modelGravity_.erase(removedNodeId)) physicsWorld_->removeGravityBox(removedNodeId);
-        enemyPatrols_.erase(removedNodeId);
+        if (simulation_.gravity.erase(removedNodeId)) physicsWorld_->removeGravityBox(removedNodeId);
+        document_.patrols.erase(removedNodeId);
+        simulation_.patrolStates.erase(removedNodeId);
         particleSystems_.erase(removedNodeId);
         realtimeEffects_.erase(removedNodeId);
         for (auto& skill : playerSkillEffects_) {
@@ -2415,8 +2412,8 @@ bool Renderer::removeSceneNodeById(std::uint32_t nodeId) {
             }
             particleDescriptorSets_.erase(descriptorIt);
         }
-        sceneNodeTransforms_.erase(removedNodeId);
-        sceneNodeRenderEnabled_.erase(removedNodeId);
+        simulation_.transforms.erase(removedNodeId);
+        simulation_.visibility.erase(removedNodeId);
     }
     if (removesRealtimeEffect && hdrComposition_ &&
         ((hdrComposition_->effectPostPass() && !hasRealtimePostEffects()) ||

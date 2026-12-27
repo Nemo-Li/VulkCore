@@ -1097,9 +1097,11 @@ void Renderer::recordCommandBuffer(
     if (!fixedFrameOutput_.empty()) {
         std::cout << "Capture path=" << (hdr ? "hdr" : directSdr ? "direct-sdr" : "offscreen-sdr")
                   << " snapshot=" << needsOpaqueSnapshot << " post=" << postProcessEffect
-                  << " nodes=" << sceneNodeTransforms_.size() << " materials=" << materialCount
+                  << " nodes=" << simulation_.transforms.size() << " materials=" << materialCount
                   << " warnings=" << sceneResourceWarnings_.size() << '\n';
-        for (const auto& [id, patrol] : enemyPatrols_) {
+        for (const auto& [id, config] : document_.patrols) {
+            const auto state = simulation_.patrolStates.find(id);
+            const auto patrol = state == simulation_.patrolStates.end() ? PatrolState{} : state->second;
             const auto transform = transformForSceneNode(id);
             std::cout << "Patrol node=" << id << " distance=" << patrol.distance
                       << " returning=" << patrol.returning << " matrix=";
@@ -1517,11 +1519,11 @@ bool Renderer::drawFrame() {
         updatePlayerAfterimages(particleDeltaSeconds);
 #ifndef VULKCORE_OHOS
         if (resourcePreview_.draw) {
-            updateSkeletalMesh(resourcePreview_.mesh, particleDeltaSeconds, kMaxFramesInFlight,
-                [this](std::size_t start, std::size_t count) {
-                    resourcePreview_.vertices[currentFrame_]->upload(resourcePreview_.mesh.vertices.data() + start,
-                        sizeof(Vertex) * count, sizeof(Vertex) * start);
-                });
+            for (const auto& [start, count] : updateSkeletalMesh(
+                resourcePreview_.mesh, particleDeltaSeconds, kMaxFramesInFlight)) {
+                resourcePreview_.vertices[currentFrame_]->upload(resourcePreview_.mesh.vertices.data() + start,
+                    sizeof(Vertex) * count, sizeof(Vertex) * start);
+            }
         }
 #endif
         lastFrameElapsedSeconds_ = elapsedSeconds;

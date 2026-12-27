@@ -19,11 +19,6 @@ struct EnemyPatrol {
     float wait = 0.8f;
     float facingOffsetDegrees = 0.0f;
     std::string walkClip, idleClip; // Empty selects an imported default.
-    float distance = 0.0f;
-    float waitRemaining = 0.0f;
-    float animationTime = 0.0f;
-    bool returning = false;
-    bool walking = false;
 };
 
 struct ForestPatch {

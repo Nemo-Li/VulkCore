@@ -20,7 +20,7 @@
 #include <vulkan/vulkan.h>
 
 #include "vulkcore/Scene/SceneDocument.hpp"
-#include "vulkcore/Scene/SceneTypes.hpp"
+#include "vulkcore/Simulation/SimulationWorld.hpp"
 #include "vulkcore/Core/Config.hpp"
 #include "vulkcore/Gameplay/Player.hpp"
 #include "vulkcore/Renderer/Mesh.hpp"
@@ -345,20 +345,14 @@ private:
     void selectModelNode(ModelNode& node);
     void updateSceneNodeTransforms(float elapsedSeconds, float deltaSeconds, const glm::vec3& editMovement,
         bool updateSkinning = true);
-    bool translateSceneNode(ModelNode& node, const glm::mat4& parentTransform, const glm::vec3& movement);
-    bool updateEnemyPatrol(const ModelNode& node, glm::mat4& transform, bool visible, float deltaSeconds);
-    void updateModelGravity(ModelNode& node, const glm::mat4& parentTransform, glm::mat4& transform,
-        bool visible, bool patrolControlled);
     void drawEnemyPatrol(const ModelNode& modelRoot);
     SkeletalAnimationInstance* sceneAnimation(std::uint32_t rootNodeId);
     void configurePlayerRunAnimation();
     void updateSkeletalAnimations(float deltaSeconds);
     glm::mat4 transformForSceneNode(std::uint32_t nodeId) const;
     bool isSceneNodeRenderEnabled(std::uint32_t nodeId) const;
-    glm::mat4 nodeManualTransform(const ModelNode& node) const;
     glm::mat4 particleObjectTransform(const ModelNode& node) const;
     glm::mat4 playerVisualTransform() const;
-    glm::mat4 nodeAnimationTransform(const ModelNode& node, float elapsedSeconds) const;
     void createRenderPass();
     void createSceneRenderResources();
     void destroySceneRenderResources();
@@ -621,9 +615,7 @@ private:
     std::size_t terrainDrawCandidates_ = 0;
     std::size_t terrainDrawCulled_ = 0;
     std::unique_ptr<PhysicsWorld> physicsWorld_;
-    // Presence enables gravity. The matrix tracks the last synchronized model transform.
-    std::unordered_map<std::uint32_t, std::optional<glm::mat4>> modelGravity_;
-    std::unordered_map<std::uint32_t, EnemyPatrol> enemyPatrols_;
+    SimulationWorld simulation_;
     std::filesystem::path terrainResourcePath_;
     std::filesystem::path roadLayoutPath_;
     std::size_t inlineRoadPathCount_ = 0;
@@ -642,9 +634,6 @@ private:
     std::filesystem::path playerModelResourcePath_;
     float playerModelAutoScale_ = 1.0f;
     float playerModelGroundOffset_ = 0.0f;
-    std::optional<std::uint32_t> playerRunAnimationClipIndex_;
-    std::optional<std::uint32_t> playerDashAnimationClipIndex_;
-    float playerDashClipDuration_ = 0.0f;
     static constexpr float kDashAfterimageInterval = 0.07f;
     static constexpr float kDashAfterimageFade = 0.30f;
     struct PlayerAfterimage {
@@ -660,11 +649,7 @@ private:
     std::array<PlayerAfterimage, 8> playerAfterimages_;
     std::array<std::unique_ptr<Buffer>, kMaxFramesInFlight> playerAfterimageBuffers_;
     float nextPlayerAfterimageSample_ = PlayerController::kDashDurationSeconds;
-    std::array<std::optional<std::uint32_t>, kPlayerSkillCount> playerSkillAnimationClips_;
     std::array<std::optional<PlayerSkillEffect>, kPlayerSkillCount> playerSkillEffects_;
-    static constexpr std::uint32_t kPlayerSceneNodeId = 0xE2000000u;
-    std::unordered_map<std::uint32_t, glm::mat4> sceneNodeTransforms_;
-    std::unordered_map<std::uint32_t, bool> sceneNodeRenderEnabled_;
     glm::vec3 modelCenter_{0.0f};
     float modelScale_ = 1.0f;
     std::vector<std::unique_ptr<Buffer>> vertexBuffers_;

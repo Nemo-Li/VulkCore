@@ -719,10 +719,10 @@ void Renderer::drawEditorMaterial(std::uint32_t index, std::string_view family) 
 }
 
 void Renderer::drawEnemyPatrol(const ModelNode& modelRoot) {
-    auto entry = enemyPatrols_.find(modelRoot.nodeId);
-    if (entry == enemyPatrols_.end()) {
+    auto entry = document_.patrols.find(modelRoot.nodeId);
+    if (entry == document_.patrols.end()) {
         if (ImGui::Button("Add Patrol")) {
-            enemyPatrols_.try_emplace(modelRoot.nodeId);
+            document_.patrols.try_emplace(modelRoot.nodeId);
             editorDirty_ = true;
         }
         return;
@@ -998,12 +998,12 @@ void Renderer::drawGameInspector() {
         ImGui::SeparatorText("Transform");
         const auto* resource = sceneModelResourceForNode(node);
         if (resource && !resource->playerModel && resource->rootNodeId == node.nodeId) {
-            bool useGravity = modelGravity_.contains(node.nodeId);
+            bool useGravity = simulation_.gravity.contains(node.nodeId);
             if (ImGui::Checkbox("Use Gravity", &useGravity)) {
                 if (useGravity) {
-                    modelGravity_.try_emplace(node.nodeId);
+                    simulation_.gravity.try_emplace(node.nodeId);
                 } else {
-                    modelGravity_.erase(node.nodeId);
+                    simulation_.gravity.erase(node.nodeId);
                     physicsWorld_->removeGravityBox(node.nodeId);
                 }
                 editorDirty_ = true;

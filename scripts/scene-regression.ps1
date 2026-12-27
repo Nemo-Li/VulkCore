@@ -23,7 +23,9 @@ try {
         }
         foreach ($file in 'src/Scene/SceneReader.cpp','src/Scene/SceneWriter.cpp',
                            'src/Scene/SceneDocument.cpp','src/Scene/SceneReferences.cpp',
-                           'include/vulkcore/Scene/SceneSerializer.hpp','CMakeLists.txt') {
+                           'include/vulkcore/Scene/SceneSerializer.hpp',
+                           'src/Simulation/TransformSystem.cpp','src/Simulation/AnimationSystem.cpp',
+                           'include/vulkcore/Simulation/SimulationWorld.hpp','CMakeLists.txt') {
             if ((Get-FileHash "$project/engine/$file").Hash -ne (Get-FileHash $file).Hash) {
                 throw "Exported source mismatch for $file"
             }

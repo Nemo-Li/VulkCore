@@ -355,6 +355,15 @@ if(MSVC)
     target_compile_options(vulkcore_scene_io PRIVATE /W4 /permissive- /utf-8)
 endif()
 
+add_library(vulkcore_simulation STATIC
+    src/Simulation/TransformSystem.cpp
+    src/Simulation/AnimationSystem.cpp
+)
+target_link_libraries(vulkcore_simulation PUBLIC vulkcore_scene_io PRIVATE vulkcore_physics)
+if(MSVC)
+    target_compile_options(vulkcore_simulation PRIVATE /W4 /permissive- /utf-8)
+endif()
+
 set(VULKCORE_RUNTIME_SOURCES
     src/Renderer/Buffer.cpp
     src/Renderer/ParticleSystem.cpp
@@ -499,7 +508,7 @@ target_compile_definitions(${VULKCORE_RUNTIME_TARGET}
 
 target_link_libraries(${VULKCORE_RUNTIME_TARGET}
     PUBLIC
-        vulkcore_scene_io
+        vulkcore_simulation
         Vulkan::Vulkan
         ${VULKCORE_GLFW_TARGET}
         ${VULKCORE_GLM_TARGET}
@@ -536,6 +545,9 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     target_link_libraries(vulkcore_renderer_baseline PRIVATE vulkcore_runtime)
     add_executable(vulkcore_scene_runtime_smoke EXCLUDE_FROM_ALL tests/SceneRuntimeSmoke.cpp)
     target_link_libraries(vulkcore_scene_runtime_smoke PRIVATE vulkcore_runtime)
+    add_executable(vulkcore_simulation_replay tests/SimulationReplay.cpp)
+    target_link_libraries(vulkcore_simulation_replay PRIVATE vulkcore_simulation)
+    add_test(NAME vulkcore_simulation_replay COMMAND vulkcore_simulation_replay)
     add_executable(vulkcore_scene_io_smoke tests/SceneIoSmoke.cpp)
     target_link_libraries(vulkcore_scene_io_smoke PRIVATE vulkcore_scene_io vulkcore_placement)
     add_test(NAME vulkcore_scene_io_smoke COMMAND vulkcore_scene_io_smoke)

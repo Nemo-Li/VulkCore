@@ -1,0 +1,83 @@
+#pragma once
+
+#include "vulkcore/Gameplay/Player.hpp"
+#include "vulkcore/Scene/SceneDocument.hpp"
+
+#include <functional>
+
+namespace VulkCore {
+
+class PhysicsWorld;
+
+inline constexpr float kMinimumModelScaleFactor = 0.1f;
+inline constexpr std::uint32_t kPlayerSceneNodeId = 0xE2000000u;
+
+struct PatrolState {
+    float distance = 0.0f;
+    float waitRemaining = 0.0f;
+    float animationTime = 0.0f;
+    bool returning = false;
+    bool walking = false;
+};
+
+struct TransformInput {
+    float elapsedSeconds = 0;
+    float deltaSeconds = 0;
+    float modelScale = 1;
+    glm::vec3 modelCenter{0};
+    glm::mat4 playerTransform{1};
+    std::optional<std::uint32_t> previewNode;
+    glm::mat4 previewTransform{1};
+    bool editing = false;
+    std::optional<NodeRef> selected;
+    glm::vec3 editMovement{0};
+    std::function<std::optional<float>(glm::vec2)> groundHeight;
+    PhysicsWorld* physics = nullptr;
+};
+
+struct VertexRange {
+    std::size_t start;
+    std::size_t count;
+};
+
+struct PlayerClips {
+    std::optional<std::uint32_t> run;
+    std::optional<std::uint32_t> dash;
+    float dashDuration = 0;
+    std::array<std::optional<std::uint32_t>, kPlayerSkillCount> skills{};
+};
+
+struct PlayerAnimationSetup {
+    PlayerClips clips;
+    std::array<std::optional<float>, kPlayerSkillCount> skillDurations{};
+    float cycleDurationSeconds = 0;
+    float groundSpeed = 0;
+    std::vector<float> footTractionSamples;
+};
+
+PlayerAnimationSetup preparePlayerAnimation(MeshData& mesh, float modelAutoScale);
+bool translateSceneNode(ModelNode& node, const glm::mat4& parentTransform, const glm::vec3& movement);
+glm::mat4 nodeManualTransform(const ModelNode& node, const ModelNode& root,
+    const glm::vec3& modelCenter, float modelScale);
+std::optional<std::uint32_t> findAnimationClip(const MeshData& mesh, const SkeletalAnimationInstance& instance,
+    std::string_view name);
+std::optional<std::uint32_t> patrolAnimationClip(const MeshData& mesh, const SkeletalAnimationInstance& instance,
+    std::string_view name, bool walking);
+std::vector<VertexRange> updateSkeletalMesh(MeshData& mesh, float deltaSeconds, std::uint32_t frameCount,
+    const std::function<bool(SkeletalAnimationInstance&)>& configure = {});
+
+class SimulationWorld {
+public:
+    std::unordered_map<std::uint32_t, PatrolState> patrolStates;
+    std::unordered_map<std::uint32_t, std::optional<glm::mat4>> gravity;
+    std::unordered_map<std::uint32_t, glm::mat4> transforms;
+    std::unordered_map<std::uint32_t, bool> visibility;
+    PlayerClips playerClips;
+
+    // Only a successful editor translation dirties the document.
+    bool updateTransforms(SceneDocument& document, const TransformInput& input);
+    std::vector<VertexRange> updateAnimations(SceneDocument& document, float deltaSeconds,
+        std::uint32_t frameCount, const PlayerController& player, std::optional<std::uint32_t> preview) const;
+};
+
+} // namespace VulkCore

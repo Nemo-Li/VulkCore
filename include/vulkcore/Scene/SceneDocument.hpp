@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vulkcore/Renderer/Mesh.hpp"
+#include "vulkcore/Scene/SceneTypes.hpp"
 
 #include <unordered_map>
 #include <unordered_set>
@@ -31,6 +32,7 @@ public:
     MeshData mesh;
     std::filesystem::path path;
     std::vector<SceneModelResource> models;
+    std::unordered_map<std::uint32_t, EnemyPatrol> patrols;
     std::unordered_set<std::uint32_t> removed;
     std::vector<std::string> extraRecords;
 

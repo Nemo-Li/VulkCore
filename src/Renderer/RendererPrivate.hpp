@@ -60,7 +60,6 @@ constexpr VkShaderStageFlags kMaterialPushConstantStageFlags =
 
 constexpr glm::vec3 kDefaultSceneUp{0.0f, 0.0f, 1.0f};
 
-constexpr float kMinimumModelScaleFactor = 0.1f;
 constexpr float kMaximumModelScaleFactor = 3.0f;
 constexpr float kMaximumRealtimeEffectScale = 100.0f;
 // Reserve a stable scene-object ID for the optional procedural Sun. Keeping
@@ -158,15 +157,6 @@ double modelBoundsRadius(const ModelNode& node);
 std::size_t defaultPreviewModel(const MeshData& mesh, bool preferAnimated = false);
 bool drawPreviewModelPicker(const MeshData& mesh, std::size_t& selected);
 bool drawAnimationPlayback(const MeshData& mesh, SkeletalAnimationInstance& instance);
-std::optional<std::uint32_t> findAnimationClip(const MeshData& mesh, const SkeletalAnimationInstance& instance,
-    std::string_view name);
-std::optional<std::uint32_t> patrolAnimationClip(const MeshData& mesh, const SkeletalAnimationInstance& instance,
-    std::string_view name, bool walking);
-void updateSkeletalMesh(
-    MeshData& mesh, float deltaSeconds, std::uint32_t frameCount,
-    const std::function<void(std::size_t, std::size_t)>& upload,
-    const std::function<bool(SkeletalAnimationInstance&)>& configure = {}
-);
 
 const char* shaderStageLabel(ShaderStage stage);
 const char* shaderStageExtension(ShaderStage stage);

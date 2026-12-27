@@ -1,6 +1,6 @@
 # VulkCore C++20 引擎重构实施方案
 
-**基线为 `9f7659b`，P0 至 P2 已实施，P3 至 P7 为提案。** [P0 与 P1 验证记录](14-renderer-p0-p1.md) 和 [P2 场景读写与导出验证](15-scene-io-p2.md) 提供复跑命令和测试范围。保留 C++20、Vulkan、GLM、PhysX、ImGui、现有文件格式和三个运行入口。[长期架构](04-scalable-engine-architecture.md) 中的完整 ECS、多后端 RHI、自动 Render Graph 和插件系统暂缓，待下面的边界经实际功能验证后再决定。
+**基线为 `9f7659b`，P0 至 P3 已实施，P4 至 P7 为提案。** [P0 与 P1 验证记录](14-renderer-p0-p1.md)、[P2 场景读写与导出验证](15-scene-io-p2.md) 和 [P3 场景模拟与蒙皮回归](16-simulation-p3.md) 提供复跑命令和测试范围。保留 C++20、Vulkan、GLM、PhysX、ImGui、现有文件格式和三个运行入口。[长期架构](04-scalable-engine-architecture.md) 中的完整 ECS、多后端 RHI、自动 Render Graph 和插件系统暂缓，待下面的边界经实际功能验证后再决定。
 
 **完成标准**：改敌人巡逻无需编译 Vulkan 实现，新增编辑器面板无需修改渲染器，替换交换链无需访问场景加载器内部状态。能用无窗口测试从文件生成一帧的 CPU 数据，也能跳过游戏逻辑，给渲染器提交一个合成场景。
 

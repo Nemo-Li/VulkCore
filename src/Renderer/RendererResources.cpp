@@ -175,8 +175,8 @@ bool Renderer::importModelResource(
     // particles, and the optional Sun remain in the scene.
     if (rebuildResources) context_->waitIdle();
     selectedNode_.reset();
-    sceneNodeTransforms_.clear();
-    sceneNodeRenderEnabled_.clear();
+    simulation_.transforms.clear();
+    simulation_.visibility.clear();
     particleDrawRanges_.clear();
     particleVertices_.clear();
     const std::size_t importedVertexCount = importedMesh.vertices.size();
