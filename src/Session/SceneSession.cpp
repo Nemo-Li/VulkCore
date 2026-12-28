@@ -126,7 +126,13 @@ bool SceneSession::placeImportedNode(NodeRef ref, const std::filesystem::path& p
         std::string assetName(bytes.begin(), bytes.end());
         std::transform(assetName.begin(), assetName.end(), assetName.begin(),
             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (assetName.starts_with("enemy_")) document_.patrols.try_emplace(node->nodeId);
+        if (assetName.starts_with("enemy_")) {
+            auto [entry, inserted] = document_.patrols.try_emplace(node->nodeId);
+            if (inserted && assetName == "enemy_bokoblin") {
+                entry->second.offset = glm::vec2(0);
+                entry->second.idleClip = "Dance_Loop";
+            }
+        }
         configureCharacterCollision(node->nodeId, path);
         const bool character = document_.characterCapsules.contains(node->nodeId);
         if (!character) simulation_.gravity.try_emplace(node->nodeId);

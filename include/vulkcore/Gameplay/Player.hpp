@@ -134,7 +134,6 @@ private:
     PlayerSkill triggeredSkill_ = PlayerSkill::None;
     bool lookWasDown_ = false;
     bool lookDragging_ = false;
-    bool cameraOrbitOverridden_ = false;
     double lastCursorX_ = 0.0;
     double lastCursorY_ = 0.0;
     glm::vec3 spawnPosition_{0.0f};

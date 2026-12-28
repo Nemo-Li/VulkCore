@@ -2,6 +2,7 @@
 #include "vulkcore/Physics/PhysicsWorld.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
 #include <cmath>
 
 namespace VulkCore {
@@ -144,32 +145,159 @@ void advanceStone(StoneAttack& attack, const glm::mat4& transform, const Transfo
     }
 }
 
-bool updateEnemyPatrol(const MeshData& mesh, const EnemyPatrol& config, PatrolState& state, const ModelNode& node,
+constexpr float pickupWalk = 1.2f;
+
+void placeCampEquipment(PatrolState& state, const SceneDocument& document, const ModelNode& node,
+    const glm::mat4& transform, glm::vec2 start, const TransformInput& input) {
+    std::optional<std::uint32_t> weapon, shield;
+    for (const auto& item : document.attachments) {
+        if (item.owner != node.nodeId || !item.equipped) continue;
+        if (item.bone == "Weapon_R") weapon = item.model;
+        if (item.bone == "Weapon_L") shield = item.model;
+    }
+    if (!weapon && !shield) {
+        state.equipment.reset();
+        return;
+    }
+    if (state.equipment && state.equipment->weapon == weapon && state.equipment->shield == shield) return;
+    auto& gear = state.equipment.emplace();
+    gear.weapon = weapon;
+    gear.shield = shield;
+    const glm::vec2 forward(transform[2].x, transform[2].z);
+    if (glm::length(forward) > 0.001f) gear.facing = glm::normalize(forward);
+    const auto right = glm::vec2(gear.facing.y, -gear.facing.x);
+    // Weapon_R at frame 9 of Weapon_Catch, relative to the bounds center.
+    const float scale = glm::length(glm::vec3(transform[1]));
+    const auto groundSpot = [&](float x, float z) {
+        const auto spot = start + gear.facing * (pickupWalk + z * scale) + right * (x * scale);
+        const auto floor = input.groundHeight ? input.groundHeight(spot) : std::nullopt;
+        const float base = (transform * glm::vec4(node.boundsMinimum, 1)).y;
+        return glm::vec3(spot.x, floor.value_or(base), spot.y);
+    };
+    gear.position = groundSpot(-0.38f, 1.26f);
+    // Weapon_L at frame 8 of Weapon_Catch_Shield.
+    if (shield) gear.shieldPosition = groundSpot(0.655f, 1.154f);
+}
+
+bool updateWeaponAttack(PatrolState& state, const SceneDocument& document, std::uint32_t id,
+    glm::vec3 center, bool airborne, const TransformInput& input) {
+    const bool armed = state.equipment ? state.equipment->weapon.has_value() :
+        std::any_of(document.attachments.begin(), document.attachments.end(),
+            [id](const auto& item) { return item.owner == id && item.equipped && item.bone == "Weapon_R"; });
+    state.engaged = false;
+    if (!armed || airborne || !input.playerPosition || (state.equipment && state.equipment->onGround())) state.swing.reset();
+    if (!armed) return false;
+    if (state.attack && state.attack->time >= StoneAttack::release) return false;
+    state.attack.reset();
+    state.cooldown = std::max(0.f, state.cooldown - input.deltaSeconds);
+    if (airborne) return true;
+
+    const auto delta = input.playerPosition.value_or(center) + glm::vec3(0, 1, 0) - center;
+    const glm::vec2 horizontal(delta.x, delta.z);
+    const float distance = glm::length(delta);
+    const float fromHome = glm::length(delta + glm::vec3(state.pursuit.x, 0, state.pursuit.y));
+    const bool nearby = input.playerPosition && (distance <= 7.f || (state.equipment && fromHome <= 7.f))
+        && fromHome <= 9.f;
+    if (state.equipment) {
+        auto& gear = *state.equipment;
+        using Phase = CampEquipment::Phase;
+        if (gear.phase == Phase::Ground && nearby) gear.phase = Phase::Approach;
+        if (gear.phase == Phase::Approach && !nearby) gear.phase = Phase::Ground;
+        if (gear.phase == Phase::Held && !nearby && !state.swing) gear.phase = Phase::Return;
+        if (gear.phase == Phase::Return && nearby) gear.phase = Phase::Held;
+        if ((gear.phase == Phase::Approach || gear.phase == Phase::Return) &&
+            glm::distance(state.pursuit, gear.facing * pickupWalk) < 0.001f) {
+            gear.phase = gear.phase == Phase::Approach ? Phase::Pickup : Phase::PutDown;
+            state.animationTime = 0;
+        }
+        if (gear.handling() && input.deltaSeconds > 0) {
+            gear.phase = nearby ? Phase::Pickup : Phase::PutDown;
+            const float step = gear.phase == Phase::Pickup ? input.deltaSeconds : -input.deltaSeconds;
+            gear.time = glm::clamp(gear.time + step, 0.f, gear.totalTime());
+            // Keep socket changes on the authored 30 Hz frames despite float accumulation.
+            const float frame = std::round(gear.time * 30.f) / 30.f;
+            if (std::abs(gear.time - frame) < 0.000001f) gear.time = frame;
+            if (gear.time >= gear.totalTime()) gear.phase = Phase::Held;
+            if (gear.time <= 0) gear.phase = Phase::Ground;
+            if (!gear.handling()) state.animationTime = 0;
+        }
+        if (gear.phase != Phase::Held) return true;
+    }
+    state.engaged = nearby;
+    if (!state.swing && state.engaged && distance <= 1.9f && state.cooldown == 0) {
+        for (const auto& instance : document.mesh.skeletalAnimationInstances) {
+            if (instance.ownerNodeId == id && findAnimationClip(document.mesh, instance, "Attack_Small")) {
+                state.swing.emplace();
+                state.animationTime = 0;
+                break;
+            }
+        }
+    }
+    if (state.swing) {
+        auto& swing = *state.swing;
+        if (swing.time < WeaponAttack::strike && glm::length(horizontal) > 0.001f)
+            swing.facing = glm::normalize(horizontal);
+        const float previous = swing.time;
+        swing.time += input.deltaSeconds;
+        if (previous < WeaponAttack::strike && swing.time >= WeaponAttack::strike && input.physics)
+            input.physics->hitPlayerWithWeapon(center, swing.facing);
+        if (swing.time >= WeaponAttack::duration) {
+            state.swing.reset();
+            if (state.equipment && !nearby) state.equipment->phase = CampEquipment::Phase::Return;
+            state.cooldown = 0.8f;
+            state.animationTime = 0;
+        }
+    }
+    return true;
+}
+
+bool updateEnemyPatrol(const SceneDocument& document, const EnemyPatrol& config, PatrolState& state, const ModelNode& node,
     glm::mat4& transform, bool visible, bool airborne, const TransformInput& input
 ) {
     const float deltaSeconds = input.deltaSeconds;
     const float routeLength = glm::length(config.offset);
-    if (!config.enabled || !visible || input.editing || routeLength < 0.01f) {
+    if (!config.enabled || !visible || input.editing) {
         state = {};
         return false;
     }
 
     const glm::vec3 center(transform * glm::vec4((node.boundsMinimum + node.boundsMaximum) * 0.5f, 1.0f));
     const glm::vec2 start(center.x, center.z);
-    const glm::vec2 direction = config.offset / routeLength;
+    const bool camp = routeLength < 0.01f;
+    if (camp) placeCampEquipment(state, document, node, transform, start, input);
+    else state.equipment.reset();
+    const glm::vec2 direction = camp ? glm::vec2(0) : config.offset / routeLength;
     const bool wasWalking = state.walking;
     const bool wasReturning = state.returning;
     state.walking = false;
-    const auto current = start + direction * state.distance;
+    const auto current = start + direction * state.distance + state.pursuit;
     glm::vec3 currentCenter(current.x, center.y, current.y);
     if (input.groundHeight && input.playerPosition) {
         if (auto ground = input.groundHeight(current)) currentCenter.y = *ground + 1.f;
     }
-    updateStoneAttack(state, mesh, node.nodeId, currentCenter, airborne, input);
-    const bool paused = airborne || state.attack.has_value();
-    if (!paused && state.waitRemaining > 0.0f) {
+    if (!updateWeaponAttack(state, document, node.nodeId, currentCenter, airborne, input))
+        updateStoneAttack(state, document.mesh, node.nodeId, currentCenter, airborne, input);
+    const bool fetching = state.equipment && (state.equipment->phase == CampEquipment::Phase::Approach ||
+        state.equipment->phase == CampEquipment::Phase::Return);
+    const bool grabbing = state.equipment && state.equipment->handling();
+    const bool paused = airborne || state.attack || state.swing || grabbing;
+    glm::vec2 combatFacing(0);
+    if (grabbing) combatFacing = state.equipment->facing;
+    if (!paused && (fetching || state.engaged || state.pursuit != glm::vec2(0))) {
+        auto delta = -state.pursuit;
+        if (fetching) delta += state.equipment->facing * pickupWalk;
+        else if (state.engaged) delta = glm::vec2(input.playerPosition->x, input.playerPosition->z) - current;
+        const float distance = glm::length(delta);
+        if (distance > 0.001f) combatFacing = delta / distance;
+        const float step = std::min(config.speed * deltaSeconds, distance - (state.engaged ? 1.55f : 0.f));
+        if (step > 0 && (!input.groundHeight || input.groundHeight(current + combatFacing * step))) {
+            state.pursuit += combatFacing * step;
+            state.walking = true;
+        }
+        if (!fetching && !state.engaged && distance <= 0.001f) state.pursuit = glm::vec2(0);
+    } else if (!paused && !camp && state.waitRemaining > 0.0f) {
         state.waitRemaining = std::max(0.0f, state.waitRemaining - deltaSeconds);
-    } else if (!paused) {
+    } else if (!paused && !camp) {
         const float end = state.returning ? 0.0f : routeLength;
         const float stride = config.speed * deltaSeconds;
         const float next = state.returning ? std::max(end, state.distance - stride)
@@ -187,7 +315,7 @@ bool updateEnemyPatrol(const MeshData& mesh, const EnemyPatrol& config, PatrolSt
     if (state.walking != wasWalking) state.animationTime = 0.0f;
     state.animationTime += deltaSeconds;
 
-    const glm::vec2 position = start + direction * state.distance;
+    const glm::vec2 position = start + direction * state.distance + state.pursuit;
     glm::vec3 patrolCenter(position.x, center.y, position.y);
     if (input.groundHeight) {
         const auto ground = input.groundHeight(position);
@@ -202,9 +330,9 @@ bool updateEnemyPatrol(const MeshData& mesh, const EnemyPatrol& config, PatrolSt
     // Finish the current stride facing the endpoint, then turn as the next leg starts.
     const bool facingReturn = !state.walking && state.waitRemaining > 0.0f ? !state.returning : wasReturning;
     const glm::vec2 facing = facingReturn ? -direction : direction;
-    float yaw = std::atan2(facing.x, facing.y) + glm::radians(config.facingOffsetDegrees);
-    if (state.attack) {
-        const auto aim = state.attack->facing;
+    float yaw = (camp ? 0.f : std::atan2(facing.x, facing.y)) + glm::radians(config.facingOffsetDegrees);
+    if (state.attack || state.swing || combatFacing != glm::vec2(0)) {
+        const auto aim = state.attack ? state.attack->facing : state.swing ? state.swing->facing : combatFacing;
         yaw = std::atan2(aim.x, aim.y) - std::atan2(transform[2].x, transform[2].z);
     }
     transform = glm::translate(glm::mat4(1.0f), patrolCenter) *
@@ -333,7 +461,7 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
         const auto airborneY = input.physics && patrol != document.patrols.end() && !input.editing && !isPreview
             ? input.physics->airborneFootHeight(node.nodeId) : std::nullopt;
         const bool patrolControlled = patrol != document.patrols.end() &&
-            updateEnemyPatrol(document.mesh, patrol->second, patrolStates[node.nodeId], node, transform,
+            updateEnemyPatrol(document, patrol->second, patrolStates[node.nodeId], node, transform,
                 renderEnabled, airborneY.has_value(), input);
         if (input.physics) {
             const auto capsule = document.characterCapsules.find(node.nodeId);
@@ -354,8 +482,10 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
                     }
                     auto previous = foot;
                     if (patrolControlled && patrolStates.at(node.nodeId).walking) {
-                        const auto direction = glm::normalize(patrol->second.offset);
-                        const auto step = direction * (patrolStates.at(node.nodeId).distance - before.distance);
+                        const auto& state = patrolStates.at(node.nodeId);
+                        auto step = state.pursuit - before.pursuit;
+                        if (state.distance != before.distance)
+                            step += glm::normalize(patrol->second.offset) * (state.distance - before.distance);
                         previous.x -= step.x;
                         previous.z -= step.y;
                         if (input.groundHeight) {
@@ -391,10 +521,14 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
         const auto& path = motion.path;
         if (motion.correction != glm::vec3(0)) {
             auto& state = patrolStates.at(id);
-            state = motion.before;
-            if (motion.reverse) state.returning = !state.returning;
-            state.waitRemaining = motion.reverse ? document.patrols.at(id).wait : 0.15f;
-            if (state.walking) state.animationTime = 0.0f;
+            // A blocked step must not rewind an attack or its cooldown.
+            state.pursuit = motion.before.pursuit;
+            if (state.distance != motion.before.distance) {
+                state.distance = motion.before.distance;
+                state.returning = motion.reverse ? !motion.before.returning : motion.before.returning;
+                state.waitRemaining = motion.reverse ? document.patrols.at(id).wait : 0.15f;
+            }
+            state.animationTime = motion.before.walking ? 0.f : motion.before.animationTime + input.deltaSeconds;
             state.walking = false;
             const auto adjust = [&](const auto& self, const ModelNode& part) -> void {
                 transforms.at(part.nodeId)[3] += glm::vec4(motion.correction, 0);

@@ -350,5 +350,8 @@ int main() {
     if (!physics.hitPlayerWithStone(chest, {1, 0})) return 46;
     advance(2);
     if (physics.playerLinearVelocity().x <= 0 || physics.playerLinearVelocity().y <= 0) return 47;
+    if (physics.hitPlayerWithWeapon(chest + glm::vec3(1, 0, 0), {1, 0}) ||
+        physics.hitPlayerWithWeapon(chest - glm::vec3(4, 0, 0), {1, 0}) ||
+        !physics.hitPlayerWithWeapon(chest - glm::vec3(1, 0, 0), {1, 0})) return 48;
     return 0;
 }

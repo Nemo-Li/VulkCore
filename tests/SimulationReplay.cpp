@@ -92,6 +92,89 @@ void replayStoneAttack() {
     check(!state.attack && state.cooldown == 0, "editor attack reset");
 }
 
+void replayCamp() {
+    SceneDocument doc;
+    SimulationWorld world;
+    doc.patrols[0].offset = glm::vec2(0);
+    doc.patrols[0].idleClip = "Dance_Loop";
+    auto& instance = doc.mesh.skeletalAnimationInstances.emplace_back();
+    for (const char* name : {"Catch_Stone", "Attack_Throw", "Attack_Small", "Dance_Loop", "Weapon_Catch",
+                             "Weapon_Catch_Shield"})
+        doc.mesh.skeletalAnimations.emplace_back().name = name;
+    instance.animationCount = 6;
+    instance.boneCount = 2;
+    doc.mesh.skeletonBones.emplace_back().name = "Weapon_R";
+    doc.mesh.skeletonBones.emplace_back().name = "Weapon_L";
+    doc.mesh.additionalNodes.emplace_back().nodeId = 1;
+    doc.mesh.additionalNodes.emplace_back().nodeId = 2;
+    doc.attachments.push_back({0, 1, "Weapon_L", true});
+    doc.attachments.push_back({0, 2, "Weapon_R", true});
+    TransformInput input;
+    input.deltaSeconds = 1.f / 60;
+    input.playerPosition = glm::vec3(0, 0, 12);
+    input.groundHeight = [](glm::vec2) { return 0.f; };
+    auto& state = world.patrolStates[0];
+    const auto tick = [&] { world.updateTransforms(doc, input); };
+    for (int i = 0; i < 300; ++i) tick();
+    check(!state.walking && state.animationTime > 4 && state.distance == 0, "camp did not stay idle");
+    PlayerController player;
+    const auto weaponPosition = [&] {
+        world.updateAnimations(doc, 0, 2, player, std::nullopt);
+        check(world.visibility.at(2), "weapon disappeared");
+        return glm::vec3(world.transforms.at(2)[3]);
+    };
+    const auto spot = weaponPosition();
+    const auto shieldSpot = world.transforms.at(1);
+    check(world.visibility.at(1) && shieldSpot[3].x > spot.x && shieldSpot[3].z > 2, "shield not beside weapon");
+    check(state.equipment && state.equipment->onGround() && spot.z > 2 && spot.y < 0.2f, "weapon not on ground");
+    input.playerPosition = glm::vec3(4, 0, 0);
+    tick();
+    check(!state.attack && state.walking && state.pursuit.y > 0 && near(state.pursuit.x, 0),
+        "did not approach weapon first");
+    for (int i = 0; i < 100 && state.equipment->onGround(); ++i) {
+        check(weaponPosition() == spot && !state.attack && !state.swing, "weapon moved before grab");
+        tick();
+    }
+    check(state.equipment->phase == CampEquipment::Phase::Pickup && !state.walking &&
+        !state.equipment->onGround() && weaponPosition() != spot, "weapon did not attach during pickup");
+    check(world.transforms.at(1) == shieldSpot, "shield moved before its pickup");
+    for (int i = 0; i < 260 && !state.swing; ++i) tick();
+    check(state.swing && !state.walking && !state.attack, "missing weapon swing");
+    check(weaponPosition() != spot && world.visibility.at(1) && world.transforms.at(1) != shieldSpot,
+        "equipment not carried in combat");
+    input.playerPosition = glm::vec3(0, 0, 12);
+    bool returning = false, putDownShield = false;
+    for (int i = 0; i < 420; ++i) {
+        tick();
+        const auto& gear = *state.equipment;
+        if (gear.phase == CampEquipment::Phase::Return)
+            returning |= state.walking && !gear.onGround() && !gear.shieldOnGround();
+        if (gear.phase == CampEquipment::Phase::PutDown && gear.shieldOnGround() && !gear.onGround())
+            putDownShield |= weaponPosition() != spot && world.transforms.at(1) == shieldSpot;
+    }
+    check(returning && putDownShield && weaponPosition() == spot && world.transforms.at(1) == shieldSpot,
+        "equipment did not return to its original ground positions");
+    check(!state.walking && !state.swing && glm::length(state.pursuit) < 0.001f, "failed to return to camp");
+    input.playerPosition->z = 1;
+    tick();
+    check(!state.swing && state.walking && state.equipment->onGround(), "skipped second pickup");
+    for (int i = 0; i < 170 && !state.swing; ++i) tick();
+    check(state.swing.has_value(), "missing second swing");
+    doc.attachments.back().equipped = false;
+    tick();
+    check(!state.swing && state.attack && state.equipment->shieldOnGround(), "shield blocked disarmed stone attack");
+    doc.attachments.back().equipped = true;
+    tick();
+    check(!state.attack && state.equipment && state.equipment->onGround(), "arming did not cancel throw");
+    doc.attachments.front().equipped = false;
+    for (int i = 0; i < 130 && !state.swing; ++i) tick();
+    check(state.swing && !state.equipment->shield, "weapon-only pickup");
+    input.playerPosition.reset();
+    for (int i = 0; i < 150; ++i) tick();
+    check(state.equipment->onGround() && !state.walking && weaponPosition() == spot &&
+        !world.visibility.at(1), "weapon-only return or unequipped shield visible");
+}
+
 void replayPatrol() {
     SceneDocument doc;
     SimulationWorld world;
@@ -331,6 +414,12 @@ void replaySkinning() {
     patrol.walking = false;
     tick();
     check(near(mesh.vertices[1].position.x, 1), "idle clip");
+    mesh.skeletalAnimations[0].name = "Attack_Small";
+    patrol.swing.emplace().time = 0.5f;
+    tick();
+    check(near(mesh.vertices[1].position.x, 3), "weapon swing pose");
+    patrol.swing.reset();
+    mesh.skeletalAnimations[0].name = "Walk";
     patrol.walking = true;
     tick();
     doc.patrols[0].walkClip = "-";
@@ -418,6 +507,7 @@ int main() {
     try {
         replayPatrol();
         replayStoneAttack();
+        replayCamp();
         replayTransforms();
         replayGravity();
         replayCharacterContacts();

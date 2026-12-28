@@ -90,6 +90,7 @@ public:
     std::optional<float> dashTargetDistance(std::uint32_t id, const std::optional<AimRay>& aim) const;
     std::optional<glm::vec2> startDashThrough(std::uint32_t id, float duration);
     bool playerDashing() const;
+    bool hitPlayerWithWeapon(glm::vec3 center, glm::vec2 facing);
     bool hitPlayerWithStone(glm::vec3 position, glm::vec2 direction);
     // Returns the horizontal facing direction toward the selected airborne enemy.
     std::optional<glm::vec2> startAirStrike(float animationDuration);

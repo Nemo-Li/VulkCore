@@ -184,7 +184,6 @@ void PlayerController::clear() {
     cameraFollowDistance_.reset();
     cameraHeight_.reset();
     followCameraPose_.reset();
-    cameraOrbitOverridden_ = false;
     cancelMove();
     debugModeEnabled_ = false;
     grounded_ = true;
@@ -253,7 +252,6 @@ void PlayerController::reset(
     attackAnimationTimeSeconds_ = 0.0f;
     lookWasDown_ = false;
     lookDragging_ = false;
-    cameraOrbitOverridden_ = false;
     followCameraPose_.reset();
     // Imported player models use local +Z as forward. Spawn facing world -Z.
     facingYawRadians_ = kPi;
@@ -261,7 +259,8 @@ void PlayerController::reset(
     yawRadians_ = 0.0f;
     clickToMove_ = clickToMove;
     cancelMove();
-    cameraElevationRadians_ = clickToMove_ ? kClickToMoveCameraElevation : kInitialCameraElevation;
+    cameraElevationRadians_ = cameraFollowDistance_ ? kFollowCameraElevation :
+        (clickToMove_ ? kClickToMoveCameraElevation : kInitialCameraElevation);
     debugModeEnabled_ = false;
     active_ = true;
 }
@@ -302,7 +301,6 @@ bool PlayerController::teleport(
     attackAnimationTimeSeconds_ = 0.0f;
     runAnimationTimeSeconds_ = 0.0f;
     lookDragging_ = false;
-    if (!clickToMove_) cameraOrbitOverridden_ = false;
     followCameraPose_.reset();
     return true;
 }
@@ -323,6 +321,7 @@ void PlayerController::setMoveSpeedMultiplier(float multiplier) {
 
 void PlayerController::setCameraFollowDistance(float distance) {
     if (std::isfinite(distance)) {
+        if (!cameraFollowDistance_) cameraElevationRadians_ = kFollowCameraElevation;
         cameraFollowDistance_ = std::clamp(distance, PlayerSettings::kMinCameraFollowDistance, PlayerSettings::kMaxCameraFollowDistance);
     }
 }
@@ -339,7 +338,9 @@ void PlayerController::setCameraHeight(float height) {
 
 void PlayerController::recenterFollowCamera() {
     if (!cameraFollowDistance_) return;
-    cameraOrbitOverridden_ = false;
+    // Capture the current heading once. Later turns belong to the character alone.
+    yawRadians_ = std::remainder(kPi - facingYawRadians_, 2.0f * kPi);
+    cameraElevationRadians_ = kFollowCameraElevation;
     lookDragging_ = false;
 }
 
@@ -469,15 +470,15 @@ void PlayerController::update(
         }
     }
 
+    bool orbitChanged = false;
     const auto orbitCamera = [&](float yawDelta, float pitchUp) {
         if (yawDelta == 0.0f && pitchUp == 0.0f) return;
-        if (cameraFollowDistance_ && !cameraOrbitOverridden_) {
-            // Begin orbiting from the displayed view, even while it is catching up.
-            const auto pose = followCameraPose_.value_or(desiredFollowCameraPose());
-            yawRadians_ = kPi - pose.yaw;
-            cameraElevationRadians_ = pose.elevation;
-            cameraOrbitOverridden_ = true;
+        if (!orbitChanged && followCameraPose_) {
+            // Manual input can interrupt a smooth recenter at the displayed angle.
+            yawRadians_ = kPi - followCameraPose_->yaw;
+            cameraElevationRadians_ = followCameraPose_->elevation;
         }
+        orbitChanged = true;
         yawRadians_ = std::remainder(yawRadians_ + yawDelta, 2.0f * kPi);
         cameraElevationRadians_ = std::clamp(cameraElevationRadians_ - pitchUp,
             kMinCameraElevation, kMaxCameraElevation);
@@ -541,11 +542,6 @@ void PlayerController::update(
             input.right += static_cast<float>(moveRight) - static_cast<float>(moveLeft);
             input.forward += static_cast<float>(moveForward) - static_cast<float>(moveBackward);
         }
-        // Keep one input heading while a direction is held so the follow
-        // camera turning with the player does not continuously steer it.
-        if (cameraFollowDistance_ && !moving_ && !cameraOrbitOverridden_ && !lookDragging_) {
-            yawRadians_ = kPi - (followCameraPose_ ? followCameraPose_->yaw : facingYawRadians_);
-        }
         const glm::vec3 forward = horizontalForward();
         const glm::vec3 right = glm::vec3(-forward.z, 0.0f, forward.x);
         const glm::vec3 inputDirection = forward * input.forward + right * input.right;
@@ -576,7 +572,6 @@ void PlayerController::update(
 
     moving_ = movementDirection2D != glm::vec2(0.0f);
     if (moving_) {
-        if (!clickToMove_ && !lookDragging_ && !stickLooking && !stickMoving) cameraOrbitOverridden_ = false;
         const float targetFacingYaw = std::atan2(movementDirection2D.x, movementDirection2D.y);
         const float facingDelta = std::remainder(targetFacingYaw - facingYawRadians_, 2.0f * kPi);
         const float maximumTurn = kPlayerTurnSpeed * deltaSeconds;
@@ -621,15 +616,11 @@ void PlayerController::update(
     position_ = physics.playerRenderFootPosition();
     velocity_ = physics.playerLinearVelocity();
     grounded_ = physics.playerGrounded();
-    if (cameraFollowDistance_) updateFollowCamera(physics, deltaSeconds, lookDragging_ || stickLooking);
+    if (cameraFollowDistance_) updateFollowCamera(physics, deltaSeconds, orbitChanged);
 }
 
 PlayerController::FollowCameraPose PlayerController::desiredFollowCameraPose() const {
-    return {
-        cameraOrbitOverridden_ ? kPi - yawRadians_ : facingYawRadians_,
-        cameraOrbitOverridden_ ? cameraElevationRadians_ : kFollowCameraElevation,
-        *cameraFollowDistance_
-    };
+    return {kPi - yawRadians_, cameraElevationRadians_, *cameraFollowDistance_};
 }
 
 float PlayerController::followCameraClearance(const PhysicsWorld& physics, float yaw, float distance) const {
@@ -647,7 +638,7 @@ void PlayerController::updateFollowCamera(const PhysicsWorld& physics, float del
     }
 
     auto& pose = *followCameraPose_;
-    if (orbitInputActive && cameraOrbitOverridden_) {
+    if (orbitInputActive) {
         // Direct orbit input stays responsive.
         pose.yaw = desired.yaw;
         pose.elevation = desired.elevation;
@@ -677,24 +668,6 @@ PlayerCameraView PlayerController::cameraView(const PhysicsWorld& physics) const
     if (cameraFollowDistance_) {
         auto pose = followCameraPose_.value_or(desiredFollowCameraPose());
         if (!followCameraPose_) pose.distance = followCameraClearance(physics, pose.yaw, pose.distance);
-        const float phase = airStrikePhase();
-        const float focus = glm::smoothstep(0.0f, 0.25f, phase) *
-            (1.0f - glm::smoothstep(0.68f, 1.0f, phase));
-        if (focus > 0.0f) {
-            // Ease toward a three-quarter view of both combatants without changing the player's orbit.
-            const float angle = std::remainder(pose.yaw - facingYawRadians_, 2.0f * kPi);
-            const float side = angle < 0 ? -1.0f : 1.0f;
-            const float desired = side * std::clamp(std::abs(angle), 0.95f, 2.2f);
-            const float yaw = pose.yaw + focus * (desired - angle);
-            const auto aim = position_ + forwardFromYaw(facingYawRadians_) * 0.62f + glm::vec3(0, 1.0f, 0);
-            const auto offset = glm::vec3(0, 1.15f, 0) - forwardFromYaw(yaw) * 4.9f;
-            const auto eyeOffset = glm::mix(pivot - forwardFromYaw(yaw) * pose.distance - aim, offset, focus);
-            const auto dir = glm::normalize(eyeOffset);
-            const auto eye = aim + dir * physics.terrainSweepDistance(aim, dir, glm::length(eyeOffset), kCameraCollisionRadius);
-            const auto normalLook = forwardFromYaw(yaw) * std::cos(pose.elevation) -
-                glm::vec3(0, std::sin(pose.elevation), 0);
-            return {eye, eye + glm::mix(normalLook, -dir, focus)};
-        }
         const glm::vec3 forward = forwardFromYaw(pose.yaw);
         const glm::vec3 eye = pivot - forward * pose.distance;
         const glm::vec3 look = forward * std::cos(pose.elevation) -

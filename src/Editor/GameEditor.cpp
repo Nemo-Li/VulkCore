@@ -777,7 +777,7 @@ void DesktopEditor::drawEnemyPatrol(const ModelNode& modelRoot) {
     bool modified = false;
     constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
     modified |= ImGui::Checkbox("Patrol Enabled", &patrol.enabled);
-    ImGui::TextUnformatted("Waypoint offset X/Z (m)");
+    ImGui::TextUnformatted("Waypoint offset X/Z (m, 0/0 for camp)");
     ImGui::SetNextItemWidth(-1.0f);
     modified |= ImGui::DragFloat2("##Waypoint offset X/Z", &patrol.offset.x, 0.1f, -500.0f, 500.0f, "%.1f", clamp);
     modified |= ImGui::DragFloat("Walk speed", &patrol.speed, 0.05f, 0.1f, 20.0f, "%.2f m/s", clamp);

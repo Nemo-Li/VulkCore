@@ -889,6 +889,19 @@ std::vector<VertexRange> SimulationWorld::updateAnimations(SceneDocument& docume
         if (patrol == document.patrols.end() || !patrol->second.enabled) return false;
         const auto it = patrolStates.find(instance.ownerNodeId);
         const auto state = it == patrolStates.end() ? PatrolState{} : it->second;
+        const bool handling = state.equipment && state.equipment->handling();
+        if (handling || state.swing) {
+            const bool shield = handling && state.equipment->shieldClip();
+            const auto name = !handling ? "Attack_Small" : shield ? "Weapon_Catch_Shield" : "Weapon_Catch";
+            if (const auto clip = findAnimationClip(mesh, instance, name)) {
+                instance.enabled = true;
+                instance.playing = instance.looping = false;
+                instance.activeClip = *clip;
+                instance.timeSeconds = handling
+                    ? state.equipment->time - (shield ? CampEquipment::duration : 0.f) : state.swing->time;
+                return true;
+            }
+        }
         if (state.attack) {
             const float time = state.attack->time;
             const bool grabbing = time < StoneAttack::windup;
@@ -902,7 +915,9 @@ std::vector<VertexRange> SimulationWorld::updateAnimations(SceneDocument& docume
             }
         }
         const bool walking = state.walking;
-        const auto clip = patrolAnimationClip(mesh, instance, walking ? patrol->second.walkClip : patrol->second.idleClip, walking);
+        const auto& idle = patrol->second.idleClip;
+        const auto clip = patrolAnimationClip(mesh, instance,
+            walking ? patrol->second.walkClip : state.engaged ? "Wait_Battle" : idle, walking);
         instance.enabled = clip.has_value();
         instance.activeClip = clip.value_or(0);
         instance.playing = false;
@@ -921,14 +936,28 @@ std::vector<VertexRange> SimulationWorld::updateAnimations(SceneDocument& docume
         const bool throwing = a.bone == "Weapon_L" && patrol != patrolStates.end() &&
             patrol->second.attack && patrol->second.attack->time >= StoneAttack::grab &&
             patrol->second.attack->time < StoneAttack::release;
-        if (a.equipped && !throwing && owner != transforms.end() && visibility[a.owner]) {
+        glm::mat4 mount(1);
+        const auto* gear = patrol != patrolStates.end() && patrol->second.equipment
+            ? &*patrol->second.equipment : nullptr;
+        const bool shield = gear && gear->shield == a.model && gear->shieldOnGround();
+        const bool grounded = (shield || (gear && gear->weapon == a.model && gear->onGround())) &&
+            owner != transforms.end() && visibility[a.owner];
+        if (grounded) {
+            const float scale = glm::length(glm::vec3(owner->second[1])) * a.scale;
+            auto position = shield ? gear->shieldPosition : gear->position;
+            // Shield face down, blade pointing away from the shield.
+            position.y += (0.02f - (shield ? model->boundsMinimum.y : model->boundsMinimum.x)) * scale;
+            mount = glm::translate(mount, position);
+            mount = glm::rotate(mount, std::atan2(gear->facing.x, gear->facing.y), glm::vec3(0, 1, 0));
+            if (!shield) mount = glm::rotate(mount, glm::radians(90.f), glm::vec3(0, 0, 1));
+            mount = glm::scale(mount, glm::vec3(scale));
+        } else if (a.equipped && !throwing && owner != transforms.end() && visibility[a.owner]) {
             for (const auto& instance : mesh.skeletalAnimationInstances) {
                 if (instance.ownerNodeId != a.owner) continue;
                 socket = boneSocket(mesh, instance, a.bone);
                 if (socket) break;
             }
         }
-        glm::mat4 mount(1);
         if (socket) {
             mount = glm::translate(owner->second * *socket, a.translation);
             for (int axis = 2; axis >= 0; --axis) {
@@ -937,7 +966,7 @@ std::vector<VertexRange> SimulationWorld::updateAnimations(SceneDocument& docume
             mount = glm::scale(mount, glm::vec3(a.scale));
         }
         const auto apply = [&](const auto& self, const ModelNode& part) -> void {
-            if (!socket) visibility[part.nodeId] = false;
+            if (!socket && !grounded) visibility[part.nodeId] = false;
             else if (auto it = transforms.find(part.nodeId); it != transforms.end()) {
                 it->second = mount * it->second;
             }

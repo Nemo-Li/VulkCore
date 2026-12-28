@@ -28,7 +28,37 @@ struct StoneAttack {
     glm::vec3 position{0};
 };
 
+struct WeaponAttack {
+    static constexpr float strike = 22 / 30.f;
+    static constexpr float duration = 45 / 30.f;
+    float time = 0;
+    glm::vec2 facing{0, 1};
+};
+
+struct CampEquipment {
+    enum class Phase { Ground, Approach, Pickup, Held, Return, PutDown };
+    static constexpr float grab = 9 / 30.f;
+    static constexpr float duration = 24 / 30.f;
+    std::optional<std::uint32_t> weapon, shield;
+    glm::vec3 shieldPosition{0};
+    Phase phase = Phase::Ground;
+    glm::vec3 position{0};
+    glm::vec2 facing{0, 1};
+    float time = 0;
+
+    // Run the same sequence backwards to set the gear down at the pickup point.
+    float totalTime() const { return shield ? 2 * duration : duration; }
+    bool handling() const { return phase == Phase::Pickup || phase == Phase::PutDown; }
+    bool shieldClip() const { return shield && time >= duration; }
+    bool onGround() const { return time < grab; }
+    bool shieldOnGround() const { return time < duration + 8 / 30.f; }
+};
+
 struct PatrolState {
+    std::optional<CampEquipment> equipment;
+    glm::vec2 pursuit{0};
+    std::optional<WeaponAttack> swing;
+    bool engaged = false;
     float distance = 0.0f;
     float waitRemaining = 0.0f;
     float animationTime = 0.0f;

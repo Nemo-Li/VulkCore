@@ -909,6 +909,15 @@ void PhysicsWorld::setPlayerDebugMovement(const glm::vec2& horizontalVelocity, f
     );
 }
 
+bool PhysicsWorld::hitPlayerWithWeapon(glm::vec3 center, glm::vec2 facing) {
+    if (!hasPlayer()) return false;
+    const auto delta = playerFootPosition() + glm::vec3(0, 1, 0) - center;
+    const glm::vec2 horizontal(delta.x, delta.z);
+    if (glm::length(delta) > 2.3f || glm::dot(horizontal, facing) < 0.5f * glm::length(horizontal)) return false;
+    impl_->playerActor->addForce({facing.x * 4, 2.2f, facing.y * 4}, physx::PxForceMode::eVELOCITY_CHANGE);
+    return true;
+}
+
 bool PhysicsWorld::hitPlayerWithStone(glm::vec3 position, glm::vec2 direction) {
     if (!hasPlayer()) return false;
     auto nearest = playerFootPosition();
