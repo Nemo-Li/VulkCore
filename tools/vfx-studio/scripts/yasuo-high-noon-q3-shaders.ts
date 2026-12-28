@@ -63,14 +63,14 @@ void main() {
   vec2 gradientScale = vec2(1.0, 1.0 / width);
   vec4 wind = textureGrad(uTexture, vec2(along, clamp(across, 0.0, 1.0)),
                           dFdx(texturePhase) * gradientScale, dFdy(texturePhase) * gradientScale);
-  float alongFade = smoothstep(0.015, 0.34, min(along, 1.0 - along));
-  float acrossFade = smoothstep(0.02, 0.36, min(across, 1.0 - across));
+  float alongFade = smoothstep(0.015, 0.23, min(along, 1.0 - along));
+  float acrossFade = smoothstep(0.02, 0.27, min(across, 1.0 - across));
   float heightFade = smoothstep(0.0, 0.27, height) * (1.0 - smoothstep(0.58, 1.0, height));
   vec3 toCamera = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(-vViewPosition);
   float facing = abs(dot(normalize(vViewNormal), toCamera));
   // Let each wisp disappear before it reaches the visible silhouette of the funnel mesh.
-  float silhouetteFade = smoothstep(0.16, 0.76, facing);
-  float coverage = wind.a * smoothstep(0.018, 0.28, wind.a);
+  float silhouetteFade = smoothstep(0.12, 0.62, facing);
+  float coverage = sqrt(wind.a) * smoothstep(0.015, 0.20, wind.a);
   float alpha = coverage * alongFade * acrossFade * heightFade * silhouetteFade *
                 uOpacity * softIntersection(-vViewPosition.z);
   if (alpha < 0.001) discard;
@@ -78,7 +78,7 @@ void main() {
   vec4 ramp = texture(uGradient, vec2(clamp(0.18 + 0.38 * height + 0.20 * across, 0.0, 1.0), 0.5));
   float brightness = max(wind.r, max(wind.g, wind.b));
   vec3 color = mix(uSecondary, uTint, clamp(brightness * 1.75, 0.0, 1.0));
-  color = mix(color, ramp.rgb * 1.7 + color * 0.40, ramp.a * 0.48);
+  color = mix(color, ramp.rgb * 1.7 + color * 0.40, ramp.a * 0.22);
   outColor = vec4(color * uIntensity, alpha);
 }
 `;

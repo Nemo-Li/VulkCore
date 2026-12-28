@@ -64,7 +64,8 @@ void Renderer::simulateFrame(const FrameTiming& timing, bool viewportHovered, Fr
     }
 #endif
     updatePlayerController(particleDeltaSeconds, viewportHovered);
-    if (playerController_.dashStarted()) {
+    if (playerController_.dashStarted() ||
+        (playerController_.airStriking() && playerController_.triggeredSkill() == PlayerSkill::R)) {
         // The previous render still contains the pose at the start of the dash.
         capturePlayerAfterimage();
         nextPlayerAfterimageSample_ = kDashAfterimageInterval;
@@ -103,6 +104,7 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     const auto clipFromScene = buildCamera(packet.camera);
     packet.clipFromScene = clipFromScene;
 #ifdef VULKCORE_DESKTOP_EDITOR
+    playerAimClip_ = clipFromScene;
     if (clipFromScene && mode_ == Mode::ModelViewer) editor_.drawViewerPoints(*clipFromScene);
     if (clipFromScene) {
         if (terrainEditorActive()) editor_.updateTerrainEditorTool(*clipFromScene, viewportHovered);

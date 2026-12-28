@@ -14,6 +14,7 @@ using namespace renderer_detail;
 void Renderer::configurePlayerRunAnimation() {
     auto setup = preparePlayerAnimation(session_.document_.mesh, playerModelAutoScale_);
     session_.simulation_.playerClips = setup.clips;
+    playerController_.setAerialUltimate(setup.clips.aerialUltimate);
     for (std::size_t i = 0; i < setup.skillDurations.size(); ++i) {
         if (setup.skillDurations[i]) {
             playerController_.configureSkillAnimation(static_cast<PlayerSkill>(i), *setup.skillDurations[i]);
@@ -66,9 +67,14 @@ glm::mat4 Renderer::playerVisualTransform() const {
         playerModelAutoScale_,
         std::numeric_limits<float>::epsilon()
     );
+    // Spell4 already raises both root bones. Remove that travel from the mesh
+    // because the dynamic player capsule now performs the ascent and descent.
+    const float phase = playerController_.airStrikePhase();
+    const float rootLift = 2.6f * glm::smoothstep(0.11f, 0.18f, phase) *
+        (1.0f - glm::smoothstep(0.72f, 0.785f, phase));
     return glm::translate(
                glm::mat4(1.0f),
-               playerController_.position()
+               playerController_.position() - glm::vec3(0, rootLift * safeAutoScale, 0)
            ) *
         glm::rotate(
             glm::mat4(1.0f),
@@ -135,12 +141,14 @@ void Renderer::updatePlayerAfterimages(float deltaSeconds) {
     for (auto& ghost : playerAfterimages_) {
         ghost.age = std::min(kDashAfterimageFade, ghost.age + deltaSeconds);
     }
-    if (playerController_.dashing() && nextPlayerAfterimageSample_ < PlayerController::kDashDurationSeconds &&
-        playerController_.dashAnimationTimeSeconds() >= nextPlayerAfterimageSample_) {
+    const float time = playerController_.airStriking() ? playerController_.attackAnimationTimeSeconds()
+        : playerController_.dashAnimationTimeSeconds();
+    if ((playerController_.dashing() || playerController_.airStriking()) && nextPlayerAfterimageSample_ < PlayerController::kDashDurationSeconds &&
+        time >= nextPlayerAfterimageSample_) {
         capturePlayerAfterimage();
         do {
             nextPlayerAfterimageSample_ += kDashAfterimageInterval;
-        } while (nextPlayerAfterimageSample_ <= playerController_.dashAnimationTimeSeconds());
+        } while (nextPlayerAfterimageSample_ <= time);
     }
 
 }

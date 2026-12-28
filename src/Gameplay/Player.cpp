@@ -195,6 +195,7 @@ void PlayerController::clear() {
     skillWasDown_.fill(false);
     activeSkill_ = PlayerSkill::None;
     triggeredSkill_ = PlayerSkill::None;
+    aerialUltimate_ = false;
     skillAnimationSeconds_ = kDefaultSkillAnimationSeconds;
     attackAnimationTimeSeconds_ = 0.0f;
     lookWasDown_ = false;
@@ -370,6 +371,11 @@ void PlayerController::configureSkillAnimation(PlayerSkill skill, float duration
     }
 }
 
+float PlayerController::airStrikePhase() const {
+    return airStriking() ? attackAnimationTimeSeconds_ /
+        skillAnimationSeconds_[static_cast<std::size_t>(PlayerSkill::R)] : 0.0f;
+}
+
 float PlayerController::currentFootTraction() const {
     if (footTractionSamples_.empty() || runCycleDurationSeconds_ <= 0.0f) {
         return 1.0f;
@@ -407,7 +413,8 @@ void PlayerController::update(
     bool keyboardCaptured,
     bool mouseCaptured,
     const GamepadInput& gamepad,
-    const std::array<bool, kPlayerSkillCount>& skillEnabled
+    const std::array<bool, kPlayerSkillCount>& skillEnabled,
+    std::optional<std::uint32_t> dashTarget
 ) {
     if (!active_) {
         return;
@@ -421,13 +428,37 @@ void PlayerController::update(
     static_assert(skillKeys.size() == kPlayerSkillCount);
     for (std::size_t index = 0; index < skillKeys.size(); ++index) {
         const bool down = keyPressed(window, skillKeys[index]) || gamepad.pressed(skillKeys[index]);
-        if (!dashing_ && !keyboardCaptured && skillEnabled[index] && down && !skillWasDown_[index] &&
+        if (!dashing_ && !airStriking() && !keyboardCaptured && skillEnabled[index] && down && !skillWasDown_[index] &&
             triggeredSkill_ == PlayerSkill::None) {
             triggeredSkill_ = static_cast<PlayerSkill>(index);
         }
         skillWasDown_[index] = down;
     }
-    if (triggeredSkill_ != PlayerSkill::None) {
+    if (triggeredSkill_ == PlayerSkill::R && aerialUltimate_) {
+        const auto direction = debugModeEnabled_ ? std::nullopt :
+            physics.startAirStrike(skillAnimationSeconds_[static_cast<std::size_t>(PlayerSkill::R)]);
+        if (direction) {
+            facingYawRadians_ = std::atan2(direction->x, direction->y);
+            cancelMove();
+        } else {
+            triggeredSkill_ = PlayerSkill::None;
+        }
+    }
+    const auto beginDash = [&](glm::vec2 direction) {
+        dashDirection_ = direction;
+        dashAnimationTimeSeconds_ = 0.0f;
+        dashStarted_ = dashing_ = true;
+        facingYawRadians_ = std::atan2(direction.x, direction.y);
+        activeSkill_ = PlayerSkill::None;
+        cancelMove();
+    };
+    if (triggeredSkill_ == PlayerSkill::E && dashTarget) {
+        if (const auto direction = physics.startDashThrough(*dashTarget, kDashDurationSeconds)) {
+            beginDash(*direction);
+        } else {
+            triggeredSkill_ = PlayerSkill::None;
+        }
+    } else if (triggeredSkill_ != PlayerSkill::None) {
         activeSkill_ = triggeredSkill_;
         attackAnimationTimeSeconds_ = 0.0f;
     } else if (attacking()) {
@@ -475,7 +506,7 @@ void PlayerController::update(
     }
 
     const bool dashDown = keyPressed(window, Key::Dash);
-    const bool wantsDash = !debugModeEnabled_ && !keyboardCaptured && dashDown && !dashWasDown_;
+    const bool wantsDash = !airStriking() && !debugModeEnabled_ && !keyboardCaptured && dashDown && !dashWasDown_;
     dashWasDown_ = dashDown;
     const bool jumpDown = keyPressed(window, Key::Jump) || gamepad.pressed(Key::Jump);
 
@@ -527,12 +558,8 @@ void PlayerController::update(
             ? movementDirection2D : glm::vec2(facing.x, facing.z);
         const float speed = kDashDistance / kDashDurationSeconds;
         if (physics.startPlayerDash(direction * speed, kDashDurationSeconds)) {
-            dashDirection_ = direction;
-            dashAnimationTimeSeconds_ = 0.0f;
-            dashStarted_ = dashing_ = true;
-            facingYawRadians_ = std::atan2(direction.x, direction.y);
-            activeSkill_ = triggeredSkill_ = PlayerSkill::None;
-            cancelMove();
+            beginDash(direction);
+            triggeredSkill_ = PlayerSkill::None;
         }
     }
     if (dashing_) {
@@ -540,7 +567,7 @@ void PlayerController::update(
         activeDestination.reset();
         dashAnimationTimeSeconds_ = std::min(kDashDurationSeconds, dashAnimationTimeSeconds_ + deltaSeconds);
     }
-    if (!debugModeEnabled_ && !keyboardCaptured && jumpDown && !jumpWasDown_ && grounded_ &&
+    if (!airStriking() && !debugModeEnabled_ && !keyboardCaptured && jumpDown && !jumpWasDown_ && grounded_ &&
         physics.jump(kJumpSpeed)) {
         grounded_ = false;
     }
@@ -648,6 +675,24 @@ PlayerCameraView PlayerController::cameraView(const PhysicsWorld& physics) const
     if (cameraFollowDistance_) {
         auto pose = followCameraPose_.value_or(desiredFollowCameraPose());
         if (!followCameraPose_) pose.distance = followCameraClearance(physics, pose.yaw, pose.distance);
+        const float phase = airStrikePhase();
+        const float focus = glm::smoothstep(0.0f, 0.25f, phase) *
+            (1.0f - glm::smoothstep(0.68f, 1.0f, phase));
+        if (focus > 0.0f) {
+            // Ease toward a three-quarter view of both combatants without changing the player's orbit.
+            const float angle = std::remainder(pose.yaw - facingYawRadians_, 2.0f * kPi);
+            const float side = angle < 0 ? -1.0f : 1.0f;
+            const float desired = side * std::clamp(std::abs(angle), 0.95f, 2.2f);
+            const float yaw = pose.yaw + focus * (desired - angle);
+            const auto aim = position_ + forwardFromYaw(facingYawRadians_) * 0.62f + glm::vec3(0, 1.0f, 0);
+            const auto offset = glm::vec3(0, 1.15f, 0) - forwardFromYaw(yaw) * 4.9f;
+            const auto eyeOffset = glm::mix(pivot - forwardFromYaw(yaw) * pose.distance - aim, offset, focus);
+            const auto dir = glm::normalize(eyeOffset);
+            const auto eye = aim + dir * physics.terrainSweepDistance(aim, dir, glm::length(eyeOffset), kCameraCollisionRadius);
+            const auto normalLook = forwardFromYaw(yaw) * std::cos(pose.elevation) -
+                glm::vec3(0, std::sin(pose.elevation), 0);
+            return {eye, eye + glm::mix(normalLook, -dir, focus)};
+        }
         const glm::vec3 forward = forwardFromYaw(pose.yaw);
         const glm::vec3 eye = pivot - forward * pose.distance;
         const glm::vec3 look = forward * std::cos(pose.elevation) -

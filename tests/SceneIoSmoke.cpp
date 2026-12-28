@@ -36,9 +36,12 @@ void checkScene(const fs::path& path, bool exported) {
         require(source.savedPatrols.contains(1) && source.savedPatrols.at(1).speed == 0.8f,
                 "missing enemy patrol");
         require(source.forestSpecies.size() == 3 && source.sceneHasPlayer, "terrain/player mismatch");
-        require(settings.pendingRealtimeEffects.size() == 1 &&
-                settings.pendingRealtimeEffects.front().skillIndex == kPlayerSkillKeys.find('Q'),
-                "expected only the Q skill effect");
+        bool wind = false, strike = false;
+        for (const auto& effect : settings.pendingRealtimeEffects) {
+            if (effect.skillIndex == kPlayerSkillKeys.find('Q')) wind = effect.skill.travelSpeed > 0;
+            if (effect.skillIndex == kPlayerSkillKeys.find('R')) strike = effect.skill.followPlayer;
+        }
+        require(wind && strike, "missing traveling Q or player-following R");
     } else if (name == "solid_to_wireframe.scene") {
         require(source.modelReferences.size() == 3 && settings.transition.enabled, "transition mismatch");
         require(!settings.pendingMaterials.empty(), "missing materials");

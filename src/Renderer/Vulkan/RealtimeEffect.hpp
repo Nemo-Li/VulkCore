@@ -2,6 +2,7 @@
 
 #include "vulkcore/Renderer/Vulkan/VulkanRenderer.hpp"
 #include <stdexcept>
+#include <unordered_set>
 
 namespace VulkCore {
 namespace effect_detail {
@@ -109,6 +110,7 @@ public:
         float yaw;
         float delay;
         std::optional<float> startGround;
+        std::unordered_set<std::uint32_t> hitEnemies{};
     };
     std::optional<Travel> travel;
     std::vector<effect_detail::Layer> layers;

@@ -259,5 +259,90 @@ int main() {
     physics.setPlayerDebugMovement({0, -3}, 0);
     for (int step = 0; step < 60; ++step) physics.simulate(1.0f / 60.0f);
     if (physics.playerFootPosition().z > -2) return 25;
+    // E must pick the aimed opponent, phase through it, and restore contacts afterward.
+    physics.createPlayer({-4, 0.02f, 4}, 1.58f, 0.27f, false);
+    const auto advance = [&](int steps) {
+        for (int i = 0; i < steps; ++i) physics.simulate(1.0f / 60.0f);
+    };
+    advance(30);
+    physics.moveCharacterCapsule(10, {-4, 0, 1}, 2.4f, 0.45f);
+    physics.moveCharacterCapsule(11, {-4, 0, -2}, 2.4f, 0.45f);
+    using Ray = VulkCore::PhysicsWorld::AimRay;
+    if (!physics.dashTargetDistance(10, Ray{{-4, 1, 8}, {0, 0, -1}}) ||
+        physics.dashTargetDistance(10, Ray{{-2, 1, 8}, {0, 0, -1}}) ||
+        physics.startDashThrough(11, 0.25f) || physics.startDashThrough(99, 0.25f)) {
+        std::cerr << "target aim or range check failed\n";
+        return 26;
+    }
+    if (!physics.startDashThrough(10, 0.25f)) return 27;
+    advance(15);
+    if (physics.playerFootPosition().z > 0.2f || physics.startDashThrough(10, 0.25f) ||
+        !physics.startDashThrough(11, 0.25f)) {
+        std::cerr << "target dash or chaining failed at " << physics.playerFootPosition().z << '\n';
+        return 28;
+    }
+    advance(15);
+    if (physics.playerFootPosition().z > -2.75f) return 29;
+    physics.setPlayerDebugMovement({0, 3}, 0);
+    advance(90);
+    if (physics.playerFootPosition().z > -2.6f) {
+        std::cerr << "contact was not restored after targeted dash\n";
+        return 30;
+    }
+    physics.setPlayerFootTraction({}, 0, 1);
+    advance(300);
+    if (!physics.startDashThrough(11, 0.25f)) return 31;
+    advance(15);
+    if (physics.playerFootPosition().z > 0.4f) {
+        std::cerr << "dash ignored a second, unselected opponent\n";
+        return 32;
+    }
+    // A fast wind can pass completely through a target between two frames.
+    physics.moveCharacterCapsule(20, {-5, 0, 6}, 2, 0.4f);
+    physics.moveCharacterCapsule(21, {-5, 0, 8}, 2, 0.4f);
+    const VulkCore::PhysicsWorld::CapsuleMotion wind{{-8, 0, 6}, {-2, 0, 6}, 3, 1};
+    if (physics.tryKnockUp(21, wind, 9) || !physics.tryKnockUp(20, wind, 9) ||
+        physics.tryKnockUp(20, wind, 9)) return 33;
+    advance(15);
+    const float rising = physics.airborneFootHeight(20).value_or(-1);
+    physics.moveCharacterCapsule(20, {-4, 0, 6}, 2, 0.4f);
+    advance(16);
+    const float apex = physics.airborneFootHeight(20).value_or(-1);
+    advance(15);
+    const float falling = physics.airborneFootHeight(20).value_or(-1);
+    if (rising < 1.4f || apex < 2.0f || apex > 2.3f || falling >= apex || falling <= 0) {
+        std::cerr << "Unexpected launch arc: " << rising << ", " << apex << ", " << falling << '\n';
+        return 34;
+    }
+    advance(25);
+    if (physics.airborneFootHeight(20)) return 35;
+    physics.moveCharacterCapsule(20, {5, 1, 5}, 2, 0.4f);
+    advance(2);
+    const VulkCore::PhysicsWorld::CapsuleMotion overlap{{5, 1, 5}, {5, 1, 5}, 3, 1};
+    if (!physics.tryKnockUp(20, overlap, 9)) return 36;
+    advance(75);
+    if (physics.airborneFootHeight(20)) return 37;
+    // R should preserve a late Q hit through the strike and release it on impact.
+    physics.createPlayer({-5, 0.02f, 0}, 1.58f, 0.27f, false);
+    advance(10);
+    if (physics.startAirStrike(1.36f)) return 38;
+    physics.moveCharacterCapsule(20, {-5, 0, 6}, 2, 0.4f);
+    if (!physics.tryKnockUp(20, wind, 9) || !physics.tryKnockUp(21,
+        {{-5, 0, 8}, {-5, 0, 8}, 3, 1}, 9)) return 39;
+    advance(50);
+    const auto facing = physics.startAirStrike(1.36f);
+    if (!facing || facing->y < 0.99f || physics.startAirStrike(1.36f)) return 40;
+    advance(35);
+    const auto strikePosition = physics.playerFootPosition();
+    if (!physics.airStrikeActive() || strikePosition.y < 2 || strikePosition.z < 4.8f ||
+        strikePosition.z > 5.2f || physics.airborneFootHeight(20).value_or(0) < 2 ||
+        physics.airborneFootHeight(21)) return 41;
+    advance(55);
+    if (physics.airStrikeActive() || !physics.playerGrounded() || physics.airborneFootHeight(20)) return 42;
+    if (!physics.tryKnockUp(20, wind, 9) || !physics.startAirStrike(1.36f)) return 43;
+    advance(7);
+    physics.removeCharacterCapsule(20);
+    advance(60);
+    if (physics.airStrikeActive() || !physics.playerGrounded()) return 44;
     return 0;
 }

@@ -1,6 +1,7 @@
 #include "vulkcore/Scene/SceneSerializer.hpp"
 #include "vulkcore/Renderer/Renderer.hpp"
 #include "RendererPrivate.hpp"
+#include "vulkcore/Physics/PhysicsWorld.hpp"
 #include "vulkcore/Utils/ModelLoader.hpp"
 #include <imgui.h>
 #include <fstream>
@@ -310,21 +311,34 @@ void Renderer::updateRealtimeEffects(float dt) {
     for (auto& [id, effect] : realtimeEffects_) {
         if (!effect->playing) continue;
         effect->time += dt;
+        if (auto& travel = effect->travel; travel && effect->time > travel->delay) {
+            auto position = travel->origin + travel->velocity *
+                (std::min(effect->time, effect->duration) - travel->delay);
+            if (terrainScene_ && travel->startGround) {
+                if (const auto ground = terrainScene_->renderedHeightAtWorld({position.x, position.z})) {
+                    position.y += *ground - *travel->startGround;
+                }
+            }
+            const auto& q = playerSkillEffects_[static_cast<std::size_t>(PlayerSkill::Q)];
+            if (q && q->nodeId == id && physicsWorld_ && playerController_.active() && !editor_.sceneEditMode_) {
+                // Sweep the dense core, excluding the faint outer wisps.
+                constexpr float launchSpeed = 9.0f;
+                const PhysicsWorld::CapsuleMotion wind{effect->position.value_or(travel->origin),
+                    position, 3.0f, 1.0f};
+                for (const auto& [enemy, patrol] : session_.document_.patrols) {
+                    if (!travel->hitEnemies.contains(enemy) && physicsWorld_->tryKnockUp(enemy, wind, launchSpeed)) {
+                        travel->hitEnemies.insert(enemy);
+                    }
+                }
+            }
+            effect->position = position;
+        }
         if (effect->time >= effect->duration) {
             if (!effect->loop) {
                 effect->playing = false;
                 continue;
             }
             effect->time = std::fmod(effect->time, effect->duration);
-        }
-        if (const auto& travel = effect->travel; travel && effect->time > travel->delay) {
-            auto position = travel->origin + travel->velocity * (effect->time - travel->delay);
-            if (terrainScene_ && travel->startGround) {
-                if (const auto ground = terrainScene_->renderedHeightAtWorld({position.x, position.z})) {
-                    position.y += *ground - *travel->startGround;
-                }
-            }
-            effect->position = position;
         }
     }
 }

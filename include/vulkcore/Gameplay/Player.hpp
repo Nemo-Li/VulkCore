@@ -66,7 +66,8 @@ public:
         bool keyboardCaptured,
         bool mouseCaptured,
         const GamepadInput& gamepad,
-        const std::array<bool, kPlayerSkillCount>& skillEnabled
+        const std::array<bool, kPlayerSkillCount>& skillEnabled,
+        std::optional<std::uint32_t> dashTarget = std::nullopt
     );
 
     bool active() const { return active_; }
@@ -93,6 +94,9 @@ public:
     bool dashStarted() const { return dashStarted_; }
     float dashAnimationTimeSeconds() const { return dashAnimationTimeSeconds_; }
     float runAnimationTimeSeconds() const { return runAnimationTimeSeconds_; }
+    void setAerialUltimate(bool enabled) { aerialUltimate_ = enabled; }
+    bool airStriking() const { return aerialUltimate_ && activeSkill_ == PlayerSkill::R; }
+    float airStrikePhase() const;
     bool attacking() const { return activeSkill_ != PlayerSkill::None; }
     PlayerSkill activeSkill() const { return activeSkill_; }
     PlayerSkill triggeredSkill() const { return triggeredSkill_; }
@@ -119,6 +123,7 @@ private:
     bool grounded_ = true;
     bool moving_ = false;
     bool jumpWasDown_ = false;
+    bool aerialUltimate_ = false;
     bool dashWasDown_ = false;
     bool dashing_ = false;
     bool dashStarted_ = false;

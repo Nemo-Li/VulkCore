@@ -44,6 +44,7 @@ struct PlayerClips {
     std::optional<std::uint32_t> run;
     std::optional<std::uint32_t> dash;
     float dashDuration = 0;
+    bool aerialUltimate = false;
     std::array<std::optional<std::uint32_t>, kPlayerSkillCount> skills{};
 };
 

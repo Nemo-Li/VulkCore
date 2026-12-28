@@ -62,6 +62,28 @@ void configureCharacterShape(physx::PxShape& shape) {
     shape.setFlag(physx::PxShapeFlag::eSCENE_QUERY_SHAPE, false);
 }
 
+// word1 is reserved for the player and its current pass-through target.
+constexpr physx::PxU32 kPlayerFilter = 1;
+constexpr physx::PxU32 kDashTargetFilter = 2;
+
+physx::PxFilterFlags characterFilter(physx::PxFilterObjectAttributes a, physx::PxFilterData fa,
+    physx::PxFilterObjectAttributes b, physx::PxFilterData fb, physx::PxPairFlags& flags,
+    const void* data, physx::PxU32 size) {
+    if ((fa.word1 == kPlayerFilter && fb.word1 == kDashTargetFilter) ||
+        (fb.word1 == kPlayerFilter && fa.word1 == kDashTargetFilter)) {
+        return physx::PxFilterFlag::eSUPPRESS;
+    }
+    return physx::PxDefaultSimulationFilterShader(a, fa, b, fb, flags, data, size);
+}
+
+void setDashTargetFilter(physx::PxRigidDynamic& actor, bool enabled) {
+    physx::PxShape* shape = nullptr;
+    actor.getShapes(&shape, 1);
+    auto filter = shape->getSimulationFilterData();
+    filter.word1 = enabled ? kDashTargetFilter : 0;
+    shape->setSimulationFilterData(filter);
+}
+
 std::uint32_t workerThreadCount() {
     const std::uint32_t hardwareThreads = std::thread::hardware_concurrency();
     if (hardwareThreads <= 1) {
@@ -96,6 +118,8 @@ struct PhysicsWorld::Impl {
         physx::PxRigidDynamic* actor;
         physx::PxVec3 target;
         float height, radius;
+        float dashLock = 0.0f;
+        std::optional<float> previousAirborneY = std::nullopt;
     };
     std::unordered_map<std::uint32_t, Character> characters;
     physx::PxRigidDynamic* playerActor = nullptr;
@@ -115,6 +139,52 @@ struct PhysicsWorld::Impl {
     std::optional<physx::PxVec3> playerDebugVelocity;
     glm::vec2 playerDashVelocity{0.0f};
     float playerDashRemaining = 0.0f;
+    std::optional<std::uint32_t> passThrough;
+
+    struct AirStrike {
+        std::uint32_t enemy;
+        glm::vec3 origin, destination;
+        float duration;
+        float elapsed = 0;
+    };
+    std::optional<AirStrike> strike;
+
+    void advanceAirStrike() {
+        auto& action = *strike;
+        auto& body = characters.at(action.enemy);
+        action.elapsed += kFixedTimeStep;
+        const float phase = action.elapsed / action.duration;
+        // Drive dynamic bodies through the solver so terrain and other actors still block travel.
+        const auto velocityTo = [](const glm::vec3& delta, float limit) {
+            const float speed = glm::length(delta) / kFixedTimeStep;
+            auto velocity = toPhysX(delta) / kFixedTimeStep;
+            if (speed > limit) velocity *= limit / speed;
+            velocity.y += kGravity * kFixedTimeStep;
+            return velocity;
+        };
+        if (phase < 0.72f) {
+            const float lift = 2.2f;
+            const float error = body.target.y + lift - body.actor->getGlobalPose().p.y;
+            body.actor->setLinearVelocity(velocityTo({0, error, 0}, 10.0f));
+            auto goal = glm::mix(action.origin, action.destination, glm::smoothstep(0.025f, 0.19f, phase));
+            goal.y += lift * glm::smoothstep(0.04f, 0.18f, phase);
+            playerActor->setLinearVelocity(velocityTo(goal - rawPlayerFootPosition(), 90.0f));
+        } else {
+            // The finishing blow releases both bodies back to gravity and contact resolution.
+            body.actor->setLinearVelocity({0, -17.0f, 0});
+            playerActor->setLinearVelocity({0, -16.0f, 0});
+            strike.reset();
+        }
+    }
+
+    void finishDash() {
+        playerDashRemaining = 0.0f;
+        if (!passThrough) return;
+        if (auto it = characters.find(*passThrough); it != characters.end()) {
+            setDashTargetFilter(*it->second.actor, false);
+        }
+        passThrough.reset();
+    }
 
     Impl() {
         try {
@@ -149,7 +219,7 @@ struct PhysicsWorld::Impl {
             physx::PxSceneDesc sceneDescription(physics->getTolerancesScale());
             sceneDescription.gravity = physx::PxVec3(0.0f, -kGravity, 0.0f);
             sceneDescription.cpuDispatcher = dispatcher;
-            sceneDescription.filterShader = physx::PxDefaultSimulationFilterShader;
+            sceneDescription.filterShader = characterFilter;
             sceneDescription.flags |= physx::PxSceneFlag::eENABLE_CCD;
             if (!sceneDescription.isValid()) {
                 throw std::runtime_error("the PhysX scene description is invalid");
@@ -215,6 +285,7 @@ struct PhysicsWorld::Impl {
     }
 
     void removePlayer() {
+        strike.reset();
         if (playerActor != nullptr) {
             playerActor->release();
             playerActor = nullptr;
@@ -231,7 +302,7 @@ struct PhysicsWorld::Impl {
         playerReachedDestination = false;
         playerFootContactStrength = 1.0f;
         playerDebugVelocity.reset();
-        playerDashRemaining = 0.0f;
+        finishDash();
     }
 
     glm::vec3 rawPlayerFootPosition() const {
@@ -658,6 +729,7 @@ void PhysicsWorld::createPlayer(
         throw std::runtime_error("PhysX failed to create the player collision shape");
     }
     configureCharacterShape(*playerShape);
+    playerShape->setSimulationFilterData(physx::PxFilterData(0, kPlayerFilter, 0, 0));
     impl_->playerActor->attachShape(*playerShape);
     playerShape->release();
 
@@ -715,6 +787,7 @@ void PhysicsWorld::moveCharacterCapsule(
     if (!pose.isValid()) throw std::invalid_argument("invalid character position");
     if (auto it = impl_->characters.find(id); it != impl_->characters.end()) {
         auto& body = it->second;
+        if (body.previousAirborneY) return;
         if (body.height != height || body.radius != radius) {
             physx::PxShape* shape = nullptr;
             body.actor->getShapes(&shape, 1);
@@ -735,8 +808,51 @@ void PhysicsWorld::moveCharacterCapsule(
     impl_->characters.emplace(id, Impl::Character{actor, pose.p, height, radius});
 }
 
+bool PhysicsWorld::tryKnockUp(std::uint32_t id, const CapsuleMotion& sweep, float verticalSpeed) {
+    const auto it = impl_->characters.find(id);
+    if (it == impl_->characters.end() || it->second.previousAirborneY ||
+        !std::isfinite(verticalSpeed) || verticalSpeed <= 0.0f) return false;
+    auto& body = it->second;
+    const auto rotation = uprightCapsuleRotation();
+    const auto wind = characterGeometry(sweep.height, sweep.radius);
+    const auto enemy = characterGeometry(body.height, body.radius);
+    const physx::PxTransform start(toPhysX(sweep.from) + physx::PxVec3(0, sweep.height * 0.5f, 0), rotation);
+    // The route target is the visible pose, submitted after the last fixed step.
+    const physx::PxTransform target(body.target, rotation);
+    const auto travel = toPhysX(sweep.to - sweep.from);
+    const float distance = travel.magnitude();
+    physx::PxGeomSweepHit hit;
+    if (!physx::PxGeometryQuery::overlap(wind, start, enemy, target) &&
+        (distance <= 1e-6f || !physx::PxGeometryQuery::sweep(travel / distance, distance,
+            wind, start, enemy, target, hit))) return false;
+
+    auto& actor = *body.actor;
+    actor.setRigidBodyFlag(physx::PxRigidBodyFlag::eKINEMATIC, false);
+    actor.setGlobalPose(physx::PxTransform(body.target));
+    actor.setRigidDynamicLockFlags(physx::PxRigidDynamicLockFlag::eLOCK_LINEAR_X |
+        physx::PxRigidDynamicLockFlag::eLOCK_LINEAR_Z | physx::PxRigidDynamicLockFlag::eLOCK_ANGULAR_X |
+        physx::PxRigidDynamicLockFlag::eLOCK_ANGULAR_Y | physx::PxRigidDynamicLockFlag::eLOCK_ANGULAR_Z);
+    actor.setLinearVelocity(physx::PxVec3(0));
+    actor.addForce(physx::PxVec3(0, actor.getMass() * verticalSpeed, 0), physx::PxForceMode::eIMPULSE);
+    body.previousAirborneY = body.target.y;
+    return true;
+}
+
+std::optional<float> PhysicsWorld::airborneFootHeight(std::uint32_t id) const {
+    const auto it = impl_->characters.find(id);
+    if (it == impl_->characters.end() || !it->second.previousAirborneY) return {};
+    const auto& body = it->second;
+    const float t = std::clamp(impl_->accumulator / kFixedTimeStep, 0.0f, 1.0f);
+    return glm::mix(*body.previousAirborneY, body.actor->getGlobalPose().p.y, t) - body.height * 0.5f;
+}
+
 void PhysicsWorld::removeCharacterCapsule(std::uint32_t id) {
     if (auto it = impl_->characters.find(id); it != impl_->characters.end()) {
+        if (impl_->strike && impl_->strike->enemy == id) {
+            impl_->playerActor->setLinearVelocity(physx::PxVec3(0));
+            impl_->strike.reset();
+        }
+        if (impl_->passThrough == id) impl_->passThrough.reset();
         it->second.actor->release();
         impl_->characters.erase(it);
     }
@@ -785,7 +901,7 @@ void PhysicsWorld::setPlayerFootTraction(
 }
 
 void PhysicsWorld::setPlayerDebugMovement(const glm::vec2& horizontalVelocity, float ascentSpeed) {
-    impl_->playerDashRemaining = 0.0f;
+    impl_->finishDash();
     impl_->playerDebugVelocity.emplace(
         std::isfinite(horizontalVelocity.x) ? horizontalVelocity.x : 0.0f,
         std::isfinite(ascentSpeed) ? std::max(0.0f, ascentSpeed) : 0.0f,
@@ -803,6 +919,69 @@ bool PhysicsWorld::startPlayerDash(const glm::vec2& horizontalVelocity, float du
     impl_->playerDashVelocity = horizontalVelocity;
     impl_->playerDashRemaining = duration;
     return true;
+}
+
+std::optional<float> PhysicsWorld::dashTargetDistance(std::uint32_t id, const std::optional<AimRay>& aim) const {
+    const auto it = impl_->characters.find(id);
+    if (it == impl_->characters.end() || !impl_->playerActor || !impl_->grounded || playerDashing()) return {};
+    const auto& target = it->second;
+    if (target.dashLock > 0.0f) return {};
+    const auto offset = fromPhysX(target.target) - playerFootPosition();
+    const float distance = glm::length(glm::vec2(offset.x, offset.z));
+    if (distance < 0.001f || distance > kDashTargetRange ||
+        std::abs(offset.y - target.height * 0.5f) > 2.0f) return {};
+    if (!aim) return distance;
+    physx::PxGeomRaycastHit hit;
+    if (!physx::PxGeometryQuery::raycast(toPhysX(aim->origin), toPhysX(aim->direction),
+            characterGeometry(target.height, target.radius),
+            physx::PxTransform(target.target, uprightCapsuleRotation()), 1000.0f,
+            physx::PxHitFlag::eDEFAULT, 1, &hit)) return {};
+    if (raycastTerrain(aim->origin, aim->direction, hit.distance)) return {};
+    return hit.distance;
+}
+
+std::optional<glm::vec2> PhysicsWorld::startDashThrough(std::uint32_t id, float duration) {
+    const auto distance = dashTargetDistance(id, std::nullopt);
+    if (!distance || duration <= 0.0f) return {};
+    auto& target = impl_->characters.at(id);
+    const auto offset = fromPhysX(target.target) - playerFootPosition();
+    const auto direction = glm::vec2(offset.x, offset.z) / *distance;
+    // Leave room for both capsules and the target's patrol stride during the dash.
+    const float travel = std::max(4.0f, *distance + target.radius + impl_->playerRadius + 0.95f);
+    if (!startPlayerDash(direction * (travel / duration), duration)) return {};
+    setDashTargetFilter(*target.actor, true);
+    impl_->passThrough = id;
+    target.dashLock = kDashTargetLockSeconds;
+    return direction;
+}
+
+std::optional<glm::vec2> PhysicsWorld::startAirStrike(float animationDuration) {
+    if (!hasPlayer() || playerDashing() || impl_->strike || !std::isfinite(animationDuration) ||
+        animationDuration <= 0) return {};
+    const auto origin = playerFootPosition();
+    constexpr float range = 14.0f;
+    float nearest = range;
+    std::optional<std::uint32_t> selected;
+    for (const auto& [id, body] : impl_->characters) {
+        if (!body.previousAirborneY) continue;
+        const auto foot = fromPhysX(body.target) - glm::vec3(0, body.height * 0.5f, 0);
+        const float distance = glm::distance(foot, origin);
+        if (distance > nearest || (distance == nearest && selected && id > *selected)) continue;
+        nearest = distance;
+        selected = id;
+    }
+    if (!selected) return {};
+    const auto& body = impl_->characters.at(*selected);
+    auto destination = fromPhysX(body.target) - glm::vec3(0, body.height * 0.5f, 0);
+    const glm::vec2 offset(destination.x - origin.x, destination.z - origin.z);
+    const auto facing = glm::length(offset) > 0.001f ? glm::normalize(offset) : glm::vec2(0, 1);
+    destination -= glm::vec3(facing.x, 0, facing.y) * (body.radius + impl_->playerRadius + 0.32f);
+    impl_->strike = Impl::AirStrike{*selected, origin, destination, animationDuration};
+    return facing;
+}
+
+bool PhysicsWorld::airStrikeActive() const {
+    return impl_->strike.has_value();
 }
 
 bool PhysicsWorld::playerDashing() const {
@@ -831,7 +1010,9 @@ void PhysicsWorld::simulate(float deltaSeconds) {
     );
     while (impl_->accumulator >= kFixedTimeStep) {
         const bool dashStep = playerDashing();
-        if (dashStep) {
+        if (impl_->strike) {
+            impl_->advanceAirStrike();
+        } else if (dashStep) {
             const glm::vec2 horizontal = impl_->playerDashVelocity *
                 std::min(1.0f, impl_->playerDashRemaining / kFixedTimeStep);
             const float vertical = impl_->playerActor->getLinearVelocity().y;
@@ -846,9 +1027,14 @@ void PhysicsWorld::simulate(float deltaSeconds) {
         }
         // Distribute patrol displacement over all substeps of a slow frame.
         const int steps = std::max(1, static_cast<int>(impl_->accumulator / kFixedTimeStep));
-        for (const auto& entry : impl_->characters) {
-            const auto& body = entry.second;
+        for (auto& entry : impl_->characters) {
+            auto& body = entry.second;
+            body.dashLock = std::max(0.0f, body.dashLock - kFixedTimeStep);
             const auto current = body.actor->getGlobalPose().p;
+            if (body.previousAirborneY) {
+                body.previousAirborneY = current.y;
+                continue;
+            }
             if (current != body.target) {
                 body.actor->setKinematicTarget(physx::PxTransform(current + (body.target - current) / float(steps)));
             }
@@ -857,10 +1043,23 @@ void PhysicsWorld::simulate(float deltaSeconds) {
         if (!impl_->scene->fetchResults(true)) {
             throw std::runtime_error("PhysX failed to fetch simulation results");
         }
+        for (auto& [id, body] : impl_->characters) {
+            if (!body.previousAirborneY || (impl_->strike && impl_->strike->enemy == id)) continue;
+            auto& actor = *body.actor;
+            const float y = actor.getGlobalPose().p.y;
+            // Wait for the solver to stop the fall. The route also supplies a floor
+            // for characters placed on a surface without a cooked terrain collider.
+            if (y > body.target.y && (y > body.target.y + kGroundProbeDistance ||
+                std::abs(actor.getLinearVelocity().y) > 0.1f)) continue;
+            actor.setRigidDynamicLockFlags({});
+            actor.setRigidBodyFlag(physx::PxRigidBodyFlag::eKINEMATIC, true);
+            actor.setGlobalPose(physx::PxTransform(body.target));
+            body.previousAirborneY.reset();
+        }
         if (dashStep) {
             impl_->playerDashRemaining = std::max(0.0f, impl_->playerDashRemaining - kFixedTimeStep);
             if (impl_->playerDashRemaining <= 1e-6f) {
-                impl_->playerDashRemaining = 0.0f;
+                impl_->finishDash();
                 const float vertical = impl_->playerActor->getLinearVelocity().y;
                 impl_->playerActor->setLinearVelocity({0.0f, vertical, 0.0f}, true);
             }

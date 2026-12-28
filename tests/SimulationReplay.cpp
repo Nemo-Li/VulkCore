@@ -166,6 +166,18 @@ void replayCharacterContacts() {
         turned |= world.patrolStates.at(1).returning && pos(1).x < -1;
     }
     check(turned, "blocked patrol never retreated");
+    const auto launch = pos(1);
+    check(physics.tryKnockUp(1, {launch, launch, 3, 1}, 9), "wind missed patrol");
+    for (int frame = 0; frame < 70; ++frame) {
+        physics.simulate(input.deltaSeconds);
+        check(!world.updateTransforms(doc, input), "launch modified scene");
+        if (frame == 30) {
+            check(pos(1).y > 2 && pos(1).x == launch.x && !world.patrolStates.at(1).walking,
+                "patrol overrode launch");
+            check(glm::distance(pos(1), pos(8)) < 0.001f, "child detached during launch");
+        }
+    }
+    check(!physics.airborneFootHeight(1) && std::abs(pos(1).y - launch.y) < 0.001f, "patrol failed to land");
     nodes[1].renderEnabled = false;
     for (int i = 0; i < 165; ++i) {
         world.updateTransforms(doc, input);
@@ -314,7 +326,7 @@ void replayPlayerSetup() {
     mesh.additionalNodes.emplace_back().nodeId = kPlayerSceneNodeId;
     auto& player = mesh.skeletalAnimationInstances.emplace_back();
     player.ownerNodeId = player.rootNodeId = kPlayerSceneNodeId;
-    for (const char* name : {"Run", "Run1", "Dash", "Spell3", "Attack2", "Spell1Wind"}) {
+    for (const char* name : {"Run", "Run1", "Dash", "Spell3", "Attack2", "Spell1Wind", "Attack_First", "Spell4"}) {
         auto& clip = mesh.skeletalAnimations.emplace_back();
         clip.name = name;
         clip.durationTicks = 12;
@@ -324,6 +336,7 @@ void replayPlayerSetup() {
     const auto setup = preparePlayerAnimation(mesh, 1);
     check(setup.clips.run == 1 && setup.clips.dash == 3 && setup.clips.skills[0] == 5,
         "player clip priority");
+    check(setup.clips.skills[3] == 7 && setup.clips.aerialUltimate, "air strike clip priority");
     check(near(setup.cycleDurationSeconds, 0.5f) && near(setup.clips.dashDuration, 0.5f) &&
         setup.skillDurations[0] == 0.5f && !player.enabled && !player.playing, "player setup");
 }

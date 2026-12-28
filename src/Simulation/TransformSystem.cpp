@@ -83,7 +83,7 @@ glm::mat4 nodeAnimationTransform(
 }
 
 bool updateEnemyPatrol(const EnemyPatrol& config, PatrolState& state, const ModelNode& node,
-    glm::mat4& transform, bool visible, const TransformInput& input
+    glm::mat4& transform, bool visible, bool airborne, const TransformInput& input
 ) {
     const float deltaSeconds = input.deltaSeconds;
     const float routeLength = glm::length(config.offset);
@@ -103,8 +103,8 @@ bool updateEnemyPatrol(const EnemyPatrol& config, PatrolState& state, const Mode
     const bool wasReturning = state.returning;
     state.walking = false;
     if (state.waitRemaining > 0.0f) {
-        state.waitRemaining = std::max(0.0f, state.waitRemaining - deltaSeconds);
-    } else {
+        if (!airborne) state.waitRemaining = std::max(0.0f, state.waitRemaining - deltaSeconds);
+    } else if (!airborne) {
         const float end = state.returning ? 0.0f : routeLength;
         const float stride = config.speed * deltaSeconds;
         const float next = state.returning ? std::max(end, state.distance - stride)
@@ -260,8 +260,11 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
             : objectTransform * nodeManualTransform(node, root, input.modelCenter, input.modelScale);
         const auto patrol = document.patrols.find(node.nodeId);
         const auto before = patrol != document.patrols.end() ? patrolStates[node.nodeId] : PatrolState{};
+        const auto airborneY = input.physics && patrol != document.patrols.end() && !input.editing && !isPreview
+            ? input.physics->airborneFootHeight(node.nodeId) : std::nullopt;
         const bool patrolControlled = patrol != document.patrols.end() &&
-            updateEnemyPatrol(patrol->second, patrolStates[node.nodeId], node, transform, renderEnabled, input);
+            updateEnemyPatrol(patrol->second, patrolStates[node.nodeId], node, transform,
+                renderEnabled, airborneY.has_value(), input);
         if (input.physics) {
             const auto capsule = document.characterCapsules.find(node.nodeId);
             if (capsule != document.characterCapsules.end()) {
@@ -274,6 +277,11 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
                     const glm::vec3 vertical(transform[0].y, transform[1].y, transform[2].y);
                     foot.y -= glm::dot(glm::abs(vertical), half);
                     const float scale = glm::length(glm::vec3(transform[1]));
+                    if (airborneY) {
+                        // The dynamic capsule follows the airborne mesh. Reserve its landing
+                        // spot in the patrol planner so another patrol cannot stop underneath.
+                        transform[3].y += *airborneY - foot.y;
+                    }
                     auto previous = foot;
                     if (patrolControlled && patrolStates.at(node.nodeId).walking) {
                         const auto direction = glm::normalize(patrol->second.offset);

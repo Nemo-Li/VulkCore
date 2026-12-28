@@ -256,6 +256,7 @@ int playerSkillClipScore(const SkeletalAnimationClip& clip, PlayerSkill skill) {
         if (name == "attack3") return 900;
         break;
     case PlayerSkill::R:
+        if (name == "spell4" || name == "spell4model") return 1100;
         if (name == "attackfirst") return 1000;
         if (name == "attack1") return 900;
         break;
@@ -553,6 +554,10 @@ PlayerAnimationSetup preparePlayerAnimation(MeshData& mesh, float modelAutoScale
         if (!setup.clips.skills[index]) continue;
         const auto& clip = mesh.skeletalAnimations[animationStart + *setup.clips.skills[index]];
         const double ticksPerSecond = clip.ticksPerSecond > 0.0 ? clip.ticksPerSecond : 25.0;
+        if (index == static_cast<std::size_t>(PlayerSkill::R)) {
+            const auto name = normalizedAnimationName(clip.name);
+            setup.clips.aerialUltimate = name == "spell4" || name == "spell4model";
+        }
         setup.skillDurations[index] = static_cast<float>(clip.durationTicks / ticksPerSecond);
     }
     if (bestScore < 0) return setup;

@@ -358,6 +358,9 @@ private:
         float age = 0.0f;
     };
     std::optional<PlayerMoveMarker> playerMoveMarker_;
+#ifdef VULKCORE_DESKTOP_EDITOR
+    std::optional<glm::mat4> playerAimClip_;
+#endif
     static constexpr std::size_t kMoveMarkerRingSegments = 24;
     static constexpr std::size_t kMoveMarkerArrowCount = 4;
     static constexpr std::size_t kMoveMarkerVertexCount = 6 * (kMoveMarkerRingSegments + kMoveMarkerArrowCount);

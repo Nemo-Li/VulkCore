@@ -275,6 +275,9 @@ void Renderer::initializeEmptyScene() {
     waterResourcePath_.clear();
     playerController_.clear();
     playerClickToMove_ = false;
+#ifdef VULKCORE_DESKTOP_EDITOR
+    playerAimClip_.reset();
+#endif
     playerMoveMarker_.reset();
     playerSpawnPosition_.reset();
     playerModelResourcePath_.clear();
@@ -680,6 +683,23 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetai
     session_.document_.mesh.additionalNodes.push_back(std::move(grassNode));
 }
 
+#ifdef VULKCORE_DESKTOP_EDITOR
+static std::optional<PhysicsWorld::AimRay> screenAimRay(const glm::mat4& clipFromScene, glm::vec2 mouse) {
+    const auto* viewport = ImGui::GetMainViewport();
+    const glm::dvec2 size(viewport->Size.x, viewport->Size.y);
+    if (size.x <= 0.0 || size.y <= 0.0) return std::nullopt;
+    const glm::dvec2 uv = glm::dvec2(mouse.x - viewport->Pos.x, mouse.y - viewport->Pos.y) / size;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return std::nullopt;
+    const glm::dvec2 ndc = uv * 2.0 - 1.0;
+    const glm::dmat4 sceneFromClip = glm::inverse(glm::dmat4(clipFromScene));
+    const glm::dvec4 near = sceneFromClip * glm::dvec4(ndc, 0.0, 1.0);
+    const glm::dvec4 ahead = sceneFromClip * glm::dvec4(ndc, 0.99, 1.0);
+    const glm::dvec3 origin = glm::dvec3(near) / near.w;
+    const glm::vec3 direction(glm::normalize(glm::dvec3(ahead) / ahead.w - origin));
+    return PhysicsWorld::AimRay{glm::vec3(origin), direction};
+}
+#endif
+
 void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) {
     if (!terrainScene_ || !playerController_.active()) {
         if (terrainScene_ && !session_.simulation_.gravity.empty()) physicsWorld_->simulate(deltaSeconds);
@@ -704,6 +724,39 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) 
         skillEnabled[index] = playerSkillEffects_[index].has_value() ||
             (playerClickToMove_ && session_.simulation_.playerClips.skills[index].has_value());
     }
+    std::optional<std::uint32_t> dashTarget;
+    if (playerClickToMove_ && !session_.document_.characterCapsules.empty()) {
+        const bool automatic = gamepad.pressed(Key::SkillE);
+        std::optional<PhysicsWorld::AimRay> aim;
+#ifdef VULKCORE_DESKTOP_EDITOR
+        if (!automatic && canIssuePlayerMove() && viewportHovered && playerAimClip_ &&
+            !ImGui::IsAnyItemActive() && !ImGui::GetDragDropPayload()) {
+            aim = screenAimRay(*playerAimClip_, {io.MousePos.x, io.MousePos.y});
+        }
+#endif
+        if (!keyboardCaptured && !terrainEditorActive() && !playerController_.debugModeEnabled() &&
+            (automatic || aim)) {
+            float nearest = std::numeric_limits<float>::max();
+            for (const auto& [id, patrol] : session_.document_.patrols) {
+                const auto distance = physicsWorld_->dashTargetDistance(id, aim);
+                if (distance && *distance < nearest) {
+                    nearest = *distance;
+                    dashTarget = id;
+                }
+            }
+        }
+        skillEnabled[static_cast<std::size_t>(PlayerSkill::E)] = dashTarget.has_value();
+#ifdef VULKCORE_DESKTOP_EDITOR
+        if (dashTarget && aim) {
+            auto* draw = ImGui::GetForegroundDrawList();
+            const ImVec2 at(io.MousePos.x + 19, io.MousePos.y - 14);
+            draw->AddCircleFilled(at, 11.0f, IM_COL32(12, 31, 36, 225));
+            draw->AddCircle(at, 11.0f, IM_COL32(97, 241, 223, 255), 24, 1.5f);
+            const auto size = ImGui::CalcTextSize("E");
+            draw->AddText({at.x - size.x * 0.5f, at.y - size.y * 0.5f}, IM_COL32_WHITE, "E");
+        }
+#endif
+    }
     playerController_.update(
         window_,
         deltaSeconds,
@@ -711,8 +764,10 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) 
         keyboardCaptured,
         !viewportHovered || effectCamera_ || terrainEditorActive(),
         gamepad,
-        skillEnabled
+        skillEnabled,
+        dashTarget
     );
+    if (playerController_.dashStarted()) playerMoveMarker_.reset();
     updatePlayerSkillEffects();
     if (!terrainEditorActive()) updatePlayerCamera();
 }
@@ -752,19 +807,10 @@ std::optional<glm::vec3> Renderer::terrainHitAtMouse(const glm::mat4& clipFromSc
 }
 
 std::optional<glm::vec3> Renderer::terrainHitAtScreen(const glm::mat4& clipFromScene, glm::vec2 mouse) const {
-    const auto* viewport = ImGui::GetMainViewport();
-    const glm::dvec2 size(viewport->Size.x, viewport->Size.y);
-    if (size.x <= 0.0 || size.y <= 0.0) return std::nullopt;
-    const glm::dvec2 uv = glm::dvec2(mouse.x - viewport->Pos.x, mouse.y - viewport->Pos.y) / size;
-    if (uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return std::nullopt;
-    const glm::dvec2 ndc = uv * 2.0 - 1.0;
-    const glm::dmat4 sceneFromClip = glm::inverse(glm::dmat4(clipFromScene));
-    const glm::dvec4 near = sceneFromClip * glm::dvec4(ndc, 0.0, 1.0);
-    const glm::dvec4 ahead = sceneFromClip * glm::dvec4(ndc, 0.99, 1.0);
-    const glm::dvec3 origin = glm::dvec3(near) / near.w;
-    const glm::vec3 direction(glm::normalize(glm::dvec3(ahead) / ahead.w - origin));
+    const auto ray = screenAimRay(clipFromScene, mouse);
+    if (!ray) return std::nullopt;
     const float terrainSpan = terrainScene_ ? glm::length(terrainScene_->boundsMaximum() - terrainScene_->boundsMinimum()) : 0.0f;
-    return physicsWorld_->raycastTerrain(glm::vec3(origin), direction, std::max(100.0f / modelScale_, 2.0f * terrainSpan));
+    return physicsWorld_->raycastTerrain(ray->origin, ray->direction, std::max(100.0f / modelScale_, 2.0f * terrainSpan));
 }
 #endif
 

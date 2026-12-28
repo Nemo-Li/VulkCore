@@ -59,6 +59,9 @@ public:
 
     // Upright, animation-driven character. Height includes both hemispheres.
     void moveCharacterCapsule(std::uint32_t id, const glm::vec3& footPosition, float height, float radius);
+    // A swept hit hands vertical motion to PhysX until the capsule lands.
+    bool tryKnockUp(std::uint32_t id, const CapsuleMotion& sweep, float verticalSpeed);
+    std::optional<float> airborneFootHeight(std::uint32_t id) const;
     void removeCharacterCapsule(std::uint32_t id);
     void removePlayer();
     bool hasPlayer() const;
@@ -78,7 +81,18 @@ public:
     void setPlayerDebugMovement(const glm::vec2& horizontalVelocity, float ascentSpeed);
     // Temporarily bypasses foot traction while retaining gravity, collisions and CCD.
     bool startPlayerDash(const glm::vec2& horizontalVelocity, float duration);
+    struct AimRay {
+        glm::vec3 origin, direction;
+    };
+    static constexpr float kDashTargetRange = 4.0f;
+    static constexpr float kDashTargetLockSeconds = 6.0f;
+    // With a ray, rank by the first visible capsule hit. Otherwise rank by player distance.
+    std::optional<float> dashTargetDistance(std::uint32_t id, const std::optional<AimRay>& aim) const;
+    std::optional<glm::vec2> startDashThrough(std::uint32_t id, float duration);
     bool playerDashing() const;
+    // Returns the horizontal facing direction toward the selected airborne enemy.
+    std::optional<glm::vec2> startAirStrike(float animationDuration);
+    bool airStrikeActive() const;
     bool jump(float verticalSpeed);
     void simulate(float deltaSeconds);
 
