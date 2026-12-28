@@ -243,7 +243,10 @@ int playerSkillClipScore(const SkeletalAnimationClip& clip, PlayerSkill skill) {
     const std::string name = normalizedAnimationName(clip.name);
     switch (skill) {
     case PlayerSkill::Q:
-        if (name == "spell1wind") return 1100;
+        // Spell1_Wind only animates accessories. Its zeroed body tracks collapse
+        // the skeleton when evaluated as a standalone full-body pose.
+        if (name == "spell1c") return 1100;
+        if (name == "spell1b" || name == "spell1a") return 1050;
         if (name == "attack2") return 1000;
         if (name == "attack3") return 800;
         break;

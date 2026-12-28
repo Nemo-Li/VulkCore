@@ -334,8 +334,16 @@ void replayPlayerSetup() {
         ++player.animationCount;
     }
     const auto setup = preparePlayerAnimation(mesh, 1);
-    check(setup.clips.run == 1 && setup.clips.dash == 3 && setup.clips.skills[0] == 5,
-        "player clip priority");
+    check(setup.clips.run == 1 && setup.clips.dash == 3 && setup.clips.skills[0] == 4,
+        "accessory-only wind clip displaced the full-body attack fallback");
+    auto& cast = mesh.skeletalAnimations.emplace_back();
+    cast.name = "Spell1C";
+    cast.durationTicks = 30;
+    cast.ticksPerSecond = 30;
+    ++player.animationCount;
+    const auto withCast = preparePlayerAnimation(mesh, 1);
+    check(withCast.clips.skills[0] == 8 && withCast.skillDurations[0] == 1.0f,
+        "Q must play the full-body cast at its authored duration");
     check(setup.clips.skills[3] == 7 && setup.clips.aerialUltimate, "air strike clip priority");
     check(near(setup.cycleDurationSeconds, 0.5f) && near(setup.clips.dashDuration, 0.5f) &&
         setup.skillDurations[0] == 0.5f && !player.enabled && !player.playing, "player setup");
