@@ -44,6 +44,24 @@ glm::vec3 fromPhysX(const physx::PxVec3& value) {
     return glm::vec3(value.x, value.y, value.z);
 }
 
+physx::PxCapsuleGeometry characterGeometry(float height, float radius) {
+    if (!std::isfinite(height) || !std::isfinite(radius) || radius <= 0.0f || height < 2.0f * radius) {
+        throw std::invalid_argument("invalid character capsule dimensions");
+    }
+    return physx::PxCapsuleGeometry(radius, height * 0.5f - radius);
+}
+
+physx::PxQuat uprightCapsuleRotation() {
+    return physx::PxQuat(physx::PxHalfPi, physx::PxVec3(0.0f, 0.0f, 1.0f));
+}
+
+void configureCharacterShape(physx::PxShape& shape) {
+    // PhysX capsules point along X. Keep the actor upright in Y-up world space.
+    shape.setLocalPose(physx::PxTransform(uprightCapsuleRotation()));
+    shape.setContactOffset(0.04f);
+    shape.setFlag(physx::PxShapeFlag::eSCENE_QUERY_SHAPE, false);
+}
+
 std::uint32_t workerThreadCount() {
     const std::uint32_t hardwareThreads = std::thread::hardware_concurrency();
     if (hardwareThreads <= 1) {
@@ -74,6 +92,12 @@ struct PhysicsWorld::Impl {
     std::vector<physx::PxRigidStatic*> terrainActors;
     std::vector<physx::PxTriangleMesh*> terrainMeshes;
     std::unordered_map<std::uint32_t, GravityBox> gravityBoxes;
+    struct Character {
+        physx::PxRigidDynamic* actor;
+        physx::PxVec3 target;
+        float height, radius;
+    };
+    std::unordered_map<std::uint32_t, Character> characters;
     physx::PxRigidDynamic* playerActor = nullptr;
     float playerHeight = 0.0f;
     float playerRadius = 0.0f;
@@ -236,6 +260,8 @@ struct PhysicsWorld::Impl {
             entry.second.actor->release();
         }
         gravityBoxes.clear();
+        for (auto& entry : characters) entry.second.actor->release();
+        characters.clear();
         removeTerrain();
         accumulator = 0.0f;
     }
@@ -609,12 +635,8 @@ void PhysicsWorld::createPlayer(
     float radius,
     bool useStrongFriction
 ) {
+    const auto playerGeometry = characterGeometry(height, radius);
     impl_->removePlayer();
-    if (!std::isfinite(height) || !std::isfinite(radius) ||
-        height <= 0.0f || radius <= 0.0f || height < radius * 2.0f) {
-        throw std::invalid_argument("player capsule dimensions are invalid");
-    }
-
     const glm::vec3 center = footPosition + glm::vec3(0.0f, height * 0.5f, 0.0f);
     impl_->playerActor = impl_->physics->createRigidDynamic(
         physx::PxTransform(toPhysX(center))
@@ -623,8 +645,6 @@ void PhysicsWorld::createPlayer(
         throw std::runtime_error("PhysX failed to create the player actor");
     }
 
-    const float halfCylinderHeight = std::max(0.0f, height * 0.5f - radius);
-    const physx::PxCapsuleGeometry playerGeometry(radius, halfCylinderHeight);
     // With position-based orders, cached friction anchors can pull the capsule
     // back after arrival, even though the current order is complete.
     impl_->playerFootMaterial->setFlag(physx::PxMaterialFlag::eDISABLE_STRONG_FRICTION, !useStrongFriction);
@@ -637,16 +657,13 @@ void PhysicsWorld::createPlayer(
         impl_->removePlayer();
         throw std::runtime_error("PhysX failed to create the player collision shape");
     }
-    playerShape->setLocalPose(physx::PxTransform(
-        physx::PxQuat(physx::PxHalfPi, physx::PxVec3(0.0f, 0.0f, 1.0f))
-    ));
-    playerShape->setContactOffset(0.04f);
-    // Ground probes can hit placed models and should ignore the player's own capsule.
-    playerShape->setFlag(physx::PxShapeFlag::eSCENE_QUERY_SHAPE, false);
+    configureCharacterShape(*playerShape);
     impl_->playerActor->attachShape(*playerShape);
     playerShape->release();
 
     impl_->playerActor->setMass(kPlayerMass);
+    // Resolve opposing ground friction and character contacts during high-speed dashes.
+    impl_->playerActor->setSolverIterationCounts(12, 4);
     impl_->playerActor->setLinearDamping(0.0f);
     impl_->playerActor->setAngularDamping(1.0f);
     impl_->playerActor->setRigidDynamicLockFlags(
@@ -665,6 +682,64 @@ void PhysicsWorld::createPlayer(
     impl_->currentPlayerFootPosition = impl_->previousPlayerFootPosition;
     impl_->playerPoseInitialized = true;
     impl_->updateGroundedState();
+}
+
+bool PhysicsWorld::characterPathsCollide(const CapsuleMotion& a, const CapsuleMotion& b) {
+    // Sweep in B's moving frame so even two fast patrols swapping sides are detected.
+    const auto travel = (a.to - a.from) - (b.to - b.from);
+    const auto delta = a.from - b.from;
+    const float reach = a.radius + b.radius;
+    if (std::abs(delta.x) > reach + std::abs(travel.x) ||
+        std::abs(delta.z) > reach + std::abs(travel.z)) return false;
+
+    // Allow touching characters to separate. The closest points on their upright
+    // axis segments have zero vertical separation when their Y ranges overlap.
+    const float gap = std::max(0.0f, delta.y + reach - b.height) -
+                      std::max(0.0f, -delta.y + reach - a.height);
+    if (glm::dot(glm::vec3(delta.x, gap, delta.z), travel) >= 0.0f) return false;
+
+    const auto rotation = uprightCapsuleRotation();
+    const auto center = delta + glm::vec3(0, (a.height - b.height) * 0.5f, 0);
+    const float distance = glm::length(travel);
+    physx::PxGeomSweepHit hit;
+    return physx::PxGeometryQuery::sweep(toPhysX(travel / distance), distance,
+        characterGeometry(a.height, a.radius), physx::PxTransform(toPhysX(center), rotation),
+        characterGeometry(b.height, b.radius), physx::PxTransform(rotation), hit);
+}
+
+void PhysicsWorld::moveCharacterCapsule(
+    std::uint32_t id, const glm::vec3& footPosition, float height, float radius
+) {
+    const auto geometry = characterGeometry(height, radius);
+    const physx::PxTransform pose(toPhysX(footPosition + glm::vec3(0, height * 0.5f, 0)));
+    if (!pose.isValid()) throw std::invalid_argument("invalid character position");
+    if (auto it = impl_->characters.find(id); it != impl_->characters.end()) {
+        auto& body = it->second;
+        if (body.height != height || body.radius != radius) {
+            physx::PxShape* shape = nullptr;
+            body.actor->getShapes(&shape, 1);
+            shape->setGeometry(geometry);
+            body.height = height;
+            body.radius = radius;
+        }
+        body.target = pose.p;
+        return;
+    }
+    auto* actor = physx::PxCreateKinematic(*impl_->physics, pose, geometry, *impl_->material, 1.0f);
+    if (!actor) throw std::runtime_error("PhysX failed to create character capsule");
+    physx::PxShape* shape = nullptr;
+    actor->getShapes(&shape, 1);
+    configureCharacterShape(*shape);
+    actor->setRigidBodyFlag(physx::PxRigidBodyFlag::eENABLE_SPECULATIVE_CCD, true);
+    impl_->scene->addActor(*actor);
+    impl_->characters.emplace(id, Impl::Character{actor, pose.p, height, radius});
+}
+
+void PhysicsWorld::removeCharacterCapsule(std::uint32_t id) {
+    if (auto it = impl_->characters.find(id); it != impl_->characters.end()) {
+        it->second.actor->release();
+        impl_->characters.erase(it);
+    }
 }
 
 void PhysicsWorld::removePlayer() {
@@ -768,6 +843,15 @@ void PhysicsWorld::simulate(float deltaSeconds) {
         }
         if (impl_->playerPoseInitialized) {
             impl_->previousPlayerFootPosition = impl_->currentPlayerFootPosition;
+        }
+        // Distribute patrol displacement over all substeps of a slow frame.
+        const int steps = std::max(1, static_cast<int>(impl_->accumulator / kFixedTimeStep));
+        for (const auto& entry : impl_->characters) {
+            const auto& body = entry.second;
+            const auto current = body.actor->getGlobalPose().p;
+            if (current != body.target) {
+                body.actor->setKinematicTarget(physx::PxTransform(current + (body.target - current) / float(steps)));
+            }
         }
         impl_->scene->simulate(kFixedTimeStep);
         if (!impl_->scene->fetchResults(true)) {

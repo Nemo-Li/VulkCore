@@ -113,6 +113,68 @@ void replayPatrol() {
     check(doc.patrols.empty(), "old patrol leaked across documents");
 }
 
+void replayCharacterContacts() {
+    PhysicsWorld physics;
+    using Motion = PhysicsWorld::CapsuleMotion;
+    const Motion across{{-2, 0, 0}, {2, 0, 0}, 2.4f, 0.45f};
+    check(PhysicsWorld::characterPathsCollide(across, {{2, 0, 0}, {-2, 0, 0}, 2.4f, 0.45f}),
+        "high speed capsule swap");
+    check(!PhysicsWorld::characterPathsCollide(across, {{0, 3, 0}, {0, 3, 0}, 2.4f, 0.45f}),
+        "separate elevations blocked");
+    check(!PhysicsWorld::characterPathsCollide(across, {{-2.9f, 0, 0}, {-3, 0, 0}, 2.4f, 0.45f}),
+        "departing characters blocked");
+
+    SceneDocument doc;
+    SimulationWorld world;
+    TransformInput input;
+    input.physics = &physics;
+    input.deltaSeconds = 1.0f / 60;
+    input.groundHeight = [](glm::vec2) { return 0.0f; };
+    auto& nodes = doc.mesh.hierarchy.children;
+    const auto add = [&](unsigned id, glm::vec2 start, glm::vec2 offset) {
+        auto& node = nodes.emplace_back();
+        node.nodeId = id;
+        node.hasBounds = true;
+        node.boundsMinimum = {-0.5f, 0, -0.5f};
+        node.boundsMaximum = {0.5f, 2.4f, 0.5f};
+        node.transformTranslation = {start.x, 0, start.y};
+        doc.characterCapsules[id] = {2.4f, 0.45f};
+        auto& patrol = doc.patrols[id];
+        patrol.offset = offset;
+        patrol.speed = 2;
+        patrol.wait = 0.2f;
+    };
+    add(1, {-2, 0}, {4, 0});
+    add(2, {2, 0}, {-4, 0});
+    add(3, {-2, 10}, {4, 0});
+    add(4, {0, 8}, {0, 4});
+    // A queue closing in on a stationary, scaled character.
+    add(5, {-2.28f, 20}, {5, 0});
+    add(6, {-1.36f, 20}, {5, 0});
+    add(7, {0, 20}, {0, 0});
+    nodes.back().transformScaleFactor = 2;
+    nodes[0].children.emplace_back().nodeId = 8;
+    const auto pos = [&](unsigned id) { return glm::vec3(world.transforms.at(id)[3]); };
+    bool turned = false;
+    for (int frame = 0; frame < 300; ++frame) {
+        check(!world.updateTransforms(doc, input), "contact modified scene");
+        physics.simulate(input.deltaSeconds);
+        check(pos(2).x - pos(1).x >= 0.899f, "head-on overlap");
+        check(glm::distance(pos(3), pos(4)) >= 0.899f, "crossing overlap");
+        check(pos(6).x - pos(5).x >= 0.899f && pos(7).x - pos(6).x >= 1.349f, "queue overlap");
+        check(glm::distance(pos(1), pos(8)) < 0.001f, "child detached during contact");
+        turned |= world.patrolStates.at(1).returning && pos(1).x < -1;
+    }
+    check(turned, "blocked patrol never retreated");
+    nodes[1].renderEnabled = false;
+    for (int i = 0; i < 165; ++i) {
+        world.updateTransforms(doc, input);
+        physics.simulate(input.deltaSeconds);
+        if (pos(1).x > 0.5f) return;
+    }
+    check(false, "hidden patrol blocked character");
+}
+
 void replayGravity() {
     PhysicsWorld physics;
     TerrainMeshData plane;
@@ -151,6 +213,26 @@ void replayGravity() {
     node.renderEnabled = false;
     world.updateTransforms(doc, input);
     check(!physics.gravityBoxRenderCenter(0), "hidden collider retained");
+
+    // Exercise a scaled, moving character through the scene transform path.
+    world.gravity.clear();
+    input.editing = false;
+    node.renderEnabled = node.hasBounds = true;
+    node.transformScaleFactor = 1.3f;
+    doc.characterCapsules[0] = {14, 2.5f};
+    doc.patrols[0].offset = {10, 0};
+    doc.patrols[0].speed = 0.8f;
+    physics.createPlayer({4, 0.01f, 0}, 1.58f, 0.27f, false);
+    for (int step = 0; step < 180; ++step) {
+        world.updateTransforms(doc, input);
+        physics.simulate(input.deltaSeconds);
+    }
+    check(physics.playerFootPosition().x > 4.9f, "scaled patrol failed to push player");
+    node.renderEnabled = false;
+    world.updateTransforms(doc, input);
+    physics.setPlayerDebugMovement({-4, 0}, 0);
+    for (int step = 0; step < 60; ++step) physics.simulate(input.deltaSeconds);
+    check(physics.playerFootPosition().x < 2, "hidden character still blocks movement");
 }
 
 void replaySkinning() {
@@ -252,6 +334,7 @@ int main() {
         replayPatrol();
         replayTransforms();
         replayGravity();
+        replayCharacterContacts();
         replaySkinning();
         replayPlayerSetup();
     } catch (const std::exception& error) {

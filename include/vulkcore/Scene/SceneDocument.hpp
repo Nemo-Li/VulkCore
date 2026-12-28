@@ -33,6 +33,7 @@ public:
     std::filesystem::path path;
     std::vector<SceneModelResource> models;
     std::unordered_map<std::uint32_t, EnemyPatrol> patrols;
+    std::unordered_map<std::uint32_t, CharacterCapsule> characterCapsules;
     std::unordered_set<std::uint32_t> removed;
     std::vector<std::string> extraRecords;
 

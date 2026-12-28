@@ -144,6 +144,53 @@ bool updateEnemyPatrol(const EnemyPatrol& config, PatrolState& state, const Mode
     return true;
 }
 
+struct PatrolMotion {
+    const ModelNode& node;
+    PhysicsWorld::CapsuleMotion path;
+    PatrolState before;
+    glm::vec3 correction{0.0f};
+    bool reverse = false;
+};
+
+// Kinematic actors cannot push each other. Resolve all intended steps before
+// submitting targets, including chains where a stopped actor blocks a follower.
+void resolvePatrolContacts(std::vector<PatrolMotion>& motions) {
+    const auto stop = [](PatrolMotion& motion, bool reverse) {
+        motion.correction = motion.path.from - motion.path.to;
+        motion.path.to = motion.path.from;
+        motion.reverse = reverse;
+    };
+    bool changed;
+    do {
+        changed = false;
+        for (std::size_t i = 0; i < motions.size(); ++i) {
+            for (std::size_t j = i + 1; j < motions.size(); ++j) {
+                auto& a = motions[i];
+                auto& b = motions[j];
+                if (!PhysicsWorld::characterPathsCollide(a.path, b.path)) continue;
+                const bool movingA = a.path.from != a.path.to;
+                const bool movingB = b.path.from != b.path.to;
+                if (movingA && movingB) {
+                    auto stillA = a.path, stillB = b.path;
+                    stillA.to = stillA.from;
+                    stillB.to = stillB.from;
+                    const bool passA = !PhysicsWorld::characterPathsCollide(a.path, stillB);
+                    const bool passB = !PhysicsWorld::characterPathsCollide(stillA, b.path);
+                    if (passA || passB) {
+                        const bool first = passA && (!passB || a.node.nodeId < b.node.nodeId);
+                        stop(first ? b : a, false);
+                        changed = true;
+                        continue;
+                    }
+                }
+                if (movingA) stop(a, true);
+                if (movingB) stop(b, true);
+                changed = true;
+            }
+        }
+    } while (changed);
+}
+
 void updateModelGravity(
     const TransformInput& input, const ModelNode& root, std::optional<glm::mat4>& lastTransform,
     ModelNode& node, const glm::mat4& parentTransform, glm::mat4& transform, bool visible, bool patrolControlled
@@ -189,6 +236,8 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
     const auto& root = document.mesh.hierarchy;
     transforms.clear();
     visibility.clear();
+    std::vector<PatrolMotion> motions;
+    motions.reserve(document.characterCapsules.size());
 
     const auto updateNode = [&](
                                 const auto& self,
@@ -210,10 +259,35 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
             ? input.previewTransform
             : objectTransform * nodeManualTransform(node, root, input.modelCenter, input.modelScale);
         const auto patrol = document.patrols.find(node.nodeId);
+        const auto before = patrol != document.patrols.end() ? patrolStates[node.nodeId] : PatrolState{};
         const bool patrolControlled = patrol != document.patrols.end() &&
             updateEnemyPatrol(patrol->second, patrolStates[node.nodeId], node, transform, renderEnabled, input);
-        if (input.groundHeight && input.physics) {
-            if (auto body = gravity.find(node.nodeId); body != gravity.end()) {
+        if (input.physics) {
+            const auto capsule = document.characterCapsules.find(node.nodeId);
+            if (capsule != document.characterCapsules.end()) {
+                // A character owns one collider, even if an imported prop also has gravity enabled.
+                if (!renderEnabled || input.editing || isPreview || !node.hasBounds) {
+                    input.physics->removeCharacterCapsule(node.nodeId);
+                } else {
+                    const auto half = (node.boundsMaximum - node.boundsMinimum) * 0.5f;
+                    glm::vec3 foot(transform * glm::vec4(node.boundsMinimum + half, 1.0f));
+                    const glm::vec3 vertical(transform[0].y, transform[1].y, transform[2].y);
+                    foot.y -= glm::dot(glm::abs(vertical), half);
+                    const float scale = glm::length(glm::vec3(transform[1]));
+                    auto previous = foot;
+                    if (patrolControlled && patrolStates.at(node.nodeId).walking) {
+                        const auto direction = glm::normalize(patrol->second.offset);
+                        const auto step = direction * (patrolStates.at(node.nodeId).distance - before.distance);
+                        previous.x -= step.x;
+                        previous.z -= step.y;
+                        if (input.groundHeight) {
+                            previous.y = input.groundHeight({previous.x, previous.z}).value_or(foot.y);
+                        }
+                    }
+                    motions.push_back({node, {previous, foot,
+                        capsule->second.height * scale, capsule->second.radius * scale}, before});
+                }
+            } else if (auto body = gravity.find(node.nodeId); input.groundHeight && body != gravity.end()) {
                 updateModelGravity(input, root, body->second, node, objectTransform, transform, renderEnabled, patrolControlled);
             }
         }
@@ -232,6 +306,25 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
     updateNode(updateNode, document.mesh.hierarchy, glm::mat4(1.0f), true);
     for (ModelNode& node : document.mesh.additionalNodes) {
         updateNode(updateNode, node, glm::mat4(1.0f), true);
+    }
+    resolvePatrolContacts(motions);
+    for (const auto& motion : motions) {
+        const auto id = motion.node.nodeId;
+        const auto& path = motion.path;
+        if (motion.correction != glm::vec3(0)) {
+            auto& state = patrolStates.at(id);
+            state = motion.before;
+            if (motion.reverse) state.returning = !state.returning;
+            state.waitRemaining = motion.reverse ? document.patrols.at(id).wait : 0.15f;
+            if (state.walking) state.animationTime = 0.0f;
+            state.walking = false;
+            const auto adjust = [&](const auto& self, const ModelNode& part) -> void {
+                transforms.at(part.nodeId)[3] += glm::vec4(motion.correction, 0);
+                for (const auto& child : part.children) self(self, child);
+            };
+            adjust(adjust, motion.node);
+        }
+        input.physics->moveCharacterCapsule(id, path.to, path.height, path.radius);
     }
     return edited;
 }

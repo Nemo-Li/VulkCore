@@ -45,7 +45,16 @@ void SceneSource::parse(std::istream& input, const std::filesystem::path& config
         std::istringstream sceneFile(line);
         std::string key;
         if (!(sceneFile >> key)) continue;
-        if (key == "node_patrol") {
+        if (key == "node_capsule") {
+            std::uint32_t id = 0;
+            CharacterCapsule capsule;
+            if (!(sceneFile >> id >> capsule.height >> capsule.radius) || !id ||
+                !std::isfinite(capsule.height) || !std::isfinite(capsule.radius) ||
+                capsule.radius <= 0 || capsule.height < 2 * capsule.radius) {
+                throw invalid("Scene file has invalid character capsule dimensions.");
+            }
+            characterCapsules.insert_or_assign(id, capsule);
+        } else if (key == "node_patrol") {
             std::uint32_t id = 0;
             int enabled = 0;
             EnemyPatrol patrol;

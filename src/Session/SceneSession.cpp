@@ -77,7 +77,23 @@ bool SceneSession::setPatrol(NodeRef ref, EnemyPatrol patrol) {
     return true;
 }
 
+void SceneSession::configureCharacterCollision(std::uint32_t id, const std::filesystem::path& path,
+    std::optional<CharacterCapsule> saved) {
+    if (saved) {
+        document_.characterCapsules.insert_or_assign(id, *saved);
+    } else {
+        auto name = path.filename().u8string();
+        std::transform(name.begin(), name.end(), name.begin(),
+            [](unsigned char c) { return static_cast<char8_t>(std::tolower(c)); });
+        // Model-space torso dimensions exclude the outstretched arms and the pipe accessory.
+        if (name == u8"enemy_bokoblin.sbfres") {
+            document_.characterCapsules.try_emplace(id, CharacterCapsule{2.4f, 0.45f});
+        }
+    }
+}
+
 bool SceneSession::setGravity(NodeRef ref, bool enabled) {
+    if (enabled && document_.characterCapsules.contains(ref.nodeId)) return false;
     if (!node(ref) || usesGravity(ref.nodeId) == enabled) return false;
     if (enabled) simulation_.gravity.try_emplace(ref.nodeId);
     else simulation_.gravity.erase(ref.nodeId);
@@ -94,7 +110,9 @@ bool SceneSession::placeImportedNode(NodeRef ref, const std::filesystem::path& p
         std::transform(assetName.begin(), assetName.end(), assetName.begin(),
             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (assetName.starts_with("enemy_")) document_.patrols.try_emplace(node->nodeId);
-        simulation_.gravity.try_emplace(node->nodeId);
+        configureCharacterCollision(node->nodeId, path);
+        const bool character = document_.characterCapsules.contains(node->nodeId);
+        if (!character) simulation_.gravity.try_emplace(node->nodeId);
         if (input.height) {
             const glm::mat4 parentTransform = nodeManualTransform(document_.mesh.hierarchy,
                 document_.mesh.hierarchy, input.modelCenter, input.modelScale);
@@ -111,10 +129,10 @@ bool SceneSession::placeImportedNode(NodeRef ref, const std::filesystem::path& p
                 dropPoint.z = input.player->z + ahead.y;
             }
             if (const auto height = input.height({dropPoint.x, dropPoint.z})) {
-                dropPoint.y = std::max(dropPoint.y, *height + 0.75f);
+                dropPoint.y = character ? *height : std::max(dropPoint.y, *height + 0.75f);
             } else {
                 dropPoint = input.terrainCenter;
-                dropPoint.y += 0.75f;
+                if (!character) dropPoint.y += 0.75f;
             }
 
             const glm::vec3 modelCenter(parentTransform *
@@ -206,6 +224,7 @@ std::vector<std::uint32_t> SceneSession::removeSubtree(NodeRef ref, bool authore
         document_.invalidate(id);
         document_.removed.insert(id);
         document_.patrols.erase(id);
+        document_.characterCapsules.erase(id);
         simulation_.patrolStates.erase(id);
         simulation_.gravity.erase(id);
         simulation_.transforms.erase(id);

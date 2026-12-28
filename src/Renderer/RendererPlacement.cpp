@@ -119,6 +119,15 @@ void Renderer::refreshPlacementInstances() {
 
 void Renderer::loadPlacementLayout(const std::filesystem::path& path) {
     for (auto& layout : loadScenePlacements(path)) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(layout.model, ec)) {
+            const auto warning = "Skipping unavailable placed model: " + layout.model.string();
+            sceneResourceWarnings_.push_back(warning);
+            std::cerr << "warning: " << warning << '\n';
+            // Preserve the layout for editing and saving even without a renderable model.
+            session_.placementBatches_.push_back({std::move(layout), std::nullopt});
+            continue;
+        }
         std::optional<std::size_t> model;
         try {
             model = placementModel(layout.model);

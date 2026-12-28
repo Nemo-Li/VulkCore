@@ -41,6 +41,18 @@ void commands() {
     DropContext drop;
     drop.target = {5, 0, 3};
     drop.height = [](glm::vec2) { return 4.0f; };
+    {
+        SceneSession bokoblin;
+        bokoblin.replaceMesh(tree());
+        const auto root = bokoblin.document().reference(1);
+        check(bokoblin.placeImportedNode(root, "enemies/bokoblin/Enemy_Bokoblin.sbfres", drop), "Bokoblin drop");
+        const auto capsule = bokoblin.document().characterCapsules.at(1);
+        check(capsule.height == 2.4f && capsule.radius == 0.45f && bokoblin.document().patrols.contains(1) &&
+            !bokoblin.usesGravity(1) && !bokoblin.setGravity(root, true) &&
+            bokoblin.node(root)->transformTranslation.y == 5, "Bokoblin collider setup");
+        bokoblin.removeSubtree(root);
+        check(bokoblin.document().characterCapsules.empty(), "Bokoblin collider cleanup");
+    }
     check(session.placeImportedNode(ref, "Enemy_guard.obj", drop), "drop");
     check(session.usesGravity(1) && session.document().patrols.contains(1) &&
         session.node(ref)->transformTranslation == glm::vec3(5, 5.75f, 3), "drop height");

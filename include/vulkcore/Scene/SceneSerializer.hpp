@@ -51,6 +51,7 @@ struct SceneResources {
     };
     std::unordered_map<std::uint32_t, SavedAnimation> savedAnimations;
     std::unordered_map<std::uint32_t, EnemyPatrol> savedPatrols;
+    std::unordered_map<std::uint32_t, CharacterCapsule> characterCapsules;
     std::vector<std::uint32_t> gravityNodeIds;
 };
 

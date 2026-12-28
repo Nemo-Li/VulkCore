@@ -32,10 +32,13 @@ void checkScene(const fs::path& path, bool exported) {
     require(settings.warnings.empty(), "unexpected scene warnings");
     const auto name = path.filename();
     if (name == "game.scene") {
+        require(source.characterCapsules.at(1).radius == 2.5f, "missing enemy collider");
         require(source.savedPatrols.contains(1) && source.savedPatrols.at(1).speed == 0.8f,
                 "missing enemy patrol");
         require(source.forestSpecies.size() == 3 && source.sceneHasPlayer, "terrain/player mismatch");
-        require(settings.pendingRealtimeEffects.size() == 4, "missing player skills");
+        require(settings.pendingRealtimeEffects.size() == 1 &&
+                settings.pendingRealtimeEffects.front().skillIndex == kPlayerSkillKeys.find('Q'),
+                "expected only the Q skill effect");
     } else if (name == "solid_to_wireframe.scene") {
         require(source.modelReferences.size() == 3 && settings.transition.enabled, "transition mismatch");
         require(!settings.pendingMaterials.empty(), "missing materials");
@@ -43,7 +46,11 @@ void checkScene(const fs::path& path, bool exported) {
         require(settings.pendingRealtimeEffects.size() == 1 && settings.authored.enabled, "missing effect");
     }
     const auto root = fs::canonical(path.parent_path().parent_path());
-    const auto checkPath = [&](const fs::path& resource) {
+    const auto checkPath = [&](const fs::path& resource, bool model) {
+        if (!exported && model && !fs::exists(resource)) {
+            std::cerr << "Skipping missing model " << resource << '\n';
+            return;
+        }
         // The source checkout excludes assets/models/local. Packages must be self-contained.
         if (!exported && !fs::exists(resource)) {
             const auto local = resource.lexically_normal().lexically_relative(root / "assets/models/local");
@@ -60,11 +67,11 @@ void checkScene(const fs::path& path, bool exported) {
         const fs::path asset(std::u8string(value.begin(), value.end()));
         if (exported) require(!asset.is_absolute(), "host path in exported scene");
         const auto resolved = path.parent_path() / asset;
-        checkPath(resolved);
+        checkPath(resolved, kind == SceneReferenceKind::Model || kind == SceneReferenceKind::Forest);
         if (kind == SceneReferenceKind::Placement) {
             const auto batches = loadScenePlacements(resolved);
             require(!batches.empty(), "empty placements");
-            for (const auto& batch : batches) checkPath(batch.model);
+            for (const auto& batch : batches) checkPath(batch.model, true);
         }
         ++count;
         return value;
@@ -95,6 +102,7 @@ void checkDocument(const fs::path& dir) {
     doc.mesh.hierarchy.transformTranslation = {4, 5, 6};
     doc.models.push_back({1, dir / "quoted space.glb"});
     doc.extraRecords = {"# preserve", "future_property 42"};
+    doc.characterCapsules[1] = {1.9f, 0.35f};
     SceneSnapshot snapshot(doc);
     snapshot.settings.postProcessEffect = 2;
     snapshot.resources.savedPatrols[1].walkClip = "Walk \"Left\"";
@@ -108,6 +116,8 @@ void checkDocument(const fs::path& dir) {
     require(resources.settingsValid, "round trip parse failed");
     require(settings.extraRecords == doc.extraRecords && settings.postProcessEffect == 2, "settings lost");
     require(settings.pendingNodeTransforms.at(0).translation == glm::vec3(4, 5, 6), "transform lost");
+    require(resources.characterCapsules.at(1).height == 1.9f &&
+            resources.characterCapsules.at(1).radius == 0.35f, "capsule lost");
     require(resources.savedPatrols.at(1).walkClip == "Walk \"Left\"", "escaped text lost");
     require(resources.modelReferences.at(0).path == "quoted space.glb", "model path lost");
     const auto layout = dir / resources.placementLayoutPath;

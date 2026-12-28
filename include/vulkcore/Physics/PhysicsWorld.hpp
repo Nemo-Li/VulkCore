@@ -51,6 +51,15 @@ public:
     // Player positions use the bottom center of the upright capsule, matching
     // the renderer's existing player mesh coordinate convention.
     void createPlayer(const glm::vec3& footPosition, float height, float radius, bool useStrongFriction = true);
+    struct CapsuleMotion {
+        glm::vec3 from, to; // Foot positions in world space.
+        float height, radius;
+    };
+    static bool characterPathsCollide(const CapsuleMotion& a, const CapsuleMotion& b);
+
+    // Upright, animation-driven character. Height includes both hemispheres.
+    void moveCharacterCapsule(std::uint32_t id, const glm::vec3& footPosition, float height, float radius);
+    void removeCharacterCapsule(std::uint32_t id);
     void removePlayer();
     bool hasPlayer() const;
 

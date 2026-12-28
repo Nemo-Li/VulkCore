@@ -1009,12 +1009,16 @@ void DesktopEditor::drawGameInspector() {
             ImGui::SeparatorText("Transform");
             const auto* resource = backend_.sceneModelResourceForNode(node);
             if (resource && !resource->playerModel && resource->rootNodeId == node.nodeId) {
+                const bool character = session_.document().characterCapsules.contains(node.nodeId);
+                ImGui::BeginDisabled(character);
                 bool useGravity = session_.usesGravity(node.nodeId);
                 if (ImGui::Checkbox("Use Gravity", &useGravity) &&
                     session_.setGravity(*selectedNode_, useGravity) && !useGravity) {
                     backend_.physicsWorld_->removeGravityBox(node.nodeId);
                 }
-                if (!backend_.terrainScene_) ImGui::SetItemTooltip("Gravity requires scene terrain.");
+                ImGui::EndDisabled();
+                if (character) ImGui::TextDisabled("Character capsule");
+                else if (!backend_.terrainScene_) ImGui::SetItemTooltip("Gravity requires scene terrain.");
             }
             modified |= ImGui::DragFloat3("Position", &node.transformTranslation.x, 0.005f);
             modified |= ImGui::DragFloat3("Rotation", &node.transformRotationDegrees.x, 1.0f);

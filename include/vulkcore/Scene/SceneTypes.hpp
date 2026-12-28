@@ -12,6 +12,12 @@ namespace VulkCore {
 struct SceneSettings;
 struct SceneSnapshot;
 
+// Model-space dimensions, anchored at the bottom center of the model bounds.
+struct CharacterCapsule {
+    float height = 1.8f;
+    float radius = 0.32f;
+};
+
 struct EnemyPatrol {
     bool enabled = true;
     glm::vec2 offset{0.0f, -6.0f}; // X/Z metres from the authored position.

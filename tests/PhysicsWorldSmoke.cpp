@@ -239,5 +239,25 @@ int main() {
         std::cerr << "unexpected dash distance or remaining velocity: " << beforeDash.z - afterDash.z << '\n';
         return 21;
     }
+    physics.moveCharacterCapsule(1, {-2, 0, -2}, 1.8f, 0.32f);
+    if (!physics.startPlayerDash({0, -16}, 0.25f)) return 22;
+    for (int step = 0; step < 15; ++step) physics.simulate(1.0f / 60.0f);
+    const float blocked = physics.playerFootPosition().z;
+    if (blocked < -1.47f || blocked > -1.25f) {
+        std::cerr << "dash did not stop at capsule: " << blocked << '\n';
+        return 23;
+    }
+    for (int step = 1; step <= 60; ++step) {
+        physics.moveCharacterCapsule(1, {-2, 0, -2 + step / 60.0f}, 1.8f, 0.32f);
+        physics.simulate(1.0f / 60.0f);
+    }
+    if (physics.playerFootPosition().z < -0.48f) {
+        std::cerr << "patrolling capsule passed through player\n";
+        return 24;
+    }
+    physics.removeCharacterCapsule(1);
+    physics.setPlayerDebugMovement({0, -3}, 0);
+    for (int step = 0; step < 60; ++step) physics.simulate(1.0f / 60.0f);
+    if (physics.playerFootPosition().z > -2) return 25;
     return 0;
 }

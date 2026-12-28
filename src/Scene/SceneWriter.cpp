@@ -239,6 +239,9 @@ void SceneSnapshot::write(std::ostream& file, const std::filesystem::path& targe
              << std::quoted(reference(model.path))
              << ' ' << model.rootNodeId << "\n";
         if (std::find(resources.gravityNodeIds.begin(), resources.gravityNodeIds.end(), model.rootNodeId) != resources.gravityNodeIds.end()) file << "node_gravity " << model.rootNodeId << '\n';
+        if (const auto it = document.characterCapsules.find(model.rootNodeId); it != document.characterCapsules.end()) {
+            file << "node_capsule " << model.rootNodeId << ' ' << it->second.height << ' ' << it->second.radius << '\n';
+        }
         if (const auto entry = resources.savedPatrols.find(model.rootNodeId); entry != resources.savedPatrols.end()) {
             const auto& patrol = entry->second;
             file << "node_patrol " << model.rootNodeId << ' ' << patrol.enabled << ' '

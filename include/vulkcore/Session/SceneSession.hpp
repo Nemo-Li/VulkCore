@@ -71,6 +71,8 @@ public:
     bool removePlacement(std::size_t index);
 
 private:
+    void configureCharacterCollision(std::uint32_t id, const std::filesystem::path& path,
+        std::optional<CharacterCapsule> saved = std::nullopt);
     SceneDocument document_;
     SimulationWorld simulation_;
     RoadPaint roadPaint_;

@@ -66,6 +66,13 @@ void Renderer::buildForest(const TerrainScene& terrain) {
     std::vector<PreparedSpecies> species;
     std::vector<float> weights;
     for (const auto& config : forestSpecies_) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(config.model, ec)) {
+            const auto warning = "Skipping unavailable forest model: " + config.model.string();
+            sceneResourceWarnings_.push_back(warning);
+            std::cerr << "warning: " << warning << '\n';
+            continue;
+        }
         try {
             auto mesh = loadSbfresMesh(config.model, {}, {}, false, nullptr, config.group);
             if (mesh.skinnedMeshCount != 0 || !mesh.hierarchy.hasBounds) {
