@@ -42,6 +42,7 @@ void SceneDocument::replaceMesh(MeshData replacement) {
     ++epoch_;
     generations_.clear();
     models.clear();
+    attachments.clear();
     patrols.clear();
     characterCapsules.clear();
     removed.clear();

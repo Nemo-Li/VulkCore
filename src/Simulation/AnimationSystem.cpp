@@ -758,14 +758,15 @@ std::vector<VertexRange> updateSkeletalMesh(
         std::vector<glm::mat3> boneNormalMatrices(boneMatrixCount, glm::mat3(1.0f));
         std::vector<bool> validBoneMatrices(boneMatrixCount, false);
         for (std::size_t boneIndex = boneStart; boneIndex < boneEnd; ++boneIndex) {
-            const SkeletonBone& bone = mesh.skeletonBones[boneIndex];
+            auto& bone = mesh.skeletonBones[boneIndex];
             const auto globalIt = animatedGlobals.find(bone.nodeId);
             const glm::mat4 animatedGlobal = globalIt == animatedGlobals.end()
                 ? bone.bindPoseGlobalTransform
                 : globalIt->second;
+            bone.animatedSocket = instance.globalInverseTransform * animatedGlobal;
             const std::size_t localBoneIndex = boneIndex - boneStart;
             boneMatrices[localBoneIndex] =
-                instance.globalInverseTransform * animatedGlobal * bone.offsetMatrix;
+                bone.animatedSocket * bone.offsetMatrix;
             boneNormalMatrices[localBoneIndex] = glm::transpose(
                 glm::inverse(glm::mat3(boneMatrices[localBoneIndex]))
             );
@@ -839,8 +840,22 @@ std::vector<VertexRange> updateSkeletalMesh(
     return updatedVertexRanges;
 }
 
+std::optional<glm::mat4> boneSocket(const MeshData& mesh, const SkeletalAnimationInstance& instance,
+    std::string_view name) {
+    const std::size_t start = instance.boneStart;
+    const auto end = std::min(mesh.skeletonBones.size(), start + instance.boneCount);
+    for (auto i = start; i < end; ++i) {
+        const auto& bone = mesh.skeletonBones[i];
+        if (bone.name == name) {
+            return instance.bindPoseApplied ? instance.globalInverseTransform * bone.bindPoseGlobalTransform
+                                            : bone.animatedSocket;
+        }
+    }
+    return std::nullopt;
+}
+
 std::vector<VertexRange> SimulationWorld::updateAnimations(SceneDocument& document, float deltaSeconds,
-    std::uint32_t frameCount, const PlayerController& player, std::optional<std::uint32_t> preview) const {
+    std::uint32_t frameCount, const PlayerController& player, std::optional<std::uint32_t> preview) {
     auto& mesh = document.mesh;
     const auto configure = [&](SkeletalAnimationInstance& instance) {
         if (preview == instance.ownerNodeId) return false;
@@ -874,6 +889,18 @@ std::vector<VertexRange> SimulationWorld::updateAnimations(SceneDocument& docume
         if (patrol == document.patrols.end() || !patrol->second.enabled) return false;
         const auto it = patrolStates.find(instance.ownerNodeId);
         const auto state = it == patrolStates.end() ? PatrolState{} : it->second;
+        if (state.attack) {
+            const float time = state.attack->time;
+            const bool grabbing = time < StoneAttack::windup;
+            const auto clip = findAnimationClip(mesh, instance, grabbing ? "Catch_Stone" : "Attack_Throw");
+            if (clip) {
+                instance.enabled = true;
+                instance.playing = instance.looping = false;
+                instance.activeClip = *clip;
+                instance.timeSeconds = grabbing ? time : time - StoneAttack::windup + StoneAttack::throwStart;
+                return true;
+            }
+        }
         const bool walking = state.walking;
         const auto clip = patrolAnimationClip(mesh, instance, walking ? patrol->second.walkClip : patrol->second.idleClip, walking);
         instance.enabled = clip.has_value();
@@ -883,7 +910,42 @@ std::vector<VertexRange> SimulationWorld::updateAnimations(SceneDocument& docume
         instance.timeSeconds = state.animationTime;
         return true;
     };
-    return updateSkeletalMesh(mesh, deltaSeconds, frameCount, configure);
+    auto ranges = updateSkeletalMesh(mesh, deltaSeconds, frameCount, configure);
+    // Apply after both patrol contact correction and this frame's pose evaluation.
+    for (const auto& a : document.attachments) {
+        const auto* model = document.resolve(document.reference(a.model));
+        if (!model) continue;
+        std::optional<glm::mat4> socket;
+        const auto owner = transforms.find(a.owner);
+        const auto patrol = patrolStates.find(a.owner);
+        const bool throwing = a.bone == "Weapon_L" && patrol != patrolStates.end() &&
+            patrol->second.attack && patrol->second.attack->time >= StoneAttack::grab &&
+            patrol->second.attack->time < StoneAttack::release;
+        if (a.equipped && !throwing && owner != transforms.end() && visibility[a.owner]) {
+            for (const auto& instance : mesh.skeletalAnimationInstances) {
+                if (instance.ownerNodeId != a.owner) continue;
+                socket = boneSocket(mesh, instance, a.bone);
+                if (socket) break;
+            }
+        }
+        glm::mat4 mount(1);
+        if (socket) {
+            mount = glm::translate(owner->second * *socket, a.translation);
+            for (int axis = 2; axis >= 0; --axis) {
+                mount = glm::rotate(mount, glm::radians(a.rotationDegrees[axis]), glm::mat3(1)[axis]);
+            }
+            mount = glm::scale(mount, glm::vec3(a.scale));
+        }
+        const auto apply = [&](const auto& self, const ModelNode& part) -> void {
+            if (!socket) visibility[part.nodeId] = false;
+            else if (auto it = transforms.find(part.nodeId); it != transforms.end()) {
+                it->second = mount * it->second;
+            }
+            for (const auto& child : part.children) self(self, child);
+        };
+        apply(apply, *model);
+    }
+    return ranges;
 }
 
 } // namespace VulkCore

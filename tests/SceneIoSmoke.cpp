@@ -106,6 +106,8 @@ void checkDocument(const fs::path& dir) {
     doc.models.push_back({1, dir / "quoted space.glb"});
     doc.extraRecords = {"# preserve", "future_property 42"};
     doc.characterCapsules[1] = {1.9f, 0.35f};
+    doc.models.push_back({1000001, dir / "sword.glb"});
+    doc.attachments.push_back({1, 1000001, "Grip L", true, {1, 2, 3}, {10, 20, 30}, 0.75f});
     SceneSnapshot snapshot(doc);
     snapshot.settings.postProcessEffect = 2;
     snapshot.resources.savedPatrols[1].walkClip = "Walk \"Left\"";
@@ -117,12 +119,21 @@ void checkDocument(const fs::path& dir) {
     const auto resources = SceneSource::read(path);
     const auto& settings = resources.settings;
     require(resources.settingsValid, "round trip parse failed");
+    const auto& grip = resources.attachments.at(0);
+    require(resources.attachments.size() == 1 && grip.owner == 1 && grip.model == 1000001 &&
+        grip.equipped && grip.bone == "Grip L" && grip.translation.z == 3 &&
+        grip.rotationDegrees.y == 20 && grip.scale == 0.75f, "attachment round trip");
     require(settings.extraRecords == doc.extraRecords && settings.postProcessEffect == 2, "settings lost");
     require(settings.pendingNodeTransforms.at(0).translation == glm::vec3(4, 5, 6), "transform lost");
     require(resources.characterCapsules.at(1).height == 1.9f &&
             resources.characterCapsules.at(1).radius == 0.35f, "capsule lost");
     require(resources.savedPatrols.at(1).walkClip == "Walk \"Left\"", "escaped text lost");
     require(resources.modelReferences.at(0).path == "quoted space.glb", "model path lost");
+    const auto conflict = dir / "conflict.scene";
+    std::ofstream(conflict) << read(path) << "node_attachment 1 \"Grip L\" 2000001 1 0 0 0 0 0 0 1\n";
+    bool rejected = false;
+    try { SceneSource::read(conflict); } catch (const std::runtime_error&) { rejected = true; }
+    require(rejected, "duplicate equipped slot accepted");
     const auto layout = dir / resources.placementLayoutPath;
     require(loadScenePlacements(layout).at(0).instances.at(0).yaw == 0.75f, "placement lost");
 

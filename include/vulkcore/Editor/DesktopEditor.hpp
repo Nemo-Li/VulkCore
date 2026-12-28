@@ -163,6 +163,7 @@ private:
                           std::optional<std::uint32_t> material = std::nullopt);
     void drawEditorShaderDialog();
     void applyEditorShader();
+    void drawEquipment(std::uint32_t owner);
     void drawEnemyPatrol(const ModelNode& modelRoot);
     void drawMaterialControls(
         MaterialData& material,

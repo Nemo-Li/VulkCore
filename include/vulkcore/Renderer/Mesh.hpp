@@ -43,6 +43,8 @@ struct SkeletonBone {
     glm::mat4 offsetMatrix{1.0f};
     glm::mat4 bindPoseGlobalTransform{1.0f};
     std::uint32_t influenceCount = 0;
+    // Model space, before applying the inverse bind matrix for skinning.
+    glm::mat4 animatedSocket{1.0f};
 };
 
 struct AnimationVectorKey {

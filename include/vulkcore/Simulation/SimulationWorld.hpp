@@ -12,12 +12,30 @@ class PhysicsWorld;
 inline constexpr float kMinimumModelScaleFactor = 0.1f;
 inline constexpr std::uint32_t kPlayerSceneNodeId = 0xE2000000u;
 
+struct StoneAttack {
+    // Catch_Stone lifts the stone for inspection. Cut to the raised arm in Attack_Throw.
+    static constexpr float grab = 18 / 30.f;
+    static constexpr float windup = 44 / 30.f;
+    static constexpr float throwStart = 28 / 30.f;
+    static constexpr float release = windup + 12 / 30.f;
+    static constexpr float duration = windup + 32 / 30.f;
+    float time = 0;
+    glm::vec2 facing{0, 1};
+    glm::vec3 target{0};
+    glm::vec3 origin{0};
+    float flight = 0;
+    std::optional<float> impactTime;
+    glm::vec3 position{0};
+};
+
 struct PatrolState {
     float distance = 0.0f;
     float waitRemaining = 0.0f;
     float animationTime = 0.0f;
     bool returning = false;
     bool walking = false;
+    float cooldown = 0;
+    std::optional<StoneAttack> attack;
 };
 
 struct TransformInput {
@@ -33,6 +51,7 @@ struct TransformInput {
     glm::vec3 editMovement{0};
     std::function<std::optional<float>(glm::vec2)> groundHeight;
     PhysicsWorld* physics = nullptr;
+    std::optional<glm::vec3> playerPosition;
 };
 
 struct VertexRange {
@@ -67,6 +86,9 @@ std::optional<std::uint32_t> patrolAnimationClip(const MeshData& mesh, const Ske
 std::vector<VertexRange> updateSkeletalMesh(MeshData& mesh, float deltaSeconds, std::uint32_t frameCount,
     const std::function<bool(SkeletalAnimationInstance&)>& configure = {});
 
+std::optional<glm::mat4> boneSocket(const MeshData& mesh, const SkeletalAnimationInstance& instance,
+    std::string_view name);
+
 class SimulationWorld {
 public:
     std::unordered_map<std::uint32_t, PatrolState> patrolStates;
@@ -78,7 +100,7 @@ public:
     // Only a successful editor translation dirties the document.
     bool updateTransforms(SceneDocument& document, const TransformInput& input);
     std::vector<VertexRange> updateAnimations(SceneDocument& document, float deltaSeconds,
-        std::uint32_t frameCount, const PlayerController& player, std::optional<std::uint32_t> preview) const;
+        std::uint32_t frameCount, const PlayerController& player, std::optional<std::uint32_t> preview);
 };
 
 } // namespace VulkCore

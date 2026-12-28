@@ -70,6 +70,23 @@ bool SceneSession::editMaterial(std::size_t index, const std::function<bool(Mate
     return true;
 }
 
+bool SceneSession::equip(NodeRef owner, std::string_view bone, std::uint32_t model) {
+    if (!node(owner) || (model && !node(model))) return false;
+    const auto matches = [&](const BoneAttachment& a) {
+        return a.owner == owner.nodeId && a.bone == bone;
+    };
+    if (!std::any_of(document_.attachments.begin(), document_.attachments.end(),
+        [&](const auto& a) { return matches(a) && (!model || a.model == model); })) return false;
+    bool modified = false;
+    for (auto& a : document_.attachments) {
+        if (!matches(a)) continue;
+        modified |= a.equipped != (a.model == model);
+        a.equipped = a.model == model;
+    }
+    changed(modified);
+    return true;
+}
+
 bool SceneSession::setPatrol(NodeRef ref, EnemyPatrol patrol) {
     if (!node(ref)) return false;
     document_.patrols.insert_or_assign(ref.nodeId, std::move(patrol));
@@ -220,6 +237,12 @@ std::vector<std::uint32_t> SceneSession::removeSubtree(NodeRef ref, bool authore
     if (!removed) {
         return {};
     }
+    // Equipment models are separate scene roots owned by the deleted character.
+    for (const auto& a : document_.attachments) {
+        if (std::find(removedNodeIds.begin(), removedNodeIds.end(), a.owner) != removedNodeIds.end()) {
+            removeModelNodeFromChildren(document_.mesh.hierarchy, a.model, removedNodeIds);
+        }
+    }
     for (const auto id : removedNodeIds) {
         document_.invalidate(id);
         document_.removed.insert(id);
@@ -234,6 +257,7 @@ std::vector<std::uint32_t> SceneSession::removeSubtree(NodeRef ref, bool authore
     std::erase_if(document_.mesh.skeletalAnimationInstances, [&](const auto& instance) {
         return removedId(instance.rootNodeId) || removedId(instance.ownerNodeId);
     });
+    std::erase_if(document_.attachments, [&](const auto& a) { return removedId(a.model) || removedId(a.owner); });
     std::erase_if(document_.models, [&](const auto& model) { return removedId(model.rootNodeId); });
     changed(authored);
     return removedNodeIds;

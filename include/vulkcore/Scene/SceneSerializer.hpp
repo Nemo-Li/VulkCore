@@ -21,6 +21,7 @@ struct SceneResources {
         std::optional<std::uint32_t> rootNodeId;
     };
     std::vector<ModelResourceReference> modelReferences;
+    std::vector<BoneAttachment> attachments;
     std::optional<ForestPatch> forestPatch;
     std::vector<ForestSpecies> forestSpecies;
     std::filesystem::path terrainPath;

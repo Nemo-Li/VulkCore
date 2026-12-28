@@ -58,6 +58,40 @@ void replayTransforms() {
     check(!world.visibility.at(1), "removed parent");
 }
 
+void replayStoneAttack() {
+    SceneDocument doc;
+    SimulationWorld world;
+    doc.patrols[0].offset = {10, 0};
+    auto& instance = doc.mesh.skeletalAnimationInstances.emplace_back();
+    doc.mesh.skeletalAnimations.emplace_back().name = "Catch_Stone";
+    doc.mesh.skeletalAnimations.emplace_back().name = "Attack_Throw";
+    instance.animationCount = 1;
+    TransformInput input;
+    input.deltaSeconds = 1.f / 60;
+    input.playerPosition = glm::vec3(0, 0, 5);
+    auto& state = world.patrolStates[0];
+    const auto tick = [&] { world.updateTransforms(doc, input); };
+    tick();
+    check(state.walking && !state.attack, "incomplete throw animation stopped patrol");
+    instance.animationCount = 2;
+    input.playerPosition->z = 10;
+    tick();
+    check(state.walking && !state.attack, "distant player triggered stone");
+    input.playerPosition->z = 5;
+    const float distance = state.distance;
+    for (int i = 0; i < 114; ++i) tick();
+    check(state.attack && state.attack->flight > 0 && !state.walking && near(distance, state.distance),
+        "stone release or patrol pause");
+    input.playerPosition->x = 5;
+    tick();
+    check(near(state.attack->target.x, 0), "stone tracked player after release");
+    for (int i = 0; i < 45; ++i) tick();
+    check(!state.attack && state.walking && state.cooldown > 0, "patrol recovery");
+    input.editing = true;
+    tick();
+    check(!state.attack && state.cooldown == 0, "editor attack reset");
+}
+
 void replayPatrol() {
     SceneDocument doc;
     SimulationWorld world;
@@ -317,6 +351,36 @@ void replaySkinning() {
     updateSkeletalMesh(mesh, 0.25f, 2);
     check(near(mesh.vertices[1].normal.x, -1) && near(mesh.vertices[1].normal.y, 0) &&
         near(glm::length(mesh.vertices[2].normal), 1), "rotated and normalized skin normals");
+    mesh.skeletonBones[0].name = "Weapon_L";
+    mesh.skeletonBones[0].offsetMatrix[3].x = 15; // sockets never include inverse bind.
+    auto& equipment = mesh.additionalNodes.emplace_back();
+    equipment.nodeId = 10;
+    equipment.children.emplace_back().nodeId = 11;
+    doc.attachments.push_back({0, 10, "Weapon_L", true, {1, 0, 0}, {0, 0, 90}, 2});
+    const auto pose = [&] {
+        world.transforms[0] = glm::mat4(1);
+        world.transforms[0][3].x = 5;
+        for (auto id : {10, 11}) {
+            world.transforms[id] = glm::mat4(1);
+            world.visibility[id] = true;
+        }
+        world.visibility[0] = true;
+        world.updateAnimations(doc, 0, 2, player, 0);
+    };
+    pose();
+    auto m = world.transforms.at(11);
+    check(world.visibility.at(11) && near(m[3].x, 7) && near(m[3].y, 1) &&
+        near(m[0].x, -2), "animated socket or grip correction");
+    patrol.attack.emplace().time = StoneAttack::grab;
+    pose();
+    check(!world.visibility.at(10) && !world.visibility.at(11), "stone overlaps equipment");
+    patrol.attack.reset();
+    instance.enabled = false;
+    pose();
+    check(world.visibility.at(11) && near(world.transforms.at(11)[3].x, 6), "bind socket");
+    doc.attachments.front().bone = "missing";
+    pose();
+    check(!world.visibility.at(11), "missing socket visible");
     instance.vertexCount = 10;
     check(tick().empty(), "out-of-bounds upload");
 }
@@ -353,6 +417,7 @@ void replayPlayerSetup() {
 int main() {
     try {
         replayPatrol();
+        replayStoneAttack();
         replayTransforms();
         replayGravity();
         replayCharacterContacts();

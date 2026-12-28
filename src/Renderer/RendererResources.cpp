@@ -530,7 +530,56 @@ void Renderer::updateParticleSystems(
         updateNode(updateNode, node);
     }
 
+    appendEnemyStones(cameraRight, cameraUp, maximumVertices);
     appendPlayerMoveMarker(deltaSeconds);
+}
+
+void Renderer::appendEnemyStones(const glm::vec3& cameraRight, const glm::vec3& cameraUp,
+    std::size_t maximumVertices) {
+    // Draw the stone and impact chips in the depth-tested world particle pass.
+    const auto first = static_cast<std::uint32_t>(particleVertices_.size());
+    for (const auto& instance : session_.document_.mesh.skeletalAnimationInstances) {
+        const auto it = session_.simulation_.patrolStates.find(instance.ownerNodeId);
+        if (it == session_.simulation_.patrolStates.end() || !it->second.attack) continue;
+        const auto& attack = *it->second.attack;
+        if (attack.time < StoneAttack::grab || particleVertices_.size() + 36 > maximumVertices) continue;
+        auto center = attack.position;
+        if (attack.time < StoneAttack::release) {
+            const auto hand = boneSocket(session_.document_.mesh, instance, "Weapon_L");
+            if (!hand) continue;
+            center = glm::vec3(transformForSceneNode(instance.ownerNodeId) * (*hand)[3]);
+        }
+        const auto vertex = [&](glm::vec2 p, glm::vec4 tint) {
+            const auto world = center + cameraRight * p.x + cameraUp * p.y;
+            particleVertices_.push_back({(world - modelCenter_) * modelScale_, glm::vec2(0.5f), tint});
+        };
+        if (attack.impactTime) {
+            const float age = (attack.time - *attack.impactTime) / 0.32f;
+            if (age >= 1) continue;
+            for (int i = 0; i < 12; ++i) {
+                const float angle = i * 2.4f;
+                const glm::vec2 d(std::cos(angle), std::sin(angle));
+                const auto p = d * (0.1f + age * (0.6f + 0.3f * (i % 3))) - glm::vec2(0, age * age * 0.55f);
+                const auto w = glm::vec2(-d.y, d.x) * (0.07f * (1 - age));
+                const glm::vec4 color(1.f, 0.65f, 0.24f, 1 - age);
+                vertex(p - w, color);
+                vertex(p + w, color);
+                vertex(p + d * (0.28f * (1 - age)), color);
+            }
+        } else {
+            constexpr glm::vec2 rim[] = {{-.29f,.05f},{-.18f,.23f},{.08f,.28f},{.26f,.14f},
+                {.31f,-.06f},{.13f,-.24f},{-.12f,-.25f},{-.27f,-.13f}};
+            constexpr float light[] = {.26f,.43f,.32f,.16f,.08f,.05f,.09f,.15f};
+            for (int i = 0; i < 8; ++i) {
+                const glm::vec4 tint(glm::vec3(1.f,.84f,.67f) * light[i], 1.f);
+                vertex({-.07f,.06f}, tint);
+                vertex(rim[i], tint);
+                vertex(rim[(i+1)%8], tint);
+            }
+        }
+    }
+    const auto count = static_cast<std::uint32_t>(particleVertices_.size()) - first;
+    if (count) particleDrawRanges_.push_back({std::nullopt, first, count, ParticleSystemSettings::BlendMode::Alpha});
 }
 
 void Renderer::appendPlayerMoveMarker(float deltaSeconds) {

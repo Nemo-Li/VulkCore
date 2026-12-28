@@ -98,3 +98,109 @@ model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_
 node_transform 13000001 -0.048169527 0.031460188 0.103881776 0 107.811 0 1.001
 node_capsule 13000001 2.4 0.45
 node_patrol 13000001 1 4.583 -1.472 1.822 1.341 0 "Walk" "Wait"
+
+# Equipment candidates | owner, bone, model, equipped, local XYZ, rotation XYZ, scale
+model_resource_path "../assets/models/equipment/Longsword.glb" 14000001
+node_attachment 1000001 "Weapon_R" 14000001 1 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/Warclub.glb" 15000001
+node_attachment 1000001 "Weapon_R" 15000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 16000001
+node_attachment 1000001 "Weapon_R" 16000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/RoundShield.glb" 17000001
+node_attachment 1000001 "Weapon_L" 17000001 1 0 0 0 0 0 0 1
+model_resource_path "../assets/models/equipment/Longsword.glb" 18000001
+node_attachment 2000001 "Weapon_R" 18000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/Warclub.glb" 19000001
+node_attachment 2000001 "Weapon_R" 19000001 1 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 20000001
+node_attachment 2000001 "Weapon_R" 20000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/RoundShield.glb" 21000001
+node_attachment 2000001 "Weapon_L" 21000001 0 0 0 0 0 0 0 1
+model_resource_path "../assets/models/equipment/Longsword.glb" 22000001
+node_attachment 3000001 "Weapon_R" 22000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/Warclub.glb" 23000001
+node_attachment 3000001 "Weapon_R" 23000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 24000001
+node_attachment 3000001 "Weapon_R" 24000001 1 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/RoundShield.glb" 25000001
+node_attachment 3000001 "Weapon_L" 25000001 1 0 0 0 0 0 0 1
+model_resource_path "../assets/models/equipment/Longsword.glb" 26000001
+node_attachment 4000001 "Weapon_R" 26000001 1 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/Warclub.glb" 27000001
+node_attachment 4000001 "Weapon_R" 27000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 28000001
+node_attachment 4000001 "Weapon_R" 28000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/RoundShield.glb" 29000001
+node_attachment 4000001 "Weapon_L" 29000001 0 0 0 0 0 0 0 1
+model_resource_path "../assets/models/equipment/Longsword.glb" 30000001
+node_attachment 5000001 "Weapon_R" 30000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/Warclub.glb" 31000001
+node_attachment 5000001 "Weapon_R" 31000001 1 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 32000001
+node_attachment 5000001 "Weapon_R" 32000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/RoundShield.glb" 33000001
+node_attachment 5000001 "Weapon_L" 33000001 1 0 0 0 0 0 0 1
+model_resource_path "../assets/models/equipment/Longsword.glb" 34000001
+node_attachment 6000001 "Weapon_R" 34000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/Warclub.glb" 35000001
+node_attachment 6000001 "Weapon_R" 35000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 36000001
+node_attachment 6000001 "Weapon_R" 36000001 1 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/RoundShield.glb" 37000001
+node_attachment 6000001 "Weapon_L" 37000001 0 0 0 0 0 0 0 1
+model_resource_path "../assets/models/equipment/Longsword.glb" 38000001
+node_attachment 7000001 "Weapon_R" 38000001 1 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/Warclub.glb" 39000001
+node_attachment 7000001 "Weapon_R" 39000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 40000001
+node_attachment 7000001 "Weapon_R" 40000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/RoundShield.glb" 41000001
+node_attachment 7000001 "Weapon_L" 41000001 1 0 0 0 0 0 0 1
+model_resource_path "../assets/models/equipment/Longsword.glb" 42000001
+node_attachment 8000001 "Weapon_R" 42000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/Warclub.glb" 43000001
+node_attachment 8000001 "Weapon_R" 43000001 1 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 44000001
+node_attachment 8000001 "Weapon_R" 44000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/RoundShield.glb" 45000001
+node_attachment 8000001 "Weapon_L" 45000001 0 0 0 0 0 0 0 1
+model_resource_path "../assets/models/equipment/Longsword.glb" 46000001
+node_attachment 9000001 "Weapon_R" 46000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/Warclub.glb" 47000001
+node_attachment 9000001 "Weapon_R" 47000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 48000001
+node_attachment 9000001 "Weapon_R" 48000001 1 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/RoundShield.glb" 49000001
+node_attachment 9000001 "Weapon_L" 49000001 1 0 0 0 0 0 0 1
+model_resource_path "../assets/models/equipment/Longsword.glb" 50000001
+node_attachment 10000001 "Weapon_R" 50000001 1 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/Warclub.glb" 51000001
+node_attachment 10000001 "Weapon_R" 51000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 52000001
+node_attachment 10000001 "Weapon_R" 52000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/RoundShield.glb" 53000001
+node_attachment 10000001 "Weapon_L" 53000001 0 0 0 0 0 0 0 1
+model_resource_path "../assets/models/equipment/Longsword.glb" 54000001
+node_attachment 11000001 "Weapon_R" 54000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/Warclub.glb" 55000001
+node_attachment 11000001 "Weapon_R" 55000001 1 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 56000001
+node_attachment 11000001 "Weapon_R" 56000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/RoundShield.glb" 57000001
+node_attachment 11000001 "Weapon_L" 57000001 1 0 0 0 0 0 0 1
+model_resource_path "../assets/models/equipment/Longsword.glb" 58000001
+node_attachment 12000001 "Weapon_R" 58000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/Warclub.glb" 59000001
+node_attachment 12000001 "Weapon_R" 59000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 60000001
+node_attachment 12000001 "Weapon_R" 60000001 1 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/RoundShield.glb" 61000001
+node_attachment 12000001 "Weapon_L" 61000001 0 0 0 0 0 0 0 1
+model_resource_path "../assets/models/equipment/Longsword.glb" 62000001
+node_attachment 13000001 "Weapon_R" 62000001 1 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/Warclub.glb" 63000001
+node_attachment 13000001 "Weapon_R" 63000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 64000001
+node_attachment 13000001 "Weapon_R" 64000001 0 0 0 0 52 0 0 1
+model_resource_path "../assets/models/equipment/RoundShield.glb" 65000001
+node_attachment 13000001 "Weapon_L" 65000001 1 0 0 0 0 0 0 1

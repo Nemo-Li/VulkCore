@@ -16,6 +16,7 @@ namespace {
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kPlayerTurnSpeed = 10.0f;
 constexpr float kJumpSpeed = 6.2f;
+constexpr float kClickToMoveSpeedMultiplier = 2.0f;
 constexpr float kDebugMovementSpeedMultiplier = 4.0f;
 constexpr float kDebugAscentSpeed = 6.0f;
 constexpr float kPlayerTerrainClearance = 0.025f;
@@ -583,6 +584,7 @@ void PlayerController::update(
             std::clamp(facingDelta, -maximumTurn, maximumTurn), 2.0f * kPi);
     }
     const float speedMultiplier = moveSpeedMultiplier_ * movementStrength *
+        (activeDestination ? kClickToMoveSpeedMultiplier : 1.0f) *
         (debugModeEnabled_ ? kDebugMovementSpeedMultiplier : 1.0f);
     const float targetSpeed = runGroundSpeed_ * speedMultiplier;
     if (moving_ && runCycleDurationSeconds_ > 0.0f) {

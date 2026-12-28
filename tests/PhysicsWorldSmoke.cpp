@@ -344,5 +344,11 @@ int main() {
     physics.removeCharacterCapsule(20);
     advance(60);
     if (physics.airStrikeActive() || !physics.playerGrounded()) return 44;
+
+    const auto chest = physics.playerFootPosition() + glm::vec3(0, 1, 0);
+    if (physics.hitPlayerWithStone(chest + glm::vec3(1, 0, 0), {1, 0})) return 45;
+    if (!physics.hitPlayerWithStone(chest, {1, 0})) return 46;
+    advance(2);
+    if (physics.playerLinearVelocity().x <= 0 || physics.playerLinearVelocity().y <= 0) return 47;
     return 0;
 }

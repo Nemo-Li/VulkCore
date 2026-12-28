@@ -1779,6 +1779,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     } else if (terrainDetailsEnabled_) {
         refreshPlacementInstances();
     }
+    session_.document_.attachments = std::move(source.attachments);
     if (incremental) co_yield 79;
     for (auto& material : session_.document_.mesh.materials) {
         bool shaderMissing = false;

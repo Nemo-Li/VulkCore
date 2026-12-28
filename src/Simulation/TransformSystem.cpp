@@ -82,17 +82,75 @@ glm::mat4 nodeAnimationTransform(
     return node.globalTransform * rotation * glm::inverse(node.globalTransform);
 }
 
-bool updateEnemyPatrol(const EnemyPatrol& config, PatrolState& state, const ModelNode& node,
+bool canThrowStone(const MeshData& mesh, std::uint32_t id) {
+    for (const auto& instance : mesh.skeletalAnimationInstances) {
+        if (instance.ownerNodeId == id && findAnimationClip(mesh, instance, "Catch_Stone") &&
+            findAnimationClip(mesh, instance, "Attack_Throw")) return true;
+    }
+    return false;
+}
+
+void updateStoneAttack(PatrolState& state, const MeshData& mesh, std::uint32_t id,
+    glm::vec3 center, bool airborne, const TransformInput& input) {
+    state.cooldown = std::max(0.f, state.cooldown - input.deltaSeconds);
+    if (!input.playerPosition || (airborne && (!state.attack || state.attack->time < StoneAttack::release))) {
+        if (state.attack) state.cooldown = 1.f;
+        state.attack.reset();
+        return;
+    }
+    const auto target = *input.playerPosition + glm::vec3(0, 1, 0);
+    const auto offset = target - center;
+    const glm::vec2 direction(offset.x, offset.z);
+    if (!state.attack) {
+        if (state.cooldown > 0 || glm::length(offset) > 7.f || !canThrowStone(mesh, id)) return;
+        state.attack.emplace();
+        state.animationTime = 0;
+    }
+    auto& attack = *state.attack;
+    if (attack.time < StoneAttack::release) {
+        if (glm::length(direction) > 0.001f) attack.facing = glm::normalize(direction);
+        attack.target = target;
+    }
+    attack.time += input.deltaSeconds;
+    if (attack.time >= StoneAttack::duration) {
+        state.attack.reset();
+        state.cooldown = 2.f;
+        state.animationTime = 0;
+    }
+}
+
+void advanceStone(StoneAttack& attack, const glm::mat4& transform, const TransformInput& input) {
+    if (attack.time < StoneAttack::release || attack.impactTime) return;
+    if (attack.flight == 0) {
+        // Weapon_L at frame 40 of Attack_Throw, even if the render skips the release frame.
+        attack.origin = glm::vec3(transform * glm::vec4(0.18f, 2.02f, 2.04f, 1));
+        attack.flight = glm::clamp(glm::distance(attack.origin, attack.target) / 11.f, 0.18f, 0.55f);
+    }
+    // Substep long frames so a fast stone cannot skip across the player capsule.
+    const float elapsed = attack.time - StoneAttack::release;
+    const float previous = std::max(0.f, elapsed - input.deltaSeconds);
+    const int steps = std::max(1, static_cast<int>(std::ceil((elapsed - previous) * 60)));
+    for (int i = 1; i <= steps; ++i) {
+        const float t = glm::mix(previous, elapsed, float(i) / steps);
+        attack.position = glm::mix(attack.origin, attack.target, t / attack.flight);
+        attack.position.y += 4.905f * t * (attack.flight - t);
+        const auto ground = input.groundHeight
+            ? input.groundHeight({attack.position.x, attack.position.z}) : std::nullopt;
+        if ((ground && attack.position.y <= *ground + 0.28f) ||
+            (input.physics && input.physics->hitPlayerWithStone(attack.position, attack.facing))) {
+            attack.impactTime = attack.time;
+            break;
+        }
+    }
+}
+
+bool updateEnemyPatrol(const MeshData& mesh, const EnemyPatrol& config, PatrolState& state, const ModelNode& node,
     glm::mat4& transform, bool visible, bool airborne, const TransformInput& input
 ) {
     const float deltaSeconds = input.deltaSeconds;
     const float routeLength = glm::length(config.offset);
     if (!config.enabled || !visible || input.editing || routeLength < 0.01f) {
-        state.distance = 0.0f;
-        state.waitRemaining = 0.0f;
-        state.animationTime = 0.0f;
-        state.returning = false;
-        state.walking = false;
+        state = {};
         return false;
     }
 
@@ -102,9 +160,16 @@ bool updateEnemyPatrol(const EnemyPatrol& config, PatrolState& state, const Mode
     const bool wasWalking = state.walking;
     const bool wasReturning = state.returning;
     state.walking = false;
-    if (state.waitRemaining > 0.0f) {
-        if (!airborne) state.waitRemaining = std::max(0.0f, state.waitRemaining - deltaSeconds);
-    } else if (!airborne) {
+    const auto current = start + direction * state.distance;
+    glm::vec3 currentCenter(current.x, center.y, current.y);
+    if (input.groundHeight && input.playerPosition) {
+        if (auto ground = input.groundHeight(current)) currentCenter.y = *ground + 1.f;
+    }
+    updateStoneAttack(state, mesh, node.nodeId, currentCenter, airborne, input);
+    const bool paused = airborne || state.attack.has_value();
+    if (!paused && state.waitRemaining > 0.0f) {
+        state.waitRemaining = std::max(0.0f, state.waitRemaining - deltaSeconds);
+    } else if (!paused) {
         const float end = state.returning ? 0.0f : routeLength;
         const float stride = config.speed * deltaSeconds;
         const float next = state.returning ? std::max(end, state.distance - stride)
@@ -137,10 +202,15 @@ bool updateEnemyPatrol(const EnemyPatrol& config, PatrolState& state, const Mode
     // Finish the current stride facing the endpoint, then turn as the next leg starts.
     const bool facingReturn = !state.walking && state.waitRemaining > 0.0f ? !state.returning : wasReturning;
     const glm::vec2 facing = facingReturn ? -direction : direction;
-    const float yaw = std::atan2(facing.x, facing.y) + glm::radians(config.facingOffsetDegrees);
+    float yaw = std::atan2(facing.x, facing.y) + glm::radians(config.facingOffsetDegrees);
+    if (state.attack) {
+        const auto aim = state.attack->facing;
+        yaw = std::atan2(aim.x, aim.y) - std::atan2(transform[2].x, transform[2].z);
+    }
     transform = glm::translate(glm::mat4(1.0f), patrolCenter) *
         glm::rotate(glm::mat4(1.0f), yaw, glm::vec3(0.0f, 1.0f, 0.0f)) *
         glm::translate(glm::mat4(1.0f), -center) * transform;
+    if (state.attack) advanceStone(*state.attack, transform, input);
     return true;
 }
 
@@ -263,7 +333,7 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
         const auto airborneY = input.physics && patrol != document.patrols.end() && !input.editing && !isPreview
             ? input.physics->airborneFootHeight(node.nodeId) : std::nullopt;
         const bool patrolControlled = patrol != document.patrols.end() &&
-            updateEnemyPatrol(patrol->second, patrolStates[node.nodeId], node, transform,
+            updateEnemyPatrol(document.mesh, patrol->second, patrolStates[node.nodeId], node, transform,
                 renderEnabled, airborneY.has_value(), input);
         if (input.physics) {
             const auto capsule = document.characterCapsules.find(node.nodeId);

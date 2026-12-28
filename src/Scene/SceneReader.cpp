@@ -54,6 +54,25 @@ void SceneSource::parse(std::istream& input, const std::filesystem::path& config
                 throw invalid("Scene file has invalid character capsule dimensions.");
             }
             characterCapsules.insert_or_assign(id, capsule);
+        } else if (key == "node_attachment") {
+            BoneAttachment a;
+            auto& t = a.translation;
+            auto& r = a.rotationDegrees;
+            if (!(sceneFile >> a.owner >> std::quoted(a.bone) >> a.model >> a.equipped
+                  >> t.x >> t.y >> t.z >> r.x >> r.y >> r.z >> a.scale) ||
+                !a.owner || !a.model || (a.model - 1) % kSceneModelNodeStride != 0 ||
+                a.owner == a.model || a.bone.empty() || a.scale <= 0 ||
+                !std::isfinite(a.scale) || !std::isfinite(t.x) || !std::isfinite(t.y) || !std::isfinite(t.z) ||
+                !std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.z)) {
+                throw invalid("Invalid bone attachment.");
+            }
+            for (const auto& other : attachments) {
+                if (other.model == a.model || other.owner == a.model || other.model == a.owner ||
+                    (a.equipped && other.equipped && a.owner == other.owner && a.bone == other.bone)) {
+                    throw invalid("Conflicting bone attachments.");
+                }
+            }
+            attachments.push_back(std::move(a));
         } else if (key == "node_patrol") {
             std::uint32_t id = 0;
             int enabled = 0;

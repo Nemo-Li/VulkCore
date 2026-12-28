@@ -18,6 +18,17 @@ struct SceneModelResource {
     bool playerModel = false;
 };
 
+// One rigid model per candidate. A slot is identified by (owner, bone).
+struct BoneAttachment {
+    std::uint32_t owner = 0;
+    std::uint32_t model = 0;
+    std::string bone;
+    bool equipped = false;
+    glm::vec3 translation{0};
+    glm::vec3 rotationDegrees{0};
+    float scale = 1;
+};
+
 struct NodeRef {
     std::uint64_t sceneEpoch;
     std::uint32_t nodeId;
@@ -32,6 +43,7 @@ public:
     MeshData mesh;
     std::filesystem::path path;
     std::vector<SceneModelResource> models;
+    std::vector<BoneAttachment> attachments;
     std::unordered_map<std::uint32_t, EnemyPatrol> patrols;
     std::unordered_map<std::uint32_t, CharacterCapsule> characterCapsules;
     std::unordered_set<std::uint32_t> removed;

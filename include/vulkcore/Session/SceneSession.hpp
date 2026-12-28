@@ -56,6 +56,8 @@ public:
     // Callbacks run synchronously. They must not keep references or replace the tree.
     bool editNode(NodeRef ref, const std::function<bool(ModelNode&)>& edit);
     bool editMaterial(std::size_t index, const std::function<bool(MaterialData&)>& edit);
+    // Pass zero to clear a slot.
+    bool equip(NodeRef owner, std::string_view bone, std::uint32_t model);
     bool setPatrol(NodeRef ref, EnemyPatrol patrol);
     bool usesGravity(std::uint32_t id) const { return simulation_.gravity.contains(id); }
     bool setGravity(NodeRef ref, bool enabled);

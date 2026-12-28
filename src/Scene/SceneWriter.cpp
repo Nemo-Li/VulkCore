@@ -250,6 +250,13 @@ void SceneSnapshot::write(std::ostream& file, const std::filesystem::path& targe
                  << std::quoted(patrol.walkClip) << ' ' << std::quoted(patrol.idleClip) << '\n';
         }
     }
+    for (const auto& a : document.attachments) {
+        const auto& t = a.translation;
+        const auto& r = a.rotationDegrees;
+        file << "node_attachment " << a.owner << ' ' << std::quoted(a.bone) << ' ' << a.model << ' '
+             << a.equipped << ' ' << t.x << ' ' << t.y << ' ' << t.z << ' '
+             << r.x << ' ' << r.y << ' ' << r.z << ' ' << a.scale << '\n';
+    }
     for (const auto& animation : document.mesh.skeletalAnimationInstances) {
         if (!animation.settingsEdited || animation.activeClip >= animation.animationCount) continue;
         const auto& clip = document.mesh.skeletalAnimations[animation.animationStart + animation.activeClip];

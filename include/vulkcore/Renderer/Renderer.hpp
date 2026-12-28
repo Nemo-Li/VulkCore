@@ -151,6 +151,7 @@ private:
     bool canIssuePlayerMove() const;
     void issuePlayerMove(const glm::vec3& destination);
     void updatePlayerMoveClick(const glm::mat4& clipFromScene, bool viewportHovered);
+    void appendEnemyStones(const glm::vec3& cameraRight, const glm::vec3& cameraUp, std::size_t maximumVertices);
     void appendPlayerMoveMarker(float deltaSeconds);
     void importRealtimeEffect(const std::filesystem::path& path);
     void frameRealtimeEffect(const ModelNode& node);

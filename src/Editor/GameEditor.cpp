@@ -727,6 +727,42 @@ void DesktopEditor::drawEditorMaterial(std::uint32_t index, std::string_view fam
     ImGui::PopID();
 }
 
+void DesktopEditor::drawEquipment(std::uint32_t owner) {
+    const auto& doc = session_.document();
+    std::vector<std::string_view> slots;
+    for (const auto& a : doc.attachments) {
+        if (a.owner == owner && std::find(slots.begin(), slots.end(), a.bone) == slots.end()) {
+            slots.push_back(a.bone);
+        }
+    }
+    if (slots.empty() || !ImGui::CollapsingHeader("Equipment", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    const auto label = [&](std::uint32_t id) -> std::string {
+        for (const auto& model : doc.models) {
+            if (model.rootNodeId == id) return pathUtf8(model.path.stem());
+        }
+        return "Missing model";
+    };
+    for (const auto bone : slots) {
+        std::uint32_t current = 0;
+        for (const auto& a : doc.attachments) {
+            if (a.owner == owner && a.bone == bone && a.equipped) current = a.model;
+        }
+        if (!ImGui::BeginCombo(bone.data(), current ? label(current).c_str() : "None")) continue;
+        if (ImGui::Selectable("None", !current)) session_.equip(doc.reference(owner), bone, 0);
+        for (const auto& a : doc.attachments) {
+            if (a.owner != owner || a.bone != bone) continue;
+            ImGui::PushID(static_cast<int>(a.model));
+            ImGui::BeginDisabled(!session_.node(a.model));
+            if (ImGui::Selectable(label(a.model).c_str(), a.equipped)) {
+                session_.equip(doc.reference(owner), bone, a.model);
+            }
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+}
+
 void DesktopEditor::drawEnemyPatrol(const ModelNode& modelRoot) {
     auto entry = session_.document().patrols.find(modelRoot.nodeId);
     if (entry == session_.document().patrols.end()) {
@@ -1027,6 +1063,7 @@ void DesktopEditor::drawGameInspector() {
             drawSkeletalAnimationControls(node, modified);
             if (sceneEditMode_ && resource && !resource->playerModel) {
                 if (const auto* root = session_.node(resource->rootNodeId); root && root->hasBounds) {
+                    drawEquipment(root->nodeId);
                     drawEnemyPatrol(*root);
                 }
             }

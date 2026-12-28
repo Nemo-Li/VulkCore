@@ -909,6 +909,15 @@ void PhysicsWorld::setPlayerDebugMovement(const glm::vec2& horizontalVelocity, f
     );
 }
 
+bool PhysicsWorld::hitPlayerWithStone(glm::vec3 position, glm::vec2 direction) {
+    if (!hasPlayer()) return false;
+    auto nearest = playerFootPosition();
+    nearest.y += glm::clamp(position.y - nearest.y, impl_->playerRadius, impl_->playerHeight - impl_->playerRadius);
+    if (glm::distance(position, nearest) > impl_->playerRadius + 0.28f) return false;
+    impl_->playerActor->addForce({direction.x * 3, 2.2f, direction.y * 3}, physx::PxForceMode::eVELOCITY_CHANGE);
+    return true;
+}
+
 bool PhysicsWorld::startPlayerDash(const glm::vec2& horizontalVelocity, float duration) {
     if (!impl_->playerActor || !impl_->grounded || playerDashing() ||
         !std::isfinite(horizontalVelocity.x) || !std::isfinite(horizontalVelocity.y) ||

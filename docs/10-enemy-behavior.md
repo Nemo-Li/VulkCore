@@ -46,3 +46,28 @@ stateDiagram-v2
 ```
 
 关卡加入需要绕行的障碍后，可以把 `MoveTo` 从直线移动升级为导航寻路，继续沿用上面的状态切换规则。
+
+## 骨骼挂点与装备
+
+打开 `scenes/game.scene`，按 F5 进入编辑模式，选中一只 Bokoblin，在 Inspector 的 **Equipment** 中选择右手 `Weapon_R` 和左手 `Weapon_L` 的装备。选择 **None** 可卸下该槽的装备。保存场景后，每只怪物保留自己的选择。抓起石头至出手期间，左手装备暂时隐藏。换装本身不改变攻击方式或伤害。
+
+### 添加候选模型
+
+将握把中心设为模型原点。为每件候选装备分配一个独立的场景模型根 ID，格式为 `1 + n × 1000000`。不同角色可重复使用同一 GLB 文件。以下两行取自第一只 Bokoblin 的配置。
+
+```text
+model_resource_path "../assets/models/equipment/Longsword.glb" 14000001
+node_attachment 1000001 "Weapon_R" 14000001 1 0 0 0 52 0 0 1
+```
+
+`node_attachment` 依次填写角色根 ID、骨骼名、装备根 ID、是否穿戴（0 或 1）、局部平移 XYZ、旋转角度 XYZ 和正的统一缩放。变换顺序为角色世界矩阵 × 当前骨骼模型空间矩阵 × T × Rz × Ry × Rx × S。可用其他已导入的骨骼名，例如 `Head`。同一角色的同一骨骼最多启用一件装备。候选模型独占一个根节点，不要再为它配置重力、巡逻或角色碰撞。删除角色会同时删除所属的候选装备实例。
+
+### 运行时切换
+
+```cpp
+const auto enemy = session.document().reference(1000001);
+session.equip(enemy, "Weapon_R", 15000001); // 木棒
+session.equip(enemy, "Weapon_L", 0);        // 卸下圆盾
+```
+
+传入其他角色的装备 ID 或未配置的槽位会返回 false，保留当前装备。每帧先调用 `updateTransforms`，再调用 `updateAnimations`，让装备使用本帧的角色位置和骨骼姿态。
