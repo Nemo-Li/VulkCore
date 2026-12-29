@@ -149,6 +149,21 @@ cmake --build build --parallel
 ./build/vulkcore --scene scenes/game.scene --hide-ui
 ```
 
+### Anime Meadow 程序化草原
+
+```bash
+cmake --build build --target VulkCore --parallel
+./build/vulkcore --scene scenes/anime_meadow.scene --hide-ui
+```
+
+用 WASD 移动，按住鼠标左键拖动视角。场景隐藏玩家胶囊，保留地面、树干和大石块的物理碰撞。花丛和小石子可以穿过。
+
+[场景文件](scenes/anime_meadow.scene) 引用独立的 [草原配置](assets/anime_meadow/meadow.yml)。修改配置后重新加载场景。用 `seed` 改变植被和石块的形状与分布，`groves` 调整远处树丛数量，`hill_height` 和 `trail_width` 以米为单位，`opening_pitch_degrees` 控制跟随相机俯角。主要树木的位置固定，便于对照参数变化。
+
+地形目录存在 `MainField.tscb` 时沿用原加载流程。只有目录中没有该文件且包含 `meadow.yml` 才创建程序化草原。加载时生成 384 × 384 米的高度场、草地数据、植被网格和岩石。小路沿地形绘制，使用同一条曲线控制草高。运行时复用草地剔除和场景阴影，着色器驱动树叶和蝴蝶。生成器见 [Meadow.cpp](src/Terrain/Meadow.cpp)，场景测试见 [MeadowSmoke.cpp](tests/MeadowSmoke.cpp)。
+
+### 地形绘制
+
 地形块默认按当前视锥筛选后提交绘制。已上传的地形缓冲保持常驻，转动相机时按当帧视角更新绘制列表。
 工具面板中的 `Terrain frustum culling` 可切换此功能并查看提交的地形块数。使用 `--capture-frame`
 截图对比时，可加 `--no-terrain-culling` 关闭剔除。

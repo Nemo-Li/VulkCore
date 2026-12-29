@@ -346,6 +346,7 @@ add_library(vulkcore_support STATIC
     src/Utils/StbImage.cpp)
 add_library(vulkcore_terrain STATIC
     src/Terrain/Grass.cpp
+    src/Terrain/Meadow.cpp
     src/Terrain/RoadLayout.cpp
     src/Terrain/Terrain.cpp
     src/Utils/SbfresLoader.cpp)
@@ -719,6 +720,11 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     target_include_directories(vulkcore_particle_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(vulkcore_particle_smoke PRIVATE vulkcore_simulation)
     add_test(NAME vulkcore_particle_smoke COMMAND vulkcore_particle_smoke)
+
+    add_executable(vulkcore_meadow_smoke tests/MeadowSmoke.cpp)
+    target_link_libraries(vulkcore_meadow_smoke PRIVATE vulkcore_terrain vulkcore_physics)
+    add_test(NAME vulkcore_meadow_smoke COMMAND vulkcore_meadow_smoke
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/anime_meadow/meadow.yml")
 
     add_executable(vulkcore_terrain_smoke
         tests/TerrainSmoke.cpp

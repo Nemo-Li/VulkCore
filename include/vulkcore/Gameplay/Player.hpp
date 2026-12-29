@@ -80,6 +80,7 @@ public:
     float cameraHeight() const;
     std::optional<float> configuredCameraHeight() const { return cameraHeight_; }
     void setCameraHeight(float height);
+    void setFollowCameraElevation(float radians);
     void recenterFollowCamera();
     void setMoveDestination(const glm::vec2& destination) { moveDestination_ = destination; }
     void cancelMove() { moveDestination_.reset(); }
@@ -154,6 +155,7 @@ private:
     std::array<float, kPlayerSkillCount> skillAnimationSeconds_ = kDefaultSkillAnimationSeconds;
     std::vector<float> footTractionSamples_;
     std::optional<float> cameraFollowDistance_;
+    std::optional<float> followElevation_;
     std::optional<float> cameraHeight_;
     std::optional<FollowCameraPose> followCameraPose_;
     float yawRadians_ = 0.0f;

@@ -16,6 +16,7 @@
 
 #include "vulkcore/Physics/PhysicsWorld.hpp"
 #include "vulkcore/Terrain/Grass.hpp"
+#include "vulkcore/Terrain/Meadow.hpp"
 #include "vulkcore/Terrain/RoadLayout.hpp"
 #include "vulkcore/Terrain/Terrain.hpp"
 
@@ -1510,6 +1511,8 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     }
 
     struct PreparedAssets {
+        std::optional<Meadow> meadow;
+        std::vector<Meadow::Model> scenery;
         std::unique_ptr<TerrainScene> terrain;
         TerrainMeshData terrainMesh;
         TerrainMeshData waterMesh;
@@ -1536,7 +1539,13 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         PreparedAssets prepared;
         if (!terrainPath.empty()) {
             try {
-                prepared.terrain = TerrainScene::load(terrainPath / "MainField.tscb", terrainPath, waterPath, cancelled);
+                const auto recipe = terrainPath / "meadow.yml";
+                if (!std::filesystem::exists(terrainPath / "MainField.tscb") && std::filesystem::is_regular_file(recipe)) {
+                    prepared.meadow = Meadow::read(recipe);
+                    prepared.terrain = TerrainScene::generateMeadow(*prepared.meadow, cancelled);
+                } else {
+                    prepared.terrain = TerrainScene::load(terrainPath / "MainField.tscb", terrainPath, waterPath, cancelled);
+                }
                 if (stopping()) return prepared;
                 preparationProgress.store(20, std::memory_order_relaxed);
                 prepared.terrainMesh = prepared.terrain->buildMesh({}, cancelled);
@@ -1569,7 +1578,13 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                     !prepared.terrain->hasRoadMesh()) {
                     prepared.roadLayoutError = "no road surface overlaps the loaded terrain";
                 }
-                if (!stopping()) {
+                if (prepared.meadow && !stopping()) {
+                    const auto& meadow = *prepared.meadow;
+                    for (auto& vertex : prepared.terrainMesh.vertices) {
+                        vertex.texCoord = {meadow.trailOffset({vertex.position.x, vertex.position.z}), meadow.trailWidth};
+                    }
+                    prepared.scenery = meadow.populate(*prepared.terrain);
+                } else if (!stopping()) {
                     try {
                         prepared.terrainMaterials = decodeTerrainMaterials(*prepared.terrain, terrainPath, cancelled);
                     } catch (const std::exception& materialError) {
@@ -1600,8 +1615,14 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         preparationProgress.store(52, std::memory_order_relaxed);
         if (prepared.terrain && prepared.terrain->grassTileCount() != 0 && !stopping()) {
             try {
-                prepared.grass = decodeTerrainGrass(terrainPath, terrainDetails);
-                if (prepared.grass) {
+                if (prepared.meadow) {
+                    auto& grass = prepared.grass.emplace();
+                    grass.images = prepared.meadow->grassTextures();
+                    grass.coverMask = GrassCoverMask(Meadow::maskSize, Meadow::maskSize, prepared.meadow->bladeMask());
+                } else {
+                    prepared.grass = decodeTerrainGrass(terrainPath, terrainDetails);
+                }
+                if (prepared.grass && !prepared.meadow) {
                     auto cover = prepared.terrain->bakeGrassSurface(cancelled);
                     prepared.grass->groundCover = {std::move(cover.pixels), cover.width, cover.height, 1};
                 }
@@ -1715,11 +1736,22 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
 
         if (assets.terrain) {
             try {
-                physicsWorld_->setTerrain(assets.terrainMesh);
+                if (!assets.meadow) physicsWorld_->setTerrain(assets.terrainMesh);
                 const std::span<const int> maps = gpu_.uploads.terrainMaterialMaps_ && assets.terrainMaterials
                     ? std::span<const int>(assets.terrainMaterials->layerForTile) : std::span<const int>{};
-                assets.terrainMesh.selectMaterialTiles(maps);
+                if (!assets.meadow) assets.terrainMesh.selectMaterialTiles(maps);
                 appendTerrainToScene(assets.terrainMesh);
+                if (assets.meadow) {
+                    // The render mesh already owns its copy, so additional triangles are collision-only.
+                    Meadow::appendColliders(assets.terrainMesh, assets.scenery);
+                    physicsWorld_->setTerrain(assets.terrainMesh);
+                    auto& surface = session_.document_.mesh.materials.back();
+                    surface.name = "Meadow / trail and slopes";
+                    surface.shaderConfiguration.shader(ShaderStage::Fragment) = "shader_meadow_ground.frag";
+                    if (auto* node = findSceneNodeById(session_.document_.mesh, kTerrainSceneNodeId)) {
+                        node->name = "Meadow terrain";
+                    }
+                }
                 assets.terrainMesh = {};
                 if (waterSkipped) markMissingMaterialSlots();
                 appendWaterToScene(assets.waterMesh);
@@ -1752,6 +1784,9 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                     if (source.playerCameraHeight) {
                         playerController_.setCameraHeight(*source.playerCameraHeight);
                     }
+                    if (assets.meadow) {
+                        playerController_.setFollowCameraElevation(glm::radians(assets.meadow->openingPitchDegrees));
+                    }
                     if (source.playerModelPath.empty()) {
                         appendPlayerToScene();
                     } else if (playerModelMissing) {
@@ -1762,7 +1797,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                     }
                     appendGrassToScene(*terrainScene_, source.terrainDetails);
                 }
-                std::cerr << "Loaded BOTW terrain: " << terrainScene_->tileCount()
+                std::cerr << (assets.meadow ? "Generated meadow: " : "Loaded BOTW terrain: ") << terrainScene_->tileCount()
                           << " tiles in " << terrainScene_->chunks().size()
                           << " chunks, " << terrainScene_->waterTileCount()
                           << " water tiles, " << terrainScene_->grassTileCount()
@@ -1780,6 +1815,16 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         }
         appendRoadToScene(assets.roadMesh);
         assets.roadMesh = {};
+        if (terrainScene_ && assets.meadow) {
+            for (auto& batch : assets.scenery) {
+                const auto model = appendStaticModel(std::move(batch.mesh));
+                for (const auto& transform : batch.instances) {
+                    forestInstances_.push_back({model, transform, std::nullopt});
+                }
+            }
+            std::cerr << "Meadow scenery: " << forestInstances_.size() << " instances from "
+                      << assets.scenery.size() << " procedural meshes\n";
+        }
         if (terrainScene_ && playerController_.active() && source.forestPatch) {
             forestPatch_ = source.forestPatch;
             forestSpecies_ = std::move(source.forestSpecies);

@@ -182,6 +182,7 @@ void PlayerController::clear() {
     clickToMove_ = false;
     moveSpeedMultiplier_ = PlayerSettings::kDefaultMoveSpeedMultiplier;
     cameraFollowDistance_.reset();
+    followElevation_.reset();
     cameraHeight_.reset();
     followCameraPose_.reset();
     cameraOrbitOverridden_ = false;
@@ -332,6 +333,12 @@ void PlayerController::setCameraFollowDistance(float distance) {
 
 float PlayerController::cameraHeight() const {
     return cameraHeight_.value_or(cameraFollowDistance_ ? kDefaultFollowCameraHeight : kDefaultOrbitCameraHeight);
+}
+
+void PlayerController::setFollowCameraElevation(float radians) {
+    if (!std::isfinite(radians)) return;
+    followElevation_ = std::clamp(radians, kMinCameraElevation, kMaxCameraElevation);
+    followCameraPose_.reset();
 }
 
 void PlayerController::setCameraHeight(float height) {
@@ -649,7 +656,7 @@ void PlayerController::update(
 PlayerController::FollowCameraPose PlayerController::desiredFollowCameraPose() const {
     return {
         cameraOrbitOverridden_ ? kPi - yawRadians_ : facingYawRadians_,
-        cameraOrbitOverridden_ ? cameraElevationRadians_ : kFollowCameraElevation,
+        cameraOrbitOverridden_ ? cameraElevationRadians_ : followElevation_.value_or(kFollowCameraElevation),
         *cameraFollowDistance_
     };
 }
