@@ -4,7 +4,7 @@
 #include "sky_clouds.glsl"
 #include "sun_shadow.glsl"
 
-layout(location = 0) in vec2 uv;
+layout(location = 5) in vec2 leafUv;
 layout(location = 1) in vec3 surface;
 layout(location = 2) in vec4 paint; // rock -1, opaque 0, crown core 0.6, leaf card 1
 layout(location = 3) in vec3 scenePos;
@@ -19,20 +19,23 @@ float brush(vec3 p) {
 }
 
 vec3 foliage(vec3 n, float facing, float vis, vec4 leaf, vec3 ambient, vec3 sun) {
-    float broad = brush(localPoint * 4.2);
-    float mark = paint.a > 0.8 ? leaf.r / max(leaf.a, 0.1) - 0.72 : brush(localPoint * 14.0) - 0.5;
+    float broad = brush(localPoint * 2.5);
+    float mark = leaf.r / max(leaf.a, 0.1) - 0.67;
     // Shape the light across whole lobes first. Small leaf marks break the
     // edges of the light bands without shading the cards as individual planes.
-    float tone = facing * 0.72 + n.y * 0.28 + (broad - 0.5) * 0.6 + mark * 0.55;
-    float bounce = smoothstep(-0.62, 0.38, tone);
-    float light = smoothstep(-0.12, 0.34, tone) * mix(0.52, 1.0, vis);
-    float crest = smoothstep(0.50, 0.94, tone) * vis;
+    float tone = facing * 0.63 + n.y * 0.37 + (broad - 0.5) * 0.41 + mark * 0.54;
+    float bounce = smoothstep(-0.88, 0.42, tone);
+    float light = smoothstep(-0.19, 0.32, tone) * mix(0.57, 1.0, vis);
+    float crest = smoothstep(0.44, 0.94, tone) * mix(0.32, 1.0, vis);
     float gold = smoothstep(1.1, 1.4, paint.r / max(paint.g, 0.001));
-    vec3 shade = ambient * mix(vec3(0.28,0.36,0.62), vec3(0.54,0.36,0.40), gold) * (0.70 + 0.65 * bounce);
-    vec3 cool = vec3(0.014, 0.036, 0.064) * (1.0 - light) * (1.0 - gold * 0.70);
+    vec3 shade = ambient * mix(vec3(0.34,0.47,0.65), vec3(0.56,0.41,0.62), gold) * (0.72 + 0.88 * bounce);
+    vec3 cool = vec3(0.012, 0.027, 0.065) * (1.0 - light) * (1.0 - gold * 0.55);
     vec3 lit = paint.rgb * (shade + sun * (vec3(0.28, 0.24, 0.17) * light
-                      + vec3(0.24, 0.15, 0.06) * crest));
-    return (lit + cool) * (0.98 + 0.79 * mark + 0.29 * (broad - 0.5));
+                      + vec3(0.27, 0.18, 0.06) * crest));
+    // Warm transmission at the thin outer tips, fading into the cool interior.
+    float rim = 1.0 - abs(dot(n, normalize(ubo.cameraPosition.xyz - scenePos)));
+    lit += sun * paint.rgb * vec3(0.25, 0.19, 0.05) * rim * rim * vis * smoothstep(-0.23,0.54,n.y);
+    return (lit + cool) * (1.0 + 0.95 * mark + 0.25 * (broad - 0.5));
 }
 
 vec3 rock(vec3 n, float facing, float vis, vec3 ambient, vec3 sun) {
@@ -59,16 +62,27 @@ void main() {
     vec3 n = normalize(surface);
     vec3 geometric = sunReceiverNormal(scenePos);
     vec4 leaf = vec4(0.0);
-    vec2 dx = dFdx(uv), dy = dFdy(uv);
-    if (paint.a > 0.8) {
-        leaf = textureGrad(spray, uv, 0.64 * dx, 0.64 * dy);
-        if (leaf.a < 0.38) discard;
+    vec2 dx = dFdx(leafUv), dy = dFdy(leafUv);
+    if (paint.a > 0.0) {
+        leaf = textureGrad(spray, leafUv, 0.78 * dx, 0.78 * dy);
+        if (paint.a > 0.8) {
+            if (leaf.a < 0.38) discard;
+        } else {
+            // Stagger two layers of leaves over a darker base inside the canopy.
+            vec4 back = textureGrad(spray, leafUv + 0.5, dx, dy);
+            leaf.r += (1.0 - leaf.a) * (back.r + (1.0 - back.a) * 0.56);
+            leaf.a = 1.0;
+        }
     }
     // Lift the receiver slightly on bevels where a shadow texel spans several
     // rock facets. The offset is in metres, before scene normalisation.
     vec3 receiver = scenePos;
     if (paint.a < 0.0) {
         receiver += n * (0.032 * ubo.cameraPosition.w);
+        geometric = n;
+    } else if (paint.a > 0.0) {
+        // Sample just above the canopy to avoid a dark square from the spray itself.
+        receiver += normalize(ubo.sunLightDirection.xyz) * (0.14 * ubo.cameraPosition.w);
         geometric = n;
     }
     float vis = sunVisibility(receiver, geometric) * skyCloudSunTransmission(scenePos);

@@ -128,30 +128,37 @@ struct Dice {
     }
 };
 
-// Each card carries a small spray of pointed leaves. A solid centre also
-// provides an opaque texel for the branches in the alpha-tested shadow pass.
+// Keep air between the blades. Red stores premultiplied pigment so filtered
+// edges retain their colour. The centre is opaque for branches in the shadow pass.
 EmbeddedTextureData leafSpray() {
-    constexpr int size = 128;
+    constexpr int size = 256, count = 72;
     EmbeddedTextureData image{{}, size, size, false, false};
     image.data.resize(size * size * 4);
     Dice rng{std::mt19937{4281}};
-    for (int i = 0; i < 39; ++i) {
+    for (int i = 0; i < count; ++i) {
         const float a = i * 2.399963f;
         const vec2 radialDir{std::cos(a), std::sin(a)};
-        const vec2 center = radialDir * (0.34f * std::sqrt(i / 39.0f));
-        const float turn = a + rng(-0.86f, 0.86f);
+        const float reach = 0.356f + 0.036f * std::sin(3*a) + 0.022f * std::cos(5*a);
+        const vec2 center = radialDir * (reach * std::pow(float(i) / count, 0.62f));
+        const float turn = a + rng(-1.45f, 1.45f);
         const vec2 axis{std::cos(turn), std::sin(turn)};
-        const float halfLength = rng(0.071f, 0.14f);
-        const float halfWidth = halfLength * rng(0.38f, 0.62f);
-        const float tint = rng(0.53f, 0.92f);
-        for (int y = 0; y < size; ++y) {
-            for (int x = 0; x < size; ++x) {
+        const float halfLength = rng(0.042f, 0.082f);
+        const float halfWidth = halfLength * rng(0.45f, 0.63f);
+        const float curl = rng(-0.27f, 0.27f);
+        const float tint = rng(0.51f, 0.83f);
+        const auto lo = glm::max(glm::ivec2(0), glm::ivec2((center + 0.5f - halfLength) * float(size)));
+        const auto hi = glm::min(glm::ivec2(size - 1), glm::ivec2((center + 0.5f + halfLength) * float(size)));
+        for (int y = lo.y; y <= hi.y; ++y) {
+            for (int x = lo.x; x <= hi.x; ++x) {
                 const vec2 d = (vec2(x, y) + 0.5f) / float(size) - 0.5f - center;
                 const float u = glm::dot(d, axis) / halfLength;
-                const float v = glm::dot(d, vec2(-axis.y, axis.x)) / halfWidth;
-                if (u*u + std::abs(v) > 1) continue;
+                const float v = glm::dot(d, vec2(-axis.y, axis.x)) / halfWidth - curl * u*u;
+                const float outline = (1 - u*u) * (1 - 0.23f*u);
+                if (std::abs(v) > outline) continue;
+                const float fold = v > 0 ? 0.034f : -0.034f;
+                const float vein = 0.07f * (1 - glm::smoothstep(0.0f, 0.13f, std::abs(v)));
                 auto* pixel = &image.data[(y * size + x) * 4];
-                pixel[0] = static_cast<std::uint8_t>(255 * (tint + 0.06f * u));
+                pixel[0] = static_cast<std::uint8_t>(255 * (tint + 0.06f * u + fold + vein));
                 pixel[3] = 255;
             }
         }
@@ -162,7 +169,12 @@ EmbeddedTextureData leafSpray() {
 struct Sculpt {
     Dice random;
     MeshData mesh;
-    std::vector<MeshIndexRange> leafRanges;
+    struct Lobe {
+        vec3 center;
+        float radius;
+        MeshIndexRange sprays;
+    };
+    std::vector<Lobe> lobes;
     std::uint32_t solidIndices = 0;
     MeshPart part{};
 
@@ -190,9 +202,9 @@ struct Sculpt {
         }
     }
 
-    // The core keeps a continuous silhouette through the LOD transitions.
-    // Surface sprays inherit a blend of the lobe and whole-crown normals.
-    void crown(vec3 center, vec3 size, vec3 tint, int sprays) {
+    // Recess the solid core behind the leaves. Each spray carries a single
+    // centre and shading normal, independent of its orientation on screen.
+    void crown(vec3 center, vec3 size, vec3 tint, int sprays, float canopyWeight = 0.21f) {
         const float scale = size.x;
         const float phase = random(0, tau);
         const auto shell = [&](vec3 n) {
@@ -202,14 +214,19 @@ struct Sculpt {
         };
         const auto facing = [&](vec3 n) {
             const vec3 offset = center - up * (center.y > 2 ? 5.35f : 0.35f);
-            return glm::normalize(n / size * scale + offset * 0.21f);
+            return glm::normalize(n / size * scale + offset * canopyWeight);
         };
         const vec2 wind{0.026f * scale, 0.006f};
+        // Repeat the fine leaf pattern on the opaque underlayer. Use an
+        // integral number of repeats around the equator to close the seam.
+        const float repeats = std::round(6.0f + 7.0f * scale);
         for (int j = 0; j <= 7; ++j) {
             const float lat = tau * (j / 14.0f - 0.25f);
             for (int i = 0; i <= 14; ++i) {
                 vec3 n = radial(tau * i / 14) * std::cos(lat) + up * std::sin(lat);
-                auto id = point(shell(n), facing(n), tint * 0.85f, 0.6f, wind);
+                auto id = point(glm::mix(center, shell(n), 0.94f), facing(n), tint * 0.87f, 0.6f, wind);
+                mesh.vertices[id].terrainMapping.z = i * repeats / 14;
+                mesh.vertices[id].terrainMapping.w = j * repeats / 14;
                 if (j && i) quad(id - 16, id - 15, id, id - 1);
             }
         }
@@ -217,24 +234,47 @@ struct Sculpt {
         for (int i = 0; i < sprays; ++i) {
             const float y = 2 * (i + 0.5f) / sprays - 1;
             const vec3 n = radial(i * 2.399963f + phase) * std::sqrt(1 - y*y) + up * y;
-            const vec3 tangent = glm::normalize(glm::cross(n, up));
             const float tilt = random(0, tau);
-            const vec3 axis = std::cos(tilt) * tangent + std::sin(tilt) * glm::cross(n, tangent);
-            const vec3 side = glm::cross(n, axis);
-            const vec3 root = shell(n) + n * random(0.025f, 0.104f) * scale;
-            const float radius = scale * random(0.102f, 0.166f);
-            const vec3 arm = glm::normalize(axis + n * random(0.26f, 1.88f));
-            const vec3 paint = tint * random(0.90f, 1.11f);
+            const vec2 axis{std::cos(tilt), std::sin(tilt)};
+            const vec3 root = shell(n) + n * random(-0.044f, 0.105f) * scale;
+            const float radius = (0.40f + 0.75f * scale) * random(0.134f, 0.196f);
+            const vec2 sway = wind + vec2(0, random(0.004f, 0.016f));
+            const vec3 paint = tint * random(0.94f, 1.06f);
             for (vec2 uv : {vec2(0,0), vec2(1,0), vec2(1,1), vec2(0,1)}) {
-                const vec3 corner = arm * (2*uv.y - 1) + side * (2*uv.x - 1);
-                point(root + corner * radius, facing(n + corner * 0.14f), paint, 1,
-                      wind + vec2(0.0f, 0.019f * uv.y));
-                mesh.vertices.back().terrainMapping = glm::vec4(uv, 0, 0);
+                const vec2 corner = axis * (2*uv.x - 1) + vec2(-axis.y, axis.x) * (2*uv.y - 1);
+                point(root, facing(n), paint, 1, sway);
+                mesh.vertices.back().terrainMapping = glm::vec4(uv, corner * radius);
             }
             const auto id = static_cast<unsigned>(mesh.vertices.size()) - 4;
             quad(id, id + 1, id + 2, id + 3);
         }
-        leafRanges.push_back({first, static_cast<unsigned>(mesh.indices.size()) - first});
+        lobes.push_back({center, scale, {first, static_cast<unsigned>(mesh.indices.size()) - first}});
+    }
+
+    // Bake soft occlusion between neighbouring lobes once per prototype.
+    // The outward-facing half of an isolated lobe is unaffected.
+    void shadeFoliage() {
+        for (std::size_t i = 0; i < mesh.vertices.size();) {
+            const auto& v = mesh.vertices[i];
+            if (v.color.a <= 0) {
+                ++i;
+                continue;
+            }
+            float occlusion = 0;
+            for (const auto& lobe : lobes) {
+                const vec3 d = lobe.center - v.position;
+                const float facing = glm::dot(d, v.normal);
+                if (facing <= 0) continue;
+                const float r2 = lobe.radius * lobe.radius;
+                const float dist2 = glm::dot(d,d);
+                occlusion += facing * r2 / (std::sqrt(dist2) * (dist2 + r2));
+            }
+            const float open = 0.40f + 0.60f * std::exp(-1.5f * occlusion);
+            const glm::vec4 pigment(vec3(v.color) * open, v.color.a);
+            // One occlusion sample suffices for the four corners of a spray.
+            const unsigned count = v.color.a > 0.8f ? 4 : 1;
+            for (unsigned j = 0; j < count; ++j) mesh.vertices[i++].color = pigment;
+        }
     }
 
     void tree(vec3 tint, bool slender) {
@@ -273,7 +313,8 @@ struct Sculpt {
         }
         for (auto tip : lowerTwigs) {
             const float size = random(0.57f, 0.93f) * (slender ? 0.8f : 1.0f);
-            crown(tip, vec3(1.1f, 0.85f, 1.0f) * size, tint * 0.83f, 164);
+            // Let the lower twigs inherit more of the canopy's light direction.
+            crown(tip, vec3(1.1f, 0.85f, 1.0f) * size, tint * 0.83f, 164, 0.49f);
         }
     }
 
@@ -382,7 +423,8 @@ struct Sculpt {
         mat.shaderConfiguration.shader(ShaderStage::Fragment) = "shader_meadow.frag";
         if (!part.indexCount) part.indexCount = static_cast<unsigned>(mesh.indices.size());
         // Retain the connected volumes at every distance; thin out the leaf sprays.
-        if (!leafRanges.empty()) {
+        if (!lobes.empty()) {
+            shadeFoliage();
             static const auto spray = leafSpray();
             mat.embeddedTexture = spray;
             mat.alphaCutoff = 0.38f;
@@ -396,12 +438,12 @@ struct Sculpt {
                     }
                 };
                 unsigned cursor = 0;
-                for (auto leaves : leafRanges) {
+                for (const auto& lobe : lobes) {
+                    const auto& leaves = lobe.sprays;
                     copy(cursor, leaves.firstIndex);
                     cursor = leaves.firstIndex + leaves.indexCount;
-                    if (level == 0) {
-                        for (unsigned i = leaves.firstIndex; i < cursor; i += 24) copy(i, i + 6);
-                    }
+                    const auto stride = level == 0 ? 3u : 12u;
+                    for (unsigned i = leaves.firstIndex; i < cursor; i += 6 * stride) copy(i, i + 6);
                 }
                 copy(cursor, part.indexCount);
                 range.indexCount = static_cast<unsigned>(mesh.indices.size()) - range.firstIndex;
@@ -412,6 +454,8 @@ struct Sculpt {
         bounds.hasBounds = true;
         for (const auto& v : mesh.vertices) {
             float padding = v.texCoord.x < 0 ? 2.0f : 0.12f;
+            // Allow for all possible camera and light directions.
+            if (v.color.a > 0.8f) padding += glm::length(vec2(v.terrainMapping.z, v.terrainMapping.w));
             bounds.boundsMinimum = glm::min(bounds.boundsMinimum, v.position - padding);
             bounds.boundsMaximum = glm::max(bounds.boundsMaximum, v.position + padding);
         }

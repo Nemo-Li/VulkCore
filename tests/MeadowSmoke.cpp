@@ -9,6 +9,37 @@ namespace {
 void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
+
+void checkLeafCards(const VulkCore::MeshData& mesh, VulkCore::MeshIndexRange range) {
+    const auto offset = [](const auto& v) {
+        return glm::vec2(v.terrainMapping.z, v.terrainMapping.w);
+    };
+    unsigned cards = 0;
+    const auto end = range.firstIndex + range.indexCount;
+    for (auto i = range.firstIndex; i < end; i += 3) {
+        const auto& a = mesh.vertices[mesh.indices[i]];
+        if (a.color.a <= 0.8f) continue;
+        require(i + 6 <= end, "Truncated leaf card");
+        const float radius = glm::length(offset(a));
+        const auto& bounds = mesh.hierarchy;
+        require(radius > 0 && glm::all(glm::greaterThanEqual(a.position - radius, bounds.boundsMinimum)) &&
+                glm::all(glm::lessThanEqual(a.position + radius, bounds.boundsMaximum)), "Leaf outside bounds");
+        for (unsigned j = 1; j < 6; ++j) {
+            const auto& v = mesh.vertices[mesh.indices[i + j]];
+            require(v.position == a.position && v.normal == a.normal && v.texCoord == a.texCoord &&
+                    v.color == a.color, "Leaf corners must share one anchor, normal, wind and shade");
+        }
+        const auto& b = mesh.vertices[mesh.indices[i + 1]];
+        const auto& c = mesh.vertices[mesh.indices[i + 2]];
+        const auto& d = mesh.vertices[mesh.indices[i + 5]];
+        require(offset(a) == -offset(c) && offset(b) == -offset(d) &&
+                std::abs(glm::dot(offset(a), offset(b))) < 1e-5f &&
+                std::abs(glm::length(offset(b)) - radius) < 1e-5f, "Distorted leaf card");
+        ++cards;
+        i += 3;
+    }
+    require(cards > 0, "LOD dropped every leaf card");
+}
 }
 
 int main(int argc, char** argv) try {
@@ -63,6 +94,11 @@ int main(int argc, char** argv) try {
                     material.alphaCutoff > 0 && material.alphaCutoff < 1, "Missing foliage cutout");
             const auto center = (mask.width * (mask.height / 2) + mask.width / 2) * 4;
             require(mask.data[3] == 0 && mask.data[center + 3] == 255, "Invalid leaf or branch shadow");
+            require(!mask.srgb && mask.data == repeat[i].mesh.materials.front().embeddedTexture.data,
+                    "Expected a deterministic linear leaf mask");
+            for (std::size_t p = 0; p < mask.data.size(); p += 4) {
+                require(mask.data[p] <= mask.data[p + 3], "Leaf colour bleeding into transparent texel");
+            }
             foundFoliage = true;
         }
         if (rock) {
@@ -73,6 +109,7 @@ int main(int argc, char** argv) try {
             const auto range = part.indexRange(lod);
             require(range.indexCount && range.indexCount % 3 == 0 &&
                     range.firstIndex + range.indexCount <= mesh.indices.size(), "Invalid LOD");
+            if (foliage) checkLeafCards(mesh, range);
             if (lod && (foliage || rock)) {
                 require(range.indexCount < part.indexRange(lod - 1).indexCount, "LOD did not simplify");
             }
