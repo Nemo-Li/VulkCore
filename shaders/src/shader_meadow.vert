@@ -6,8 +6,12 @@ layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec2 motion;
 layout(location = 3) in vec4 color;
+layout(location = 6) in vec4 mapping;
 layout(push_constant) uniform Object { mat4 transform; } object;
-layout(location = 0) out vec3 scenePos;
+// UV and colour locations are shared with sun_caster_mesh.frag.
+layout(location = 0) out vec2 uv;
+layout(location = 3) out vec3 scenePos;
+layout(location = 4) out vec3 localPoint;
 layout(location = 1) out vec3 surface;
 layout(location = 2) out vec4 paint;
 
@@ -30,5 +34,7 @@ void main() {
     scenePos = (ubo.model * vec4(p, 1.0)).xyz;
     surface = normalize(transpose(inverse(mat3(object.transform))) * normal);
     paint = color;
+    uv = mapping.xy;
+    localPoint = position;
     gl_Position = ubo.projection * ubo.view * vec4(scenePos, 1.0);
 }

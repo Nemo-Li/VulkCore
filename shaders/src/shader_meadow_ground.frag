@@ -24,15 +24,33 @@ void main() {
     turf *= meadowMacroTint(p) * (0.86 + 0.22 * flecks);
     vec3 sand = mix(vec3(0.56, 0.29, 0.108), vec3(0.99, 0.75, 0.40), patchTone * 0.6 + flecks * 0.4);
     sand *= 0.93 + 0.14 * grit - 0.15 * smoothstep(0.78, 0.9, grit);
-    float slope = 1.0 - smoothstep(0.67, 0.88, n.y + (flecks - 0.5) * 0.1);
-    vec3 stone = mix(vec3(0.23, 0.23, 0.29), vec3(0.57, 0.48, 0.45), patchTone);
-    float strata = meadowValueNoise(vec2(p.x * 0.33 + p.y * 0.42, world.y * 0.58));
-    stone *= 0.80 + 0.28 * strata + 0.14 * smoothstep(0.45, 0.61, patchTone);
-    float snow = smoothstep(43.0, 53.0, world.y + patchTone * 5.0 + strata * 3.0) * smoothstep(0.33, 0.72, n.y);
-    vec3 pigment = mix(mix(mix(turf, sand, road), stone, slope), vec3(1.2, 1.27, 1.34), snow);
     float vis = sunVisibility(scenePos, sunReceiverNormal(scenePos)) * skyCloudSunTransmission(scenePos);
-    float light = smoothstep(-0.15, 0.78, dot(n, normalize(ubo.sunLightDirection.xyz)));
-    vec3 lit = pigment * (ubo.ambientLight.rgb * ubo.ambientLight.w * vec3(0.55, 0.62, 0.83)
-        + ubo.sunLightColor.rgb * ubo.sunLightDirection.w * (0.48 * light * vis));
+    float facing = dot(n, normalize(ubo.sunLightDirection.xyz));
+    float light = smoothstep(-0.15, 0.78, facing);
+    vec3 illumination = ubo.ambientLight.rgb * ubo.ambientLight.w * vec3(0.55, 0.62, 0.83)
+        + ubo.sunLightColor.rgb * ubo.sunLightDirection.w * (0.48 * light * vis);
+    vec3 lit = mix(turf, sand, road) * illumination;
+
+    // Calmer, larger marks on the hills. Cool down the far wall and tint the
+    // foot of each cliff with low mist, keeping its sunlit lip legible.
+    float radius = length(p);
+    float mountain = smoothstep(68.0, 112.0, radius);
+    float washes = meadowValueNoise(p * 0.084);
+    vec3 rolling = mix(vec3(0.095,0.245,0.113), vec3(0.36,0.52,0.16), washes) * illumination;
+    lit = mix(lit, rolling, smoothstep(27.0, 76.0, radius));
+    float flutes = mistNoise(vec2((p.x + p.y * 0.61) * 0.63 + world.y * 0.043, world.y * 0.081));
+    float streak = mistNoise(vec2((p.x - p.y * 0.32) * 2.1, world.y * 0.21));
+    float plane = smoothstep(-0.11, 0.30, facing + (flutes - 0.5) * 0.38);
+    vec3 cliff = mix(vec3(0.024,0.07,0.14), vec3(0.32,0.385,0.465), plane * mix(0.57,1.0,vis));
+    cliff *= 0.55 + 0.53 * flutes + 0.29 * streak + 0.17 * smoothstep(0.65,0.79,flutes);
+    float top = smoothstep(0.70, 0.95, n.y + 0.16 * (washes - 0.5));
+    vec3 distant = mix(cliff, rolling * vec3(0.54,0.68,0.93), top);
+    float foot = 1.0 - smoothstep(13.0, 33.0, world.y + 3.0 * washes);
+    float depth = distance(daylightWorldPosition(ubo.cameraPosition.xyz), world);
+    distant = mix(distant, vec3(0.68,0.86,0.97), foot * smoothstep(18.0, 115.0, depth) * 0.71);
+    // Streaks of valley mist separate the foothills from the cooler back range.
+    float veil = smoothstep(78.0, 167.0, radius) * (1.0 - smoothstep(18.0, 34.0, world.y));
+    distant = mix(distant, vec3(0.79,0.93,0.98), 0.65 * veil * smoothstep(30.0,100.0,depth));
+    lit = mix(lit, distant, mountain);
     outColor = vec4(applySceneFog(lit, sceneFogAt(scenePos, true)), 1.0);
 }

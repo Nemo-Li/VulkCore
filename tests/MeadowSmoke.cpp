@@ -35,6 +35,7 @@ int main(int argc, char** argv) try {
     const auto repeat = recipe.populate(*terrain);
     require(!models.empty() && models.size() == repeat.size(), "Missing scenery");
     std::size_t count = 0;
+    bool foundFoliage = false, foundRock = false;
     for (std::size_t i = 0; i < models.size(); ++i) {
         const auto& [mesh, instances, solidIndices] = models[i];
         require(solidIndices <= mesh.indices.size() && solidIndices % 3 == 0, "Invalid collider range");
@@ -43,14 +44,38 @@ int main(int argc, char** argv) try {
         require(mesh.parts.size() == 1 && mesh.materials.size() == 1 && mesh.hierarchy.hasBounds,
                 "Invalid prototype");
         for (auto index : mesh.indices) require(index < mesh.vertices.size(), "Invalid vertex index");
+        bool foliage = false, rock = false;
         for (const auto& v : mesh.vertices) {
             require(std::isfinite(glm::length(v.position)) && std::abs(glm::length(v.normal) - 1) < 0.001f,
                     "Invalid position or normal");
+            rock |= v.color.a < 0;
+            if (v.color.a > 0.8f) {
+                foliage = true;
+                const auto uv = v.terrainMapping;
+                require(uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1, "Invalid leaf UV");
+            }
+        }
+        const auto& part = mesh.parts.front();
+        if (foliage) {
+            const auto& material = mesh.materials.front();
+            const auto& mask = material.embeddedTexture;
+            require(!mask.empty() && mask.data.size() == mask.width * mask.height * 4 &&
+                    material.alphaCutoff > 0 && material.alphaCutoff < 1, "Missing foliage cutout");
+            const auto center = (mask.width * (mask.height / 2) + mask.width / 2) * 4;
+            require(mask.data[3] == 0 && mask.data[center + 3] == 255, "Invalid leaf or branch shadow");
+            foundFoliage = true;
+        }
+        if (rock) {
+            require(solidIndices == part.indexCount, "Rock collision must use only the full mesh");
+            foundRock = true;
         }
         for (int lod = 0; lod < 3; ++lod) {
-            const auto range = mesh.parts.front().indexRange(lod);
+            const auto range = part.indexRange(lod);
             require(range.indexCount && range.indexCount % 3 == 0 &&
                     range.firstIndex + range.indexCount <= mesh.indices.size(), "Invalid LOD");
+            if (lod && (foliage || rock)) {
+                require(range.indexCount < part.indexRange(lod - 1).indexCount, "LOD did not simplify");
+            }
         }
         for (const auto& transform : instances) {
             const auto p = transform[3];
@@ -59,7 +84,7 @@ int main(int argc, char** argv) try {
         }
         count += instances.size();
     }
-    require(count > 100, "Insufficient scenery");
+    require(foundFoliage && foundRock && count > 100, "Insufficient scenery");
     auto geometry = terrain->buildMesh();
     Meadow::appendColliders(geometry, models);
     PhysicsWorld physics;
