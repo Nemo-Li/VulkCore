@@ -539,6 +539,8 @@ void checkGrassCoverage() {
             const auto material = scene->materialWeightsAtWorld(point, detailMaterials).value_or(glm::vec3(0.0f));
             const float grassHeight = scene->grassAtWorld(point).value_or(GrassSample{}).height;
             if (layer == 0) {
+                require(instance.rootHeight.w <= grassHeight * kDefaultGrassHeight * 1.18f * 1.05f,
+                    "meadow flowers must stay close to the local grass canopy");
                 require(grassHeight >= 0.14f && material.x <= 0.55f,
                     "flowers must grow in non-rocky grass rather than on bare ground or cliffs");
             } else if (layer == 1) {
@@ -554,6 +556,25 @@ void checkGrassCoverage() {
     require(std::all_of(seenDetailLayers.begin(), seenDetailLayers.end(), [](bool seen) { return seen; }),
         "eligible grass, gravel and canopy must each receive their own terrain details");
 
+    terrainDetails.setTerrainDetails({{TerrainDetailShape::Petal, 0.17f, 0.30f, Habitat::Meadow}});
+    terrainDetails.update(*scene, {313.0f, 96.0f});
+    bool sawBloom = false;
+    for (const auto& range : terrainDetails.ranges()) {
+        if (range.lod != GrassLod::TerrainDetail) continue;
+        require(range.instanceCount % 4 == 0, "each bloom needs two petal and two stem cards");
+        for (std::uint32_t i = 0; i < range.instanceCount; i += 4) {
+            const auto* cards = &terrainDetails.instances()[range.firstInstance + i];
+            for (int j = 0; j < 4; ++j) {
+                const auto shape = j < 2 ? TerrainDetailShape::Petal : TerrainDetailShape::Stem;
+                const float angle = cards[0].motion.x + (j % 2) * glm::half_pi<float>();
+                require(cards[j].rootHeight == cards[0].rootHeight && cards[j].motion.z == cards[0].motion.z &&
+                    cards[j].motion.y == static_cast<float>(shape) && std::abs(cards[j].motion.x - angle) < 1e-5f,
+                    "petals and stems must cross at right angles and sway together");
+            }
+            sawBloom = true;
+        }
+    }
+    require(sawBloom, "meadow must contain crossed blooms");
     terrainDetails.setCoverMask(GrassCoverMask(1, 1, {0}));
     terrainDetails.update(*scene, {313.0f, 96.0f});
     for (const auto& range : terrainDetails.ranges()) {

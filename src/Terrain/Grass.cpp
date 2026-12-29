@@ -111,6 +111,14 @@ RoadGrassTransition evaluateRoadGrassTransition(const TerrainScene& terrain, glm
     return {density, heightScale, std::clamp(verge, 0.0f, 1.0f), true};
 }
 
+constexpr float kMinGrassNormalY = 0.72f;
+constexpr float kFullGrassNormalY = 0.88f;
+
+float flowerHeight(const TerrainScene& terrain, glm::vec2 point, float canopy, float variation) {
+    const float localHeight = canopy * evaluateRoadGrassTransition(terrain, point).heightScale;
+    return localHeight * std::lerp(0.80f, 1.05f, variation);
+}
+
 } // namespace
 
 GrassCoverMask::GrassCoverMask(std::uint32_t width, std::uint32_t height, std::vector<std::uint8_t> red)
@@ -299,8 +307,6 @@ GrassCoverage::Cell GrassCoverage::buildCell(
                 terrain.renderedHeightAtWorld(point - dz).value_or(*ground) -
                     terrain.renderedHeightAtWorld(point + dz).value_or(*ground)
             ));
-            constexpr float kMinGrassNormalY = 0.72f;
-            constexpr float kFullGrassNormalY = 0.88f;
             if (normal.y <= kMinGrassNormalY) continue;
             const float slopeScale = glm::smoothstep(kMinGrassNormalY, kFullGrassNormalY, normal.y);
 
@@ -342,17 +348,13 @@ GrassCoverage::Cell GrassCoverage::buildCell(
                            hash01(bladeSeed + 3u), bladeSeed, variation, *bladeMap, bladeRoad.verge);
                 }
             } else {
-                const float scaledCanopy = canopy * slopeScale;
-                float height = std::min(0.48f + heightVariation * 0.32f, canopy) * slopeScale;
-                float width = std::min(0.42f, height * 0.65f);
-                if (!flower) {
-                    height = cardHeight * slopeScale;
-                    width = cardWidth * slopeScale;
-                    if (width <= kGrassCardMinWidth) continue;
-                } else if (yellowFlower) {
-                    height = scaledCanopy * std::lerp(0.94f, 1.14f, heightVariation);
-                    width = std::min(0.092f, height * 0.092f);
-                }
+                float height = cardHeight * slopeScale;
+                float width = cardWidth * slopeScale;
+                if (flower) {
+                    height = flowerHeight(terrain, point, canopy * slopeScale, heightVariation);
+                    width = yellowFlower ? std::min(0.092f, height * 0.092f)
+                                         : std::min(0.42f, height * 0.65f);
+                } else if (width <= kGrassCardMinWidth) continue;
                 const float shade = hash01(seed + 9u);
                 const float tilt = hash01(seed + 6u);
                 append(root, normal, height, width, yaw, tilt, seed, shade, *map, pointRoad.verge);
@@ -437,14 +439,13 @@ void GrassCoverage::scatterTerrainDetails(
                           std::uint32_t seed, bool plant, float scaleBoost = 1.0f) {
         const auto& variant = (*terrainDetails_)[layer];
         const float scale = std::lerp(0.72f, 1.12f, hash01(seed + 4u)) * scaleBoost;
-        const float width = variant.width * scale;
+        float width = variant.width * scale;
         float height = variant.height * scale;
         if (plant) {
-            const float canopy = grassHeightAt(point) * kMappedGrassHeight;
-            const float top = variant.shape == TerrainDetailShape::Petal ? 0.82f : 1.0f;
-            const float bloomHeight = canopy * std::lerp(0.82f, 1.12f, hash01(seed + 6u)) *
-                std::lerp(1.0f, scaleBoost, 0.65f);
-            height = std::max(height, std::min(1.65f, bloomHeight / top));
+            const float slope = glm::smoothstep(kMinGrassNormalY, kFullGrassNormalY, surface.normal.y);
+            const float canopy = grassHeightAt(point) * kMappedGrassHeight * slope;
+            height = flowerHeight(terrain, point, canopy, hash01(seed + 6u));
+            width = std::min(width, height * (variant.shape == TerrainDetailShape::Petal ? 0.45f : 1.0f));
         }
         const glm::vec3 root(point.x, surface.height + (plant ? 0.005f : 0.010f), point.y);
         const float yaw = hash01(seed + 5u) * 2.0f * kPi;
@@ -453,11 +454,13 @@ void GrassCoverage::scatterTerrainDetails(
                 glm::vec4(angle, static_cast<float>(shape), hash01(seed + 8u), static_cast<float>(layer))}, cardWidth);
         };
         append(yaw, width, variant.shape);
-        if (variant.shape == TerrainDetailShape::Upright) {
+        if (plant) {
             append(yaw + kPi * 0.5f, width, variant.shape);
-        } else if (variant.shape == TerrainDetailShape::Petal) {
-            append(yaw, width * 0.065f, TerrainDetailShape::Stem);
-            append(yaw + kPi * 0.5f, width * 0.065f, TerrainDetailShape::Stem);
+        }
+        if (variant.shape == TerrainDetailShape::Petal) {
+            // The shader needs the bloom diameter to end both stems at its center.
+            append(yaw, width, TerrainDetailShape::Stem);
+            append(yaw + kPi * 0.5f, width, TerrainDetailShape::Stem);
         }
     };
 

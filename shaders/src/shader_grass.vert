@@ -137,7 +137,8 @@ void main() {
     float heightWeight = nearBlade ? bladeRows[row] : float(row);
     // 二次弯曲让草根保持固定、叶尖偏移更大。沿高度收窄并扭转宽度轴以塑造叶片轮廓。
     float bendWeight = heightWeight * heightWeight;
-    float sourceHeight = inRootHeight.w * material.waterSurface.x;
+    bool groundDetail = terrainDetail && inMotion.y >= 2.0 && inMotion.y < 4.0;
+    float sourceHeight = inRootHeight.w * (groundDetail ? 1.0 : material.waterSurface.x);
     float shortGrass = 0.0;
     if (legacyRoadBrush) {
         float dirtRatio = clamp(material.ochreDirtRatio, 0.0, 1.0);
@@ -153,7 +154,7 @@ void main() {
         if (visibility * roadVisibility <= dither) return;
     }
     // TerrainDetailShape values: upright, petal, ground, stone, stem.
-    if (terrainDetail && inMotion.y >= 2.0 && inMotion.y < 4.0) {
+    if (groundDetail) {
         vec3 tangent = normalize(right - rootNormal * dot(right, rootNormal));
         vec3 bitangent = cross(rootNormal, tangent);
         vec3 localPosition = root + rootNormal * 0.025 + tangent * (side * 0.5 * inNormalWidth.w) +
@@ -247,14 +248,13 @@ void main() {
     vec3 localPosition = root + growthOffset * bladeHeight + widthAxis * (width * 0.5 * side);
     bool petal = terrainDetail && inMotion.y == 1.0;
     bool stem = terrainDetail && inMotion.y == 4.0;
-    if (petal) {
+    if (petal || stem) {
+        float diameter = min(width, bladeHeight * 0.45);
+        float stemHeight = bladeHeight - diameter * 0.5;
         vec3 tangent = normalize(right - rootNormal * dot(right, rootNormal));
-        vec3 slope = normalize(rootNormal * 0.57 + cross(rootNormal, tangent) * 0.82);
-        localPosition = root + rootNormal * (bladeHeight * 0.82) +
-            (tangent * (side * 0.5) + slope * (heightWeight - 0.5)) * width;
-        bendWeight = 1.0;
-    } else if (stem) {
-        localPosition -= rootNormal * (bladeHeight * 0.18 * heightWeight);
+        float along = petal ? stemHeight + diameter * (heightWeight - 0.5) : stemHeight * heightWeight;
+        localPosition = root + rootNormal * along + tangent * (side * diameter * (petal ? 0.5 : 0.0325));
+        if (petal) bendWeight = 1.0;
     }
 
     // 2D 滚动风浪与高频局部颤动叠加，根部固定，叶尖随阵风顺风压伏并微弯。

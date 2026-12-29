@@ -393,7 +393,7 @@ void VulkanRenderer::recordCommandBuffer(
         if (item.grassLod) {
             materialPushConstants.waterFlow = grassFadeDistances(*item.grassLod);
             materialPushConstants.metallic = packet.ochreDirtRatio;
-            materialPushConstants.waterSurface.x = isGrassVegetation(*item.grassLod) ? packet.grassHeightScale : 1.0f;
+            materialPushConstants.waterSurface.x = packet.grassHeightScale;
             materialPushConstants.waterSurface.w = static_cast<float>(*item.grassLod);
             if (*item.grassLod == GrassLod::CrossCard) {
                 materialPushConstants.waterSurface.y = kGrassCardMinWidth;
