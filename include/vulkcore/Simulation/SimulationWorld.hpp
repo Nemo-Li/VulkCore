@@ -29,7 +29,21 @@ struct StoneAttack {
     glm::vec3 position{0};
 };
 
+struct Mushroom {
+    glm::vec3 foot;
+    float age = 0;
+    std::optional<float> blastAge;
+};
+
+struct Roamer {
+    glm::vec2 position;
+    glm::vec2 heading{0, 1};
+    float remaining = 0;
+    double plantIn = 0;
+};
+
 struct PatrolState {
+    std::optional<Roamer> roamer;
     float distance = 0.0f;
     float waitRemaining = 0.0f;
     float animationTime = 0.0f;
@@ -53,6 +67,7 @@ struct TransformInput {
     std::function<std::optional<float>(glm::vec2)> groundHeight;
     PhysicsWorld* physics = nullptr;
     std::optional<glm::vec3> playerPosition;
+    std::optional<glm::vec3> playerSpawn;
 };
 
 struct VertexRange {
@@ -119,6 +134,12 @@ public:
     std::unordered_map<std::uint32_t, glm::mat4> transforms;
     std::unordered_map<std::uint32_t, bool> visibility;
     PlayerClips playerClips;
+    std::minstd_rand patrolRandom{42};
+    std::vector<Mushroom> mushrooms;
+    std::optional<glm::vec3> previousFoot;
+    float slowSeconds = 0;
+    float movementFactor() const { return slowSeconds > 0 ? 0.6f : 1.f; }
+    void updateMushrooms(const TransformInput& input);
 
     // Only a successful editor translation dirties the document.
     bool updateTransforms(SceneDocument& document, const TransformInput& input);

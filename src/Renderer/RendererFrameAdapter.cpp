@@ -115,6 +115,7 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     }
 #endif
     updateParticleSystems(timing.delta, cameraRight_, cameraUp_);
+    updateMushroomInstances();
     updateRoadIndex();
     updateGrassCoverage();
 
@@ -149,6 +150,7 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     world.models = forestModels_;
     world.forest = forestInstances_;
     world.placements = placementInstances_;
+    world.props = mushroomInstances_;
     world.roadNode = kTerrainRoadSceneNodeId;
     world.sunNode = kSunSceneNodeId;
     world.shadows = gpu_.targets.sunShadowsActive_;

@@ -165,7 +165,10 @@ void Renderer::updateSceneNodeTransforms(float elapsedSeconds, float deltaSecond
     input.modelScale = modelScale_;
     input.modelCenter = modelCenter_;
     input.playerTransform = playerVisualTransform();
-    if (playerController_.active()) input.playerPosition = playerController_.position();
+    if (playerController_.active()) {
+        input.playerPosition = playerController_.position();
+        input.playerSpawn = playerController_.spawnPosition();
+    }
     input.previewNode = kTornadoPreviewNodeId;
     input.previewTransform = tornadoPreviewTransform_;
     input.editing = editor_.sceneEditMode_;

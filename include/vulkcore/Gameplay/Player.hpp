@@ -67,7 +67,8 @@ public:
         bool mouseCaptured,
         const GamepadInput& gamepad,
         const std::array<bool, kPlayerSkillCount>& skillEnabled,
-        std::optional<std::uint32_t> dashTarget = std::nullopt
+        std::optional<std::uint32_t> dashTarget = std::nullopt,
+        float movementFactor = 1.f
     );
 
     bool active() const { return active_; }

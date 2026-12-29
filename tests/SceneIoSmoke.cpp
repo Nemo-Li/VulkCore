@@ -1,5 +1,6 @@
 #include "vulkcore/Scene/SceneSerializer.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -32,6 +33,20 @@ void checkScene(const fs::path& path, bool exported) {
     require(settings.warnings.empty(), "unexpected scene warnings");
     const auto name = path.filename();
     if (name == "game.scene") {
+        unsigned planters = 0;
+        for (const auto& [id, patrol] : source.savedPatrols) {
+            if (patrol.plantsMushrooms && patrol.enabled && source.characterCapsules.contains(id)) ++planters;
+        }
+        require(planters == 5, "missing mushroom patrols");
+        require(source.mushroomModelPath.filename() == "teemo_mushroom.glb", "missing mushroom model");
+        for (const auto& [id, patrol] : source.savedPatrols) {
+            if (!patrol.plantsMushrooms) continue;
+            const auto model = std::find_if(source.modelReferences.begin(), source.modelReferences.end(),
+                [id](const auto& reference) { return reference.rootNodeId == id; });
+            require(model != source.modelReferences.end() && model->path.filename() == "teemo.glb",
+                    "spore planter model mismatch");
+            require(patrol.walkClip == "Run_Base" && patrol.idleClip == "Idle1_Base", "planter clips");
+        }
         require(source.characterCapsules.at(1).radius == 2.5f, "missing enemy collider");
         require(source.savedPatrols.contains(1) && source.savedPatrols.at(1).speed == 0.8f,
                 "missing enemy patrol");

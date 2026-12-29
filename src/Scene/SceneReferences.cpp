@@ -69,7 +69,8 @@ std::string rewriteSceneReferences(const std::string& input, const ScenePathMapp
         if (omitRoads && (key == "terrain_road" || key == "terrain_road_ochre_ratio")) continue;
         const bool placements = key == "scene_placements";
         const bool forest = key == "forest_species";
-        const bool model = key == "model_resource_path" || key == "player_model_resource" || forest;
+        const bool model = key == "model_resource_path" || key == "player_model_resource" ||
+            key == "mushroom_model_resource" || forest;
         const bool reference = placements || model || key == "terrain_resource" || key == "water_resource" ||
             key == "terrain_road_layout" || key == "realtime_effect" || key == "skybox";
         const bool material = key == "material";

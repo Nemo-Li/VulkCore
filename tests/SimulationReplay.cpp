@@ -147,6 +147,64 @@ void replayPatrol() {
     check(doc.patrols.empty(), "old patrol leaked across documents");
 }
 
+void replayMushrooms() {
+    PhysicsWorld physics;
+    SimulationWorld world;
+    SceneDocument doc;
+    TransformInput input;
+    input.physics = &physics;
+    input.groundHeight = [](glm::vec2) { return 2.f; };
+    input.playerSpawn = glm::vec3(25, 2, -40);
+    input.playerPosition = glm::vec3(500, 2, 500);
+    for (unsigned id = 1; id <= 5; ++id) {
+        auto& node = doc.mesh.hierarchy.children.emplace_back();
+        node.nodeId = id;
+        node.hasBounds = true;
+        node.boundsMinimum = {-.5f, 0, -.5f};
+        node.boundsMaximum = {.5f, 1.5f, .5f};
+        doc.characterCapsules[id] = {1.5f, .43f};
+        doc.patrols[id].plantsMushrooms = true;
+        doc.patrols[id].offset = glm::vec2(0);
+    }
+    world.updateTransforms(doc, input);
+    for (unsigned id = 1; id <= 5; ++id) {
+        const auto& route = *world.patrolStates.at(id).roamer;
+        const auto distance = glm::distance(route.position, glm::vec2(25, -40));
+        check(distance >= 5 && distance <= 14, "spawn used moving player or wrong range");
+        for (unsigned other = 1; other < id; ++other) {
+            check(glm::distance(route.position, world.patrolStates.at(other).roamer->position) >= 3,
+                "overlapping spawns");
+        }
+    }
+    auto& first = *world.patrolStates.at(1).roamer;
+    const auto initialHeading = first.heading;
+    first.plantIn = .25;
+    input.deltaSeconds = .25f;
+    world.updateTransforms(doc, input);
+    check(world.mushrooms.size() == 1 && near(world.mushrooms[0].foot.y, 2), "grounded trap");
+    for (int i = 1; i < 480; ++i) world.updateTransforms(doc, input);
+    check(first.heading != initialHeading && world.mushrooms.size() == 5, "random legs or early planting");
+    world.updateTransforms(doc, input);
+    check(world.mushrooms.size() == 6, "120-second interval");
+    world.mushrooms = {{{0, 0, 0}, 1, std::nullopt}};
+    input.playerPosition = glm::vec3(0, 1.2f, 0);
+    world.updateMushrooms(input);
+    check(world.movementFactor() == 1, "jump triggered trap");
+    input.playerPosition = glm::vec3(-1.2f, 0, 0);
+    world.previousFoot.reset();
+    world.updateMushrooms(input);
+    input.playerPosition->x = 1.2f;
+    world.updateMushrooms(input);
+    check(world.mushrooms.front().blastAge && near(world.movementFactor(), .6f), "dash missed trap");
+    for (int i = 0; i < 4; ++i) world.updateMushrooms(input);
+    check(world.mushrooms.empty() && near(world.slowSeconds, 2), "exploded trap persisted");
+    world.mushrooms.push_back({*input.playerPosition, 1, std::nullopt});
+    world.updateMushrooms(input);
+    check(near(world.movementFactor(), .6f) && near(world.slowSeconds, 3), "slow should refresh");
+    for (int i = 0; i < 12; ++i) world.updateMushrooms(input);
+    check(world.movementFactor() == 1, "slow did not expire");
+}
+
 void replayCharacterContacts() {
     PhysicsWorld physics;
     using Motion = PhysicsWorld::CapsuleMotion;
@@ -452,6 +510,7 @@ int main() {
         replayTransforms();
         replayGravity();
         replayCharacterContacts();
+        replayMushrooms();
         replaySkinning();
         replayPlayerSetup();
     } catch (const std::exception& error) {

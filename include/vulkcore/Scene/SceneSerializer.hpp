@@ -29,6 +29,7 @@ struct SceneResources {
     std::filesystem::path roadLayoutPath;
     std::filesystem::path waterPath;
     std::filesystem::path playerModelPath;
+    std::filesystem::path mushroomModelPath;
     std::optional<glm::vec3> playerSpawnPosition;
     bool sceneHasSun = false;
     std::optional<bool> sceneHasSkybox;

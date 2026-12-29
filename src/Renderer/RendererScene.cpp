@@ -10,6 +10,7 @@
 #include "SceneLoadTask.hpp"
 
 #include <atomic>
+#include <cmath>
 #include <future>
 #include <iterator>
 
@@ -244,10 +245,14 @@ void Renderer::initializeEmptyScene() {
     session_.placementBatches_.clear();
     placementModels_.clear();
     placementInstances_.clear();
+    mushroomInstances_.clear();
+    mushroomModelResourcePath_.clear();
+    mushroomModelIndex_ = std::numeric_limits<std::size_t>::max();
     if (physicsWorld_) {
         physicsWorld_->clear();
     }
     session_.simulation_ = {};
+    session_.simulation_.patrolRandom.seed(std::random_device{}());
     terrainScene_.reset();
     gpu_.usesRoadMesh = false;
     grassCoverage_ = {};
@@ -769,7 +774,8 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) 
         !viewportHovered || effectCamera_ || terrainEditorActive(),
         gamepad,
         skillEnabled,
-        dashTarget
+        dashTarget,
+        session_.simulation_.movementFactor()
     );
     if (playerController_.dashStarted()) playerMoveMarker_.reset();
 #ifndef VULKCORE_OHOS
@@ -1379,6 +1385,56 @@ void Renderer::advanceSceneLoad() {
     }
 }
 
+void Renderer::loadMushroomModel(const std::filesystem::path& path) {
+    mushroomModelResourcePath_ = path;
+    mushroomModelIndex_ = std::numeric_limits<std::size_t>::max();
+    mushroomInstances_.clear();
+    if (path.empty()) return;
+    try {
+        const auto resolved = normalizedPath(path);
+        auto& cache = modelResourceCache_[resolved.string()];
+        if (cache.mesh == nullptr) {
+            if (!cache.error.empty()) throw std::runtime_error(cache.error);
+            auto loaded = std::make_shared<MeshData>(loadModelMesh(resolved));
+            if (loaded->vertices.empty() || loaded->indices.empty()) {
+                throw std::runtime_error("the imported model contains no renderable triangles");
+            }
+            cache.mesh = std::move(loaded);
+            cache.error.clear();
+            discoverModelTextureResources(resolved, cache);
+        }
+        MeshData mesh = *cache.mesh;
+        if (!mesh.hierarchy.hasBounds) throw std::runtime_error("the imported model has no bounds");
+        // Traps share one static bind pose; skeletal playback metadata is not needed.
+        mesh.skeletalAnimationInstances.clear();
+        mushroomModelIndex_ = appendStaticModel(std::move(mesh));
+    } catch (const std::exception& error) {
+        const auto warning = "Mushroom model " + path.string() + ": " + error.what();
+        sceneResourceWarnings_.push_back(warning);
+        std::cerr << "warning: " << warning << '\n';
+    }
+}
+
+void Renderer::updateMushroomInstances() {
+    mushroomInstances_.clear();
+    if (mushroomModelIndex_ >= forestModels_.size()) return;
+    const auto& bounds = forestModels_[mushroomModelIndex_].bounds;
+    const glm::vec3 pivot((bounds.minimum.x + bounds.maximum.x) * 0.5f, bounds.minimum.y,
+        (bounds.minimum.z + bounds.maximum.z) * 0.5f);
+    constexpr float kMushroomModelScale = 1.25f;
+    for (const auto& trap : session_.simulation_.mushrooms) {
+        if (trap.blastAge) continue;
+        const float growth = glm::smoothstep(0.f, .35f, trap.age);
+        if (growth <= 0.f) continue;
+        const float yaw = std::fmod(std::abs(trap.foot.x * 12.9898f + trap.foot.z * 78.233f), 6.2831853f);
+        glm::mat4 transform = glm::translate(glm::mat4(1.0f), trap.foot);
+        transform = glm::rotate(transform, yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+        transform = glm::scale(transform, glm::vec3(kMushroomModelScale * growth));
+        transform = glm::translate(transform, -pivot);
+        mushroomInstances_.push_back({mushroomModelIndex_, transform, std::size_t{0}});
+    }
+}
+
 bool Renderer::loadSceneResource(const std::filesystem::path& path) {
     auto task = loadSceneSteps(path, false);
     while (task.advance()) {}
@@ -1438,6 +1494,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     for (auto& model : source.modelReferences) model.path = resolveSceneAsset(model.path);
     for (auto& species : source.forestSpecies) species.model = resolveSceneAsset(species.model);
     source.playerModelPath = resolveSceneAsset(source.playerModelPath);
+    source.mushroomModelPath = resolveSceneAsset(source.mushroomModelPath);
     std::vector<std::filesystem::path> modelsToPrepare;
     if (incremental) {
         const auto enqueueModel = [&](const std::filesystem::path& modelPath) {
@@ -1449,6 +1506,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         };
         for (const auto& model : source.modelReferences) enqueueModel(model.path);
         if (source.sceneHasPlayer && terrainReferenced) enqueueModel(source.playerModelPath);
+        enqueueModel(source.mushroomModelPath);
     }
 
     struct PreparedAssets {
@@ -1726,6 +1784,14 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
             forestPatch_ = source.forestPatch;
             forestSpecies_ = std::move(source.forestSpecies);
             buildForest(*terrainScene_);
+        }
+        if (!source.mushroomModelPath.empty()) {
+            std::error_code mushroomError;
+            if (!std::filesystem::is_regular_file(source.mushroomModelPath, mushroomError)) {
+                warnResource("Mushroom model", source.mushroomModelPath);
+            } else {
+                loadMushroomModel(source.mushroomModelPath);
+            }
         }
         return firstUnmappedMaterial;
     };
@@ -2282,6 +2348,7 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
     resources.terrainPath = terrainResourcePath_;
     resources.waterPath = waterResourcePath_;
     resources.playerModelPath = playerModelResourcePath_;
+    resources.mushroomModelPath = mushroomModelResourcePath_;
     resources.playerSpawnPosition = playerSpawnPosition_;
     resources.sceneHasPlayer = playerController_.active();
     resources.sceneClickToMove = playerClickToMove_;

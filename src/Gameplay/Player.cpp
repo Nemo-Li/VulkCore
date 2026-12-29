@@ -428,7 +428,8 @@ void PlayerController::update(
     bool mouseCaptured,
     const GamepadInput& gamepad,
     const std::array<bool, kPlayerSkillCount>& skillEnabled,
-    std::optional<std::uint32_t> dashTarget
+    std::optional<std::uint32_t> dashTarget,
+    float movementFactor
 ) {
     if (!active_) {
         return;
@@ -604,7 +605,7 @@ void PlayerController::update(
         facingYawRadians_ = std::remainder(facingYawRadians_ +
             std::clamp(facingDelta, -maximumTurn, maximumTurn), 2.0f * kPi);
     }
-    const float speedMultiplier = moveSpeedMultiplier_ * movementStrength *
+    const float speedMultiplier = moveSpeedMultiplier_ * movementStrength * movementFactor *
         (activeDestination ? kClickToMoveSpeedMultiplier : 1.0f) *
         (debugModeEnabled_ ? kDebugMovementSpeedMultiplier : 1.0f);
     const float targetSpeed = runGroundSpeed_ * speedMultiplier;

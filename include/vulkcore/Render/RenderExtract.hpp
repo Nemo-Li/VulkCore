@@ -32,7 +32,7 @@ struct RenderWorldView {
     std::function<bool(std::uint32_t)> visible = [](auto) { return true; };
     std::function<std::uint32_t(const MeshPart&)> material = [](const auto& p) { return p.materialIndex; };
     std::span<const ForestModel> models;
-    std::span<const ForestInstance> forest, placements;
+    std::span<const ForestInstance> forest, placements, props;
     std::uint32_t roadNode = UINT32_MAX, sunNode = UINT32_MAX;
     bool separateRoad = false, shadows = false, cullTerrain = true, water = true;
     bool grassReady = false, bladeAlbedo = false, details = false;

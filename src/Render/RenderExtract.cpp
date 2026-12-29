@@ -98,7 +98,7 @@ RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& 
             if (slot < kGrassLodSlotCount) packet.activeGrassLods[slot] = true;
         }
     }
-    if (!world.forest.empty() || !world.placements.empty()) {
+    if (!world.forest.empty() || !world.placements.empty() || !world.props.empty()) {
         const auto queueInstance = [&](const ForestInstance& tree, auto& lodCounts, bool placed) {
             if (tree.modelIndex >= world.models.size() || tree.fixedLod.value_or(0) >= lodCounts.size()) return;
             const auto& model = world.models[tree.modelIndex];
@@ -123,6 +123,7 @@ RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& 
         };
         for (const auto& tree : world.forest) queueInstance(tree, packet.forestLodCounts, false);
         for (const auto& instance : world.placements) queueInstance(instance, packet.placementLodCounts, true);
+        for (const auto& instance : world.props) queueInstance(instance, packet.placementLodCounts, true);
     }
     packet.opaque = storage.opaque;
     packet.transparent = storage.transparent;
