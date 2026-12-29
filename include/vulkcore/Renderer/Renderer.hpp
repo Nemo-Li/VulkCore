@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vulkcore/Runtime/FrameCoordinator.hpp"
+#include "vulkcore/Gameplay/PlayerAudio.hpp"
 #include "vulkcore/Render/RenderExtract.hpp"
 
 #include <array>
@@ -151,6 +152,7 @@ private:
     bool canIssuePlayerMove() const;
     void issuePlayerMove(const glm::vec3& destination);
     void updatePlayerMoveClick(const glm::mat4& clipFromScene, bool viewportHovered);
+    void appendMushrooms(const glm::vec3& right, const glm::vec3& up, std::size_t limit);
     void appendEnemyStones(const glm::vec3& cameraRight, const glm::vec3& cameraUp, std::size_t maximumVertices);
     void appendPlayerMoveMarker(float deltaSeconds);
     void importRealtimeEffect(const std::filesystem::path& path);
@@ -205,6 +207,8 @@ private:
     std::size_t placementModel(const std::filesystem::path& path);
     void refreshPlacementInstances();
     void loadPlacementLayout(const std::filesystem::path& path);
+    void loadMushroomModel(const std::filesystem::path& path);
+    void updateMushroomInstances();
     void updateGrassCoverage();
     void updatePlayerController(float deltaSeconds, bool viewportHovered);
     void capturePlayerAfterimage();
@@ -338,6 +342,9 @@ private:
     std::vector<ForestInstance> forestInstances_;
     std::map<std::filesystem::path, std::size_t> placementModels_;
     std::vector<ForestInstance> placementInstances_;
+    std::vector<ForestInstance> mushroomInstances_;
+    std::filesystem::path mushroomModelResourcePath_;
+    std::size_t mushroomModelIndex_ = std::numeric_limits<std::size_t>::max();
     std::unique_ptr<TerrainScene> terrainScene_;
     float ochreDirtRatio_ = kDefaultOchreDirtRatio;
     std::uint64_t roadIndexRevision_ = 0;
@@ -353,6 +360,10 @@ private:
     std::size_t inlineRoadPathCount_ = 0;
     std::filesystem::path waterResourcePath_;
     PlayerController playerController_;
+#ifndef VULKCORE_OHOS
+    std::unique_ptr<PlayerAudio> playerAudio_;
+    bool basicAttackPressed_ = false;
+#endif
     bool playerClickToMove_ = false;
     struct PlayerMoveMarker {
         glm::vec3 position;

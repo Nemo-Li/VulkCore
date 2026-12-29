@@ -255,6 +255,7 @@ int playerSkillClipScore(const SkeletalAnimationClip& clip, PlayerSkill skill) {
         if (name == "attack3") return 900;
         break;
     case PlayerSkill::E:
+        if (name == "spell3" || name == "spell3model") return 1100;
         if (name == "attack4") return 1000;
         if (name == "attack3") return 900;
         break;
@@ -508,8 +509,7 @@ PlayerAnimationSetup preparePlayerAnimation(MeshData& mesh, float modelAutoScale
         return setup;
     }
 
-    // A Player never starts an imported animation automatically. Keyboard
-    // movement below is the sole owner of its Run clip playback state.
+    // The simulation selects the player clip each frame.
     playerInstance->enabled = false;
     playerInstance->playing = false;
     playerInstance->looping = true;
@@ -532,6 +532,26 @@ PlayerAnimationSetup preparePlayerAnimation(MeshData& mesh, float modelAutoScale
     for (std::uint32_t clipIndex = 0; clipIndex < playerInstance->animationCount; ++clipIndex) {
         const auto& clip = mesh.skeletalAnimations[animationStart + clipIndex];
         const std::string normalized = normalizedAnimationName(clip.name);
+        const double rate = clip.ticksPerSecond > 0 ? clip.ticksPerSecond : 25.0;
+        PlayerIdle::Clip idleClip{clipIndex, static_cast<float>(clip.durationTicks / rate)};
+        if (idleClip.duration > 0) {
+            if (normalized == "attack1" || (!setup.clips.basicAttack && normalized == "attack2")) {
+                setup.clips.basicAttack = clipIndex;
+                setup.clips.basicAttackDuration = idleClip.duration;
+            }
+            auto& idle = setup.clips.idle;
+            if (normalized == "yasuoidle1anm" || normalized == "idle1" || normalized == "idle") {
+                idle.basic = idleClip;
+            } else if (normalized == "yasuoidle2anm" || normalized == "yasuoskin01idle2anm") {
+                idle.variants.push_back(idleClip);
+            } else if (normalized == "joke" || normalized == "taunt" || normalized == "laugh" ||
+                       normalized == "yasuoskin01danceloopanm") {
+                idleClip.gesture = normalized == "joke" ? PlayerGesture::Joke :
+                    normalized == "taunt" ? PlayerGesture::Taunt :
+                    normalized == "laugh" ? PlayerGesture::Laugh : PlayerGesture::Dance;
+                idle.gestures.push_back(idleClip);
+            }
+        }
         const int dashScore = normalized == "spell3" || normalized == "spell3model" ? 2
             : (normalized == "dash" || normalized == "dashfront" ? 1 : 0);
         if (dashScore > bestDashScore) {
@@ -854,6 +874,45 @@ std::optional<glm::mat4> boneSocket(const MeshData& mesh, const SkeletalAnimatio
     return std::nullopt;
 }
 
+void PlayerIdle::update(bool resting, float deltaSeconds) {
+    if (!resting || !basic) {
+        current.reset();
+        elapsed = time = 0;
+        gesture = false;
+        return;
+    }
+
+    constexpr float variantStart = 10;
+    constexpr float gestureStart = 30;
+    const float previous = elapsed;
+    const float dt = std::max(0.f, deltaSeconds);
+    // Keep the stage timer bounded so long idle sessions retain sub-frame precision.
+    elapsed = std::min(gestureStart, previous + dt);
+    time += dt;
+    if (elapsed < variantStart || variants.empty()) {
+        current = basic;
+        time = std::fmod(time, basic->duration);
+        return;
+    }
+
+    const auto choose = [&](bool playGesture) {
+        gesture = playGesture;
+        const auto& pool = gesture ? gestures : variants;
+        current = pool[std::uniform_int_distribution<std::size_t>(0, pool.size() - 1)(random)];
+    };
+    if (previous < gestureStart && elapsed >= gestureStart && !gestures.empty()) {
+        choose(true);
+        time = previous + dt - gestureStart;
+    } else if (previous < variantStart) {
+        choose(false);
+        time = previous + dt - variantStart;
+    }
+    while (time >= current->duration) {
+        time -= current->duration;
+        choose(elapsed >= gestureStart && !gestures.empty() && !gesture);
+    }
+}
+
 std::vector<VertexRange> SimulationWorld::updateAnimations(SceneDocument& document, float deltaSeconds,
     std::uint32_t frameCount, const PlayerController& player, std::optional<std::uint32_t> preview) {
     auto& mesh = document.mesh;
@@ -863,13 +922,17 @@ std::vector<VertexRange> SimulationWorld::updateAnimations(SceneDocument& docume
             const bool hasRunClip = playerClips.run.has_value() &&
                 *playerClips.run < instance.animationCount;
             const bool attacking = player.attacking();
-            const auto skillClip = attacking
+            const auto skillClip = player.basicAttacking() ? playerClips.basicAttack : attacking
                 ? playerClips.skills[static_cast<std::size_t>(player.activeSkill())]
                 : std::nullopt;
             const bool hasSkillClip = skillClip && *skillClip < instance.animationCount;
             const bool hasDashClip = player.dashing() && playerClips.dash &&
                 *playerClips.dash < instance.animationCount;
-            instance.enabled = hasDashClip || hasSkillClip || (hasRunClip && player.moving());
+            auto& idle = playerClips.idle;
+            idle.update(player.active() && player.grounded() && !player.moving() &&
+                !attacking && !player.dashing(), deltaSeconds);
+            instance.enabled = hasDashClip || hasSkillClip || (hasRunClip && player.moving()) ||
+                idle.current.has_value();
             instance.playing = false;
             instance.looping = !attacking && !hasDashClip;
             if (hasDashClip) {
@@ -879,6 +942,9 @@ std::vector<VertexRange> SimulationWorld::updateAnimations(SceneDocument& docume
             } else if (hasSkillClip) {
                 instance.timeSeconds = player.attackAnimationTimeSeconds();
                 instance.activeClip = *skillClip;
+            } else if (idle.current) {
+                instance.timeSeconds = idle.time;
+                instance.activeClip = idle.current->index;
             } else if (hasRunClip) {
                 instance.timeSeconds = player.runAnimationTimeSeconds();
                 instance.activeClip = *playerClips.run;

@@ -41,6 +41,29 @@ node_skeletal 1 0 "Walk" 1 1 1 1
 node_capsule 1 14 2.5
 node_patrol 1 1 -140 20 0.8 0 0 "Walk" "Idle"
 
+# Roaming spore planters. Runtime positions are relative to the player spawn.
+mushroom_model_resource "../assets/models/local/teemo/teemo_mushroom.glb"
+model_resource_path "../assets/models/local/teemo/teemo.glb" 66000001
+node_transform 66000001 -0.0446400 0.031056 0.0984 0 0 0 1
+node_capsule 66000001 1.42 0.43
+node_spore_patrol 66000001 1 0 0 1.55 1.3 0 "Run_Base" "Idle1_Base"
+model_resource_path "../assets/models/local/teemo/teemo.glb" 67000001
+node_transform 67000001 -0.0439200 0.031056 0.0984 0 0 0 1
+node_capsule 67000001 1.42 0.43
+node_spore_patrol 67000001 1 0 0 1.55 1.3 0 "Run_Base" "Idle1_Base"
+model_resource_path "../assets/models/local/teemo/teemo.glb" 68000001
+node_transform 68000001 -0.0432000 0.031056 0.0984 0 0 0 1
+node_capsule 68000001 1.42 0.43
+node_spore_patrol 68000001 1 0 0 1.55 1.3 0 "Run_Base" "Idle1_Base"
+model_resource_path "../assets/models/local/teemo/teemo.glb" 69000001
+node_transform 69000001 -0.0424800 0.031056 0.0984 0 0 0 1
+node_capsule 69000001 1.42 0.43
+node_spore_patrol 69000001 1 0 0 1.55 1.3 0 "Run_Base" "Idle1_Base"
+model_resource_path "../assets/models/local/teemo/teemo.glb" 70000001
+node_transform 70000001 -0.0417600 0.031056 0.0984 0 0 0 1
+node_capsule 70000001 1.42 0.43
+node_spore_patrol 70000001 1 0 0 1.55 1.3 0 "Run_Base" "Idle1_Base"
+
 # Bokoblin camps around player spawn (seed 261228)
 # Camp 1 | 4 enemies | ~20 m from spawn
 model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 1000001

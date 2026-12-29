@@ -346,6 +346,7 @@ add_library(vulkcore_support STATIC
     src/Utils/StbImage.cpp)
 add_library(vulkcore_terrain STATIC
     src/Terrain/Grass.cpp
+    src/Terrain/Meadow.cpp
     src/Terrain/RoadLayout.cpp
     src/Terrain/Terrain.cpp
     src/Utils/SbfresLoader.cpp)
@@ -465,6 +466,16 @@ else()
         VULKCORE_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"
         VULKCORE_EXPORT_SHADER_DIR=\"${VULKCORE_SHADER_BINARY_DIR}\")
     find_package(Threads REQUIRED)
+    # Use the bundled Vorbis decoder so desktop builds play the original Ogg clips.
+    FetchContent_Declare(miniaudio
+        URL https://codeload.github.com/mackron/miniaudio/tar.gz/refs/tags/0.11.23
+        URL_HASH SHA256=1062155cc5882b55c48cb37f57a4dc783669e83ae0838535c62b206eeb1587a6
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        SOURCE_SUBDIR header_only)
+    FetchContent_MakeAvailable(miniaudio)
+    add_library(vulkcore_audio STATIC src/Platform/Miniaudio.c src/Gameplay/PlayerAudio.cpp)
+    target_include_directories(vulkcore_audio PRIVATE include ${miniaudio_SOURCE_DIR})
+    target_link_libraries(vulkcore_audio PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
     set(VULKCORE_RUNTIME_TARGET vulkcore_runtime)
     add_library(vulkcore_browser STATIC src/Editor/BrowserModel.cpp)
     target_include_directories(vulkcore_browser PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -533,7 +544,7 @@ else()
             target_link_libraries(vulkcore_runtime PRIVATE comdlg32 ole32 shell32 uuid)
         endif()
     endif()
-    target_link_libraries(vulkcore_runtime PRIVATE vulkcore_editor vulkcore_browser vulkcore_export Threads::Threads)
+    target_link_libraries(vulkcore_runtime PRIVATE vulkcore_audio vulkcore_editor vulkcore_browser vulkcore_export Threads::Threads)
     add_dependencies(vulkcore_runtime VulkCoreShaders)
 
     add_executable(VulkCore src/main.cpp src/Application.cpp)
@@ -611,7 +622,7 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     target_include_directories(vulkcore_player_runtime PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb)
     target_link_libraries(vulkcore_player_runtime
         PUBLIC vulkcore_session vulkcore_render_data Vulkan::Vulkan ${VULKCORE_GLFW_TARGET}
-        PRIVATE vulkcore_scene_io vulkcore_terrain vulkcore_support ${VULKCORE_ASSIMP_TARGET} yaml-cpp::yaml-cpp vulkcore_placement vulkcore_imgui vulkcore_physics Threads::Threads)
+        PRIVATE vulkcore_audio vulkcore_scene_io vulkcore_terrain vulkcore_support ${VULKCORE_ASSIMP_TARGET} yaml-cpp::yaml-cpp vulkcore_placement vulkcore_imgui vulkcore_physics Threads::Threads)
     target_compile_definitions(vulkcore_player_runtime PUBLIC ${VULKCORE_RUNTIME_PATHS})
     if(MSVC)
         target_compile_options(vulkcore_player_runtime PRIVATE /utf-8 /permissive-)
@@ -637,6 +648,12 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     add_test(NAME vulkcore_session_commands COMMAND vulkcore_session_commands)
     add_executable(vulkcore_editor_runtime_smoke EXCLUDE_FROM_ALL tests/EditorRuntimeSmoke.cpp)
     target_link_libraries(vulkcore_editor_runtime_smoke PRIVATE vulkcore_runtime)
+    add_executable(vulkcore_player_audio_smoke tests/PlayerAudioSmoke.cpp)
+    target_include_directories(vulkcore_player_audio_smoke PRIVATE include)
+    target_compile_definitions(vulkcore_player_audio_smoke PRIVATE ${VULKCORE_RUNTIME_PATHS})
+    target_link_libraries(vulkcore_player_audio_smoke PRIVATE vulkcore_audio)
+    add_test(NAME vulkcore_player_audio_smoke COMMAND vulkcore_player_audio_smoke)
+
     add_executable(vulkcore_simulation_replay tests/SimulationReplay.cpp)
     target_link_libraries(vulkcore_simulation_replay PRIVATE vulkcore_simulation vulkcore_scene_io)
     add_test(NAME vulkcore_simulation_replay COMMAND vulkcore_simulation_replay)
@@ -703,6 +720,11 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     target_include_directories(vulkcore_particle_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(vulkcore_particle_smoke PRIVATE vulkcore_simulation)
     add_test(NAME vulkcore_particle_smoke COMMAND vulkcore_particle_smoke)
+
+    add_executable(vulkcore_meadow_smoke tests/MeadowSmoke.cpp)
+    target_link_libraries(vulkcore_meadow_smoke PRIVATE vulkcore_terrain vulkcore_physics)
+    add_test(NAME vulkcore_meadow_smoke COMMAND vulkcore_meadow_smoke
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/anime_meadow/meadow.yml")
 
     add_executable(vulkcore_terrain_smoke
         tests/TerrainSmoke.cpp

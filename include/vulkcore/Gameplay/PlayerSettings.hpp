@@ -6,6 +6,7 @@
 
 namespace VulkCore {
 
+enum class PlayerGesture { None, Joke, Taunt, Laugh, Dance };
 enum class PlayerSkill : std::uint8_t { Q, W, E, R, None };
 inline constexpr std::string_view kPlayerSkillKeys = "QWER";
 inline constexpr auto kPlayerSkillCount = static_cast<std::size_t>(PlayerSkill::None);

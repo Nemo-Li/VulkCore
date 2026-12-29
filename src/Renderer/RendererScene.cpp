@@ -10,11 +10,13 @@
 #include "SceneLoadTask.hpp"
 
 #include <atomic>
+#include <cmath>
 #include <future>
 #include <iterator>
 
 #include "vulkcore/Physics/PhysicsWorld.hpp"
 #include "vulkcore/Terrain/Grass.hpp"
+#include "vulkcore/Terrain/Meadow.hpp"
 #include "vulkcore/Terrain/RoadLayout.hpp"
 #include "vulkcore/Terrain/Terrain.hpp"
 
@@ -244,10 +246,14 @@ void Renderer::initializeEmptyScene() {
     session_.placementBatches_.clear();
     placementModels_.clear();
     placementInstances_.clear();
+    mushroomInstances_.clear();
+    mushroomModelResourcePath_.clear();
+    mushroomModelIndex_ = std::numeric_limits<std::size_t>::max();
     if (physicsWorld_) {
         physicsWorld_->clear();
     }
     session_.simulation_ = {};
+    session_.simulation_.patrolRandom.seed(std::random_device{}());
     terrainScene_.reset();
     gpu_.usesRoadMesh = false;
     grassCoverage_ = {};
@@ -274,6 +280,10 @@ void Renderer::initializeEmptyScene() {
     inlineRoadPathCount_ = 0;
     waterResourcePath_.clear();
     playerController_.clear();
+#ifndef VULKCORE_OHOS
+    playerAudio_.reset();
+    basicAttackPressed_ = false;
+#endif
     playerClickToMove_ = false;
 #ifdef VULKCORE_DESKTOP_EDITOR
     playerAimClip_.reset();
@@ -765,9 +775,36 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) 
         !viewportHovered || effectCamera_ || terrainEditorActive(),
         gamepad,
         skillEnabled,
-        dashTarget
+        dashTarget,
+        session_.simulation_.movementFactor()
     );
     if (playerController_.dashStarted()) playerMoveMarker_.reset();
+#ifndef VULKCORE_OHOS
+    if (playerAudio_) {
+        bool basicStarted = false;
+#ifdef VULKCORE_DESKTOP_EDITOR
+        // A click swings the sword. Dragging the same button still orbits the camera.
+        const bool available = canIssuePlayerMove() && viewportHovered && !terrainEditorActive() &&
+            !keyboardCaptured && !ImGui::IsAnyItemActive() && !ImGui::GetDragDropPayload() &&
+            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        if (!available || ImGui::IsMouseDragging(ImGuiMouseButton_Left)) basicAttackPressed_ = false;
+        if (available && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) basicAttackPressed_ = true;
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            basicStarted = basicAttackPressed_ &&
+                io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < io.MouseDragThreshold * io.MouseDragThreshold &&
+                playerController_.beginBasicAttack(session_.simulation_.playerClips.basicAttackDuration);
+            basicAttackPressed_ = false;
+            if (basicStarted) playerMoveMarker_.reset();
+        }
+#endif
+        const auto& idle = session_.simulation_.playerClips.idle;
+        const bool resting = !editor_.sceneEditMode_ && !effectCamera_ && !playerController_.moving() &&
+            !playerController_.attacking() && !playerController_.dashing() && playerController_.grounded() && idle.current;
+        playerAudio_->update({basicStarted, playerController_.triggeredSkill(),
+            playerController_.dashAnimationTimeSeconds(), playerController_.airStrikePhase(),
+            resting, idle.elapsed, resting ? idle.current->gesture : PlayerGesture::None});
+    }
+#endif
     updatePlayerSkillEffects();
     if (!terrainEditorActive()) updatePlayerCamera();
 }
@@ -1159,6 +1196,13 @@ void Renderer::appendImportedModel(
     });
     if (playerModel) {
         configurePlayerRunAnimation();
+#ifndef VULKCORE_OHOS
+        playerAudio_.reset();
+        if (path.filename() == "high_noon_yasuo.glb" && fixedFrameOutput_.empty()) {
+            playerAudio_ = std::make_unique<PlayerAudio>(
+                std::filesystem::path(VULKCORE_ASSET_DIR) / "audio/yasuo/high_noon");
+        }
+#endif
     }
     if (updateBounds) recalculateSceneBounds();
 }
@@ -1342,6 +1386,56 @@ void Renderer::advanceSceneLoad() {
     }
 }
 
+void Renderer::loadMushroomModel(const std::filesystem::path& path) {
+    mushroomModelResourcePath_ = path;
+    mushroomModelIndex_ = std::numeric_limits<std::size_t>::max();
+    mushroomInstances_.clear();
+    if (path.empty()) return;
+    try {
+        const auto resolved = normalizedPath(path);
+        auto& cache = modelResourceCache_[resolved.string()];
+        if (cache.mesh == nullptr) {
+            if (!cache.error.empty()) throw std::runtime_error(cache.error);
+            auto loaded = std::make_shared<MeshData>(loadModelMesh(resolved));
+            if (loaded->vertices.empty() || loaded->indices.empty()) {
+                throw std::runtime_error("the imported model contains no renderable triangles");
+            }
+            cache.mesh = std::move(loaded);
+            cache.error.clear();
+            discoverModelTextureResources(resolved, cache);
+        }
+        MeshData mesh = *cache.mesh;
+        if (!mesh.hierarchy.hasBounds) throw std::runtime_error("the imported model has no bounds");
+        // Traps share one static bind pose; skeletal playback metadata is not needed.
+        mesh.skeletalAnimationInstances.clear();
+        mushroomModelIndex_ = appendStaticModel(std::move(mesh));
+    } catch (const std::exception& error) {
+        const auto warning = "Mushroom model " + path.string() + ": " + error.what();
+        sceneResourceWarnings_.push_back(warning);
+        std::cerr << "warning: " << warning << '\n';
+    }
+}
+
+void Renderer::updateMushroomInstances() {
+    mushroomInstances_.clear();
+    if (mushroomModelIndex_ >= forestModels_.size()) return;
+    const auto& bounds = forestModels_[mushroomModelIndex_].bounds;
+    const glm::vec3 pivot((bounds.minimum.x + bounds.maximum.x) * 0.5f, bounds.minimum.y,
+        (bounds.minimum.z + bounds.maximum.z) * 0.5f);
+    constexpr float kMushroomModelScale = 1.25f;
+    for (const auto& trap : session_.simulation_.mushrooms) {
+        if (trap.blastAge) continue;
+        const float growth = glm::smoothstep(0.f, .35f, trap.age);
+        if (growth <= 0.f) continue;
+        const float yaw = std::fmod(std::abs(trap.foot.x * 12.9898f + trap.foot.z * 78.233f), 6.2831853f);
+        glm::mat4 transform = glm::translate(glm::mat4(1.0f), trap.foot);
+        transform = glm::rotate(transform, yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+        transform = glm::scale(transform, glm::vec3(kMushroomModelScale * growth));
+        transform = glm::translate(transform, -pivot);
+        mushroomInstances_.push_back({mushroomModelIndex_, transform, std::size_t{0}});
+    }
+}
+
 bool Renderer::loadSceneResource(const std::filesystem::path& path) {
     auto task = loadSceneSteps(path, false);
     while (task.advance()) {}
@@ -1401,6 +1495,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     for (auto& model : source.modelReferences) model.path = resolveSceneAsset(model.path);
     for (auto& species : source.forestSpecies) species.model = resolveSceneAsset(species.model);
     source.playerModelPath = resolveSceneAsset(source.playerModelPath);
+    source.mushroomModelPath = resolveSceneAsset(source.mushroomModelPath);
     std::vector<std::filesystem::path> modelsToPrepare;
     if (incremental) {
         const auto enqueueModel = [&](const std::filesystem::path& modelPath) {
@@ -1412,9 +1507,12 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         };
         for (const auto& model : source.modelReferences) enqueueModel(model.path);
         if (source.sceneHasPlayer && terrainReferenced) enqueueModel(source.playerModelPath);
+        enqueueModel(source.mushroomModelPath);
     }
 
     struct PreparedAssets {
+        std::optional<Meadow> meadow;
+        std::vector<Meadow::Model> scenery;
         std::unique_ptr<TerrainScene> terrain;
         TerrainMeshData terrainMesh;
         TerrainMeshData waterMesh;
@@ -1441,7 +1539,13 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         PreparedAssets prepared;
         if (!terrainPath.empty()) {
             try {
-                prepared.terrain = TerrainScene::load(terrainPath / "MainField.tscb", terrainPath, waterPath, cancelled);
+                const auto recipe = terrainPath / "meadow.yml";
+                if (!std::filesystem::exists(terrainPath / "MainField.tscb") && std::filesystem::is_regular_file(recipe)) {
+                    prepared.meadow = Meadow::read(recipe);
+                    prepared.terrain = TerrainScene::generateMeadow(*prepared.meadow, cancelled);
+                } else {
+                    prepared.terrain = TerrainScene::load(terrainPath / "MainField.tscb", terrainPath, waterPath, cancelled);
+                }
                 if (stopping()) return prepared;
                 preparationProgress.store(20, std::memory_order_relaxed);
                 prepared.terrainMesh = prepared.terrain->buildMesh({}, cancelled);
@@ -1474,7 +1578,13 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                     !prepared.terrain->hasRoadMesh()) {
                     prepared.roadLayoutError = "no road surface overlaps the loaded terrain";
                 }
-                if (!stopping()) {
+                if (prepared.meadow && !stopping()) {
+                    const auto& meadow = *prepared.meadow;
+                    for (auto& vertex : prepared.terrainMesh.vertices) {
+                        vertex.texCoord = {meadow.trailOffset({vertex.position.x, vertex.position.z}), meadow.trailWidth};
+                    }
+                    prepared.scenery = meadow.populate(*prepared.terrain);
+                } else if (!stopping()) {
                     try {
                         prepared.terrainMaterials = decodeTerrainMaterials(*prepared.terrain, terrainPath, cancelled);
                     } catch (const std::exception& materialError) {
@@ -1505,8 +1615,14 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         preparationProgress.store(52, std::memory_order_relaxed);
         if (prepared.terrain && prepared.terrain->grassTileCount() != 0 && !stopping()) {
             try {
-                prepared.grass = decodeTerrainGrass(terrainPath, terrainDetails);
-                if (prepared.grass) {
+                if (prepared.meadow) {
+                    auto& grass = prepared.grass.emplace();
+                    grass.images = prepared.meadow->grassTextures();
+                    grass.coverMask = GrassCoverMask(Meadow::maskSize, Meadow::maskSize, prepared.meadow->bladeMask());
+                } else {
+                    prepared.grass = decodeTerrainGrass(terrainPath, terrainDetails);
+                }
+                if (prepared.grass && !prepared.meadow) {
                     auto cover = prepared.terrain->bakeGrassSurface(cancelled);
                     prepared.grass->groundCover = {std::move(cover.pixels), cover.width, cover.height, 1};
                 }
@@ -1620,11 +1736,22 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
 
         if (assets.terrain) {
             try {
-                physicsWorld_->setTerrain(assets.terrainMesh);
+                if (!assets.meadow) physicsWorld_->setTerrain(assets.terrainMesh);
                 const std::span<const int> maps = gpu_.uploads.terrainMaterialMaps_ && assets.terrainMaterials
                     ? std::span<const int>(assets.terrainMaterials->layerForTile) : std::span<const int>{};
-                assets.terrainMesh.selectMaterialTiles(maps);
+                if (!assets.meadow) assets.terrainMesh.selectMaterialTiles(maps);
                 appendTerrainToScene(assets.terrainMesh);
+                if (assets.meadow) {
+                    // The render mesh already owns its copy, so additional triangles are collision-only.
+                    Meadow::appendColliders(assets.terrainMesh, assets.scenery);
+                    physicsWorld_->setTerrain(assets.terrainMesh);
+                    auto& surface = session_.document_.mesh.materials.back();
+                    surface.name = "Meadow / trail and slopes";
+                    surface.shaderConfiguration.shader(ShaderStage::Fragment) = "shader_meadow_ground.frag";
+                    if (auto* node = findSceneNodeById(session_.document_.mesh, kTerrainSceneNodeId)) {
+                        node->name = "Meadow terrain";
+                    }
+                }
                 assets.terrainMesh = {};
                 if (waterSkipped) markMissingMaterialSlots();
                 appendWaterToScene(assets.waterMesh);
@@ -1657,6 +1784,9 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                     if (source.playerCameraHeight) {
                         playerController_.setCameraHeight(*source.playerCameraHeight);
                     }
+                    if (assets.meadow) {
+                        playerController_.setFollowCameraElevation(glm::radians(assets.meadow->openingPitchDegrees));
+                    }
                     if (source.playerModelPath.empty()) {
                         appendPlayerToScene();
                     } else if (playerModelMissing) {
@@ -1667,7 +1797,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                     }
                     appendGrassToScene(*terrainScene_, source.terrainDetails);
                 }
-                std::cerr << "Loaded BOTW terrain: " << terrainScene_->tileCount()
+                std::cerr << (assets.meadow ? "Generated meadow: " : "Loaded BOTW terrain: ") << terrainScene_->tileCount()
                           << " tiles in " << terrainScene_->chunks().size()
                           << " chunks, " << terrainScene_->waterTileCount()
                           << " water tiles, " << terrainScene_->grassTileCount()
@@ -1685,10 +1815,28 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         }
         appendRoadToScene(assets.roadMesh);
         assets.roadMesh = {};
+        if (terrainScene_ && assets.meadow) {
+            for (auto& batch : assets.scenery) {
+                const auto model = appendStaticModel(std::move(batch.mesh));
+                for (const auto& transform : batch.instances) {
+                    forestInstances_.push_back({model, transform, std::nullopt});
+                }
+            }
+            std::cerr << "Meadow scenery: " << forestInstances_.size() << " instances from "
+                      << assets.scenery.size() << " procedural meshes\n";
+        }
         if (terrainScene_ && playerController_.active() && source.forestPatch) {
             forestPatch_ = source.forestPatch;
             forestSpecies_ = std::move(source.forestSpecies);
             buildForest(*terrainScene_);
+        }
+        if (!source.mushroomModelPath.empty()) {
+            std::error_code mushroomError;
+            if (!std::filesystem::is_regular_file(source.mushroomModelPath, mushroomError)) {
+                warnResource("Mushroom model", source.mushroomModelPath);
+            } else {
+                loadMushroomModel(source.mushroomModelPath);
+            }
         }
         return firstUnmappedMaterial;
     };
@@ -2245,6 +2393,7 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
     resources.terrainPath = terrainResourcePath_;
     resources.waterPath = waterResourcePath_;
     resources.playerModelPath = playerModelResourcePath_;
+    resources.mushroomModelPath = mushroomModelResourcePath_;
     resources.playerSpawnPosition = playerSpawnPosition_;
     resources.sceneHasPlayer = playerController_.active();
     resources.sceneClickToMove = playerClickToMove_;
@@ -2398,6 +2547,10 @@ bool Renderer::removeSceneNodeById(std::uint32_t nodeId, bool authored) {
     if (removingPlayer) {
         if (physicsWorld_) physicsWorld_->removePlayer();
         playerController_.clear();
+#ifndef VULKCORE_OHOS
+        playerAudio_.reset();
+        basicAttackPressed_ = false;
+#endif
         for (const auto& skill : playerSkillEffects_) {
             if (skill) stopRealtimeEffect(skill->nodeId);
         }

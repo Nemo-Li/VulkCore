@@ -67,7 +67,8 @@ public:
         bool mouseCaptured,
         const GamepadInput& gamepad,
         const std::array<bool, kPlayerSkillCount>& skillEnabled,
-        std::optional<std::uint32_t> dashTarget = std::nullopt
+        std::optional<std::uint32_t> dashTarget = std::nullopt,
+        float movementFactor = 1.f
     );
 
     bool active() const { return active_; }
@@ -79,6 +80,7 @@ public:
     float cameraHeight() const;
     std::optional<float> configuredCameraHeight() const { return cameraHeight_; }
     void setCameraHeight(float height);
+    void setFollowCameraElevation(float radians);
     void recenterFollowCamera();
     void setMoveDestination(const glm::vec2& destination) { moveDestination_ = destination; }
     void cancelMove() { moveDestination_.reset(); }
@@ -97,7 +99,9 @@ public:
     void setAerialUltimate(bool enabled) { aerialUltimate_ = enabled; }
     bool airStriking() const { return aerialUltimate_ && activeSkill_ == PlayerSkill::R; }
     float airStrikePhase() const;
-    bool attacking() const { return activeSkill_ != PlayerSkill::None; }
+    bool beginBasicAttack(float duration);
+    bool basicAttacking() const { return basicAttackDuration_ > 0; }
+    bool attacking() const { return basicAttacking() || activeSkill_ != PlayerSkill::None; }
     PlayerSkill activeSkill() const { return activeSkill_; }
     PlayerSkill triggeredSkill() const { return triggeredSkill_; }
     float attackAnimationTimeSeconds() const { return attackAnimationTimeSeconds_; }
@@ -130,6 +134,7 @@ private:
     glm::vec2 dashDirection_{0.0f};
     float dashAnimationTimeSeconds_ = 0.0f;
     std::array<bool, kPlayerSkillCount> skillWasDown_{};
+    float basicAttackDuration_ = 0;
     PlayerSkill activeSkill_ = PlayerSkill::None;
     PlayerSkill triggeredSkill_ = PlayerSkill::None;
     bool lookWasDown_ = false;
@@ -149,6 +154,7 @@ private:
     std::array<float, kPlayerSkillCount> skillAnimationSeconds_ = kDefaultSkillAnimationSeconds;
     std::vector<float> footTractionSamples_;
     std::optional<float> cameraFollowDistance_;
+    std::optional<float> followElevation_;
     std::optional<float> cameraHeight_;
     std::optional<FollowCameraPose> followCameraPose_;
     float yawRadians_ = 0.0f;

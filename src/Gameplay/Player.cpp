@@ -182,6 +182,7 @@ void PlayerController::clear() {
     clickToMove_ = false;
     moveSpeedMultiplier_ = PlayerSettings::kDefaultMoveSpeedMultiplier;
     cameraFollowDistance_.reset();
+    followElevation_.reset();
     cameraHeight_.reset();
     followCameraPose_.reset();
     cancelMove();
@@ -193,6 +194,7 @@ void PlayerController::clear() {
     dashing_ = dashStarted_ = false;
     dashAnimationTimeSeconds_ = 0.0f;
     skillWasDown_.fill(false);
+    basicAttackDuration_ = 0;
     activeSkill_ = PlayerSkill::None;
     triggeredSkill_ = PlayerSkill::None;
     aerialUltimate_ = false;
@@ -247,6 +249,7 @@ void PlayerController::reset(
     dashing_ = dashStarted_ = false;
     dashAnimationTimeSeconds_ = 0.0f;
     skillWasDown_.fill(false);
+    basicAttackDuration_ = 0;
     activeSkill_ = PlayerSkill::None;
     triggeredSkill_ = PlayerSkill::None;
     attackAnimationTimeSeconds_ = 0.0f;
@@ -259,7 +262,7 @@ void PlayerController::reset(
     yawRadians_ = 0.0f;
     clickToMove_ = clickToMove;
     cancelMove();
-    cameraElevationRadians_ = cameraFollowDistance_ ? kFollowCameraElevation :
+    cameraElevationRadians_ = cameraFollowDistance_ ? followElevation_.value_or(kFollowCameraElevation) :
         (clickToMove_ ? kClickToMoveCameraElevation : kInitialCameraElevation);
     debugModeEnabled_ = false;
     active_ = true;
@@ -296,6 +299,7 @@ bool PlayerController::teleport(
     moving_ = false;
     dashing_ = dashStarted_ = false;
     dashAnimationTimeSeconds_ = 0.0f;
+    basicAttackDuration_ = 0;
     activeSkill_ = PlayerSkill::None;
     triggeredSkill_ = PlayerSkill::None;
     attackAnimationTimeSeconds_ = 0.0f;
@@ -321,13 +325,20 @@ void PlayerController::setMoveSpeedMultiplier(float multiplier) {
 
 void PlayerController::setCameraFollowDistance(float distance) {
     if (std::isfinite(distance)) {
-        if (!cameraFollowDistance_) cameraElevationRadians_ = kFollowCameraElevation;
+        if (!cameraFollowDistance_) cameraElevationRadians_ = followElevation_.value_or(kFollowCameraElevation);
         cameraFollowDistance_ = std::clamp(distance, PlayerSettings::kMinCameraFollowDistance, PlayerSettings::kMaxCameraFollowDistance);
     }
 }
 
 float PlayerController::cameraHeight() const {
     return cameraHeight_.value_or(cameraFollowDistance_ ? kDefaultFollowCameraHeight : kDefaultOrbitCameraHeight);
+}
+
+void PlayerController::setFollowCameraElevation(float radians) {
+    if (!std::isfinite(radians)) return;
+    followElevation_ = std::clamp(radians, kMinCameraElevation, kMaxCameraElevation);
+    cameraElevationRadians_ = *followElevation_;
+    followCameraPose_.reset();
 }
 
 void PlayerController::setCameraHeight(float height) {
@@ -340,7 +351,7 @@ void PlayerController::recenterFollowCamera() {
     if (!cameraFollowDistance_) return;
     // Capture the current heading once. Later turns belong to the character alone.
     yawRadians_ = std::remainder(kPi - facingYawRadians_, 2.0f * kPi);
-    cameraElevationRadians_ = kFollowCameraElevation;
+    cameraElevationRadians_ = followElevation_.value_or(kFollowCameraElevation);
     lookDragging_ = false;
 }
 
@@ -371,6 +382,16 @@ void PlayerController::configureSkillAnimation(PlayerSkill skill, float duration
     if (skill != PlayerSkill::None && std::isfinite(durationSeconds) && durationSeconds > 0.0f) {
         skillAnimationSeconds_[static_cast<std::size_t>(skill)] = durationSeconds;
     }
+}
+
+bool PlayerController::beginBasicAttack(float duration) {
+    if (!active_ || !grounded_ || attacking() || dashing_ || debugModeEnabled_ ||
+        !std::isfinite(duration) || duration <= 0) return false;
+    cancelMove();
+    moving_ = false;
+    basicAttackDuration_ = duration;
+    attackAnimationTimeSeconds_ = 0;
+    return true;
 }
 
 float PlayerController::airStrikePhase() const {
@@ -416,7 +437,8 @@ void PlayerController::update(
     bool mouseCaptured,
     const GamepadInput& gamepad,
     const std::array<bool, kPlayerSkillCount>& skillEnabled,
-    std::optional<std::uint32_t> dashTarget
+    std::optional<std::uint32_t> dashTarget,
+    float movementFactor
 ) {
     if (!active_) {
         return;
@@ -451,21 +473,29 @@ void PlayerController::update(
         dashAnimationTimeSeconds_ = 0.0f;
         dashStarted_ = dashing_ = true;
         facingYawRadians_ = std::atan2(direction.x, direction.y);
+        basicAttackDuration_ = 0;
         activeSkill_ = PlayerSkill::None;
         cancelMove();
     };
     if (triggeredSkill_ == PlayerSkill::E && dashTarget) {
         if (const auto direction = physics.startDashThrough(*dashTarget, kDashDurationSeconds)) {
             beginDash(*direction);
+            // Keep the attack clock in sync with the lunge through the last physics step.
+            activeSkill_ = PlayerSkill::E;
+            attackAnimationTimeSeconds_ = deltaSeconds;
         } else {
             triggeredSkill_ = PlayerSkill::None;
         }
     } else if (triggeredSkill_ != PlayerSkill::None) {
+        basicAttackDuration_ = 0;
         activeSkill_ = triggeredSkill_;
         attackAnimationTimeSeconds_ = 0.0f;
     } else if (attacking()) {
         attackAnimationTimeSeconds_ += deltaSeconds;
-        if (attackAnimationTimeSeconds_ >= skillAnimationSeconds_[static_cast<std::size_t>(activeSkill_)]) {
+        const float duration = basicAttacking() ? basicAttackDuration_
+            : skillAnimationSeconds_[static_cast<std::size_t>(activeSkill_)];
+        if (attackAnimationTimeSeconds_ >= duration) {
+            basicAttackDuration_ = 0;
             activeSkill_ = PlayerSkill::None;
         }
     }
@@ -578,7 +608,7 @@ void PlayerController::update(
         facingYawRadians_ = std::remainder(facingYawRadians_ +
             std::clamp(facingDelta, -maximumTurn, maximumTurn), 2.0f * kPi);
     }
-    const float speedMultiplier = moveSpeedMultiplier_ * movementStrength *
+    const float speedMultiplier = moveSpeedMultiplier_ * movementStrength * movementFactor *
         (activeDestination ? kClickToMoveSpeedMultiplier : 1.0f) *
         (debugModeEnabled_ ? kDebugMovementSpeedMultiplier : 1.0f);
     const float targetSpeed = runGroundSpeed_ * speedMultiplier;

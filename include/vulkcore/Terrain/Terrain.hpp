@@ -19,6 +19,8 @@
 
 namespace VulkCore {
 
+struct Meadow;
+
 inline constexpr std::uint32_t kTerrainHeightmapResolution = 256;
 inline constexpr std::uint32_t kTerrainWaterResolution = 64;
 inline constexpr std::uint32_t kTerrainGrassResolution = 64;
@@ -236,6 +238,8 @@ struct TerrainSceneHeader {
 
 class TerrainScene {
 public:
+    static std::unique_ptr<TerrainScene> generateMeadow(
+        const Meadow& recipe, const std::atomic<bool>* cancelled = nullptr);
     static std::unique_ptr<TerrainScene> load(
         const std::filesystem::path& tscbPath,
         const std::filesystem::path& terrainRoot,

@@ -73,7 +73,7 @@ void SceneSource::parse(std::istream& input, const std::filesystem::path& config
                 }
             }
             attachments.push_back(std::move(a));
-        } else if (key == "node_patrol") {
+        } else if (key == "node_patrol" || key == "node_spore_patrol") {
             std::uint32_t id = 0;
             int enabled = 0;
             EnemyPatrol patrol;
@@ -83,6 +83,7 @@ void SceneSource::parse(std::istream& input, const std::filesystem::path& config
                 !std::isfinite(patrol.speed) || !std::isfinite(patrol.wait) || !std::isfinite(patrol.facingOffsetDegrees)) {
                 throw invalid("Scene file has invalid patrol settings.");
             }
+            patrol.plantsMushrooms = key == "node_spore_patrol";
             patrol.enabled = enabled != 0;
             patrol.offset = glm::clamp(patrol.offset, glm::vec2(-500.0f), glm::vec2(500.0f));
             patrol.speed = std::clamp(patrol.speed, 0.1f, 20.0f);
@@ -222,6 +223,12 @@ void SceneSource::parse(std::istream& input, const std::filesystem::path& config
                 throw invalid("Scene file has an invalid player model path.");
             }
             playerModelPath = std::filesystem::path(std::u8string(configuredPath.begin(), configuredPath.end()));
+        } else if (key == "mushroom_model_resource") {
+            std::string configuredPath;
+            if (!(sceneFile >> std::quoted(configuredPath)) || configuredPath.empty()) {
+                throw invalid("Scene file has an invalid mushroom model path.");
+            }
+            mushroomModelPath = std::filesystem::path(std::u8string(configuredPath.begin(), configuredPath.end()));
         } else if (key == "player_present") {
             int present = 1;
             if (!(sceneFile >> present) || (present != 0 && present != 1)) {
@@ -323,6 +330,7 @@ void SceneSource::parse(std::istream& input, const std::filesystem::path& config
         roadLayoutPath.clear();
         waterPath.clear();
         playerModelPath.clear();
+        mushroomModelPath.clear();
         playerSpawnPosition.reset();
         sceneHasPlayer = false;
         sceneHasSun = false;

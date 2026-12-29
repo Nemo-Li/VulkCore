@@ -4,6 +4,7 @@
 #include "vulkcore/Scene/SceneDocument.hpp"
 
 #include <functional>
+#include <random>
 
 namespace VulkCore {
 
@@ -26,6 +27,19 @@ struct StoneAttack {
     float flight = 0;
     std::optional<float> impactTime;
     glm::vec3 position{0};
+};
+
+struct Mushroom {
+    glm::vec3 foot;
+    float age = 0;
+    std::optional<float> blastAge;
+};
+
+struct Roamer {
+    glm::vec2 position;
+    glm::vec2 heading{0, 1};
+    float remaining = 0;
+    double plantIn = 0;
 };
 
 struct WeaponAttack {
@@ -59,6 +73,7 @@ struct PatrolState {
     glm::vec2 pursuit{0};
     std::optional<WeaponAttack> swing;
     bool engaged = false;
+    std::optional<Roamer> roamer;
     float distance = 0.0f;
     float waitRemaining = 0.0f;
     float animationTime = 0.0f;
@@ -82,6 +97,7 @@ struct TransformInput {
     std::function<std::optional<float>(glm::vec2)> groundHeight;
     PhysicsWorld* physics = nullptr;
     std::optional<glm::vec3> playerPosition;
+    std::optional<glm::vec3> playerSpawn;
 };
 
 struct VertexRange {
@@ -89,7 +105,29 @@ struct VertexRange {
     std::size_t count;
 };
 
+struct PlayerIdle {
+    struct Clip {
+        std::uint32_t index;
+        float duration;
+        PlayerGesture gesture = PlayerGesture::None;
+    };
+    std::optional<Clip> basic;
+    std::vector<Clip> variants;
+    std::vector<Clip> gestures;
+
+    std::optional<Clip> current;
+    float elapsed = 0;
+    float time = 0;
+    bool gesture = false;
+    std::minstd_rand random{42}; // Reproducible simulation replays.
+
+    void update(bool resting, float deltaSeconds);
+};
+
 struct PlayerClips {
+    PlayerIdle idle;
+    std::optional<std::uint32_t> basicAttack;
+    float basicAttackDuration = 0;
     std::optional<std::uint32_t> run;
     std::optional<std::uint32_t> dash;
     float dashDuration = 0;
@@ -126,6 +164,12 @@ public:
     std::unordered_map<std::uint32_t, glm::mat4> transforms;
     std::unordered_map<std::uint32_t, bool> visibility;
     PlayerClips playerClips;
+    std::minstd_rand patrolRandom{42};
+    std::vector<Mushroom> mushrooms;
+    std::optional<glm::vec3> previousFoot;
+    float slowSeconds = 0;
+    float movementFactor() const { return slowSeconds > 0 ? 0.6f : 1.f; }
+    void updateMushrooms(const TransformInput& input);
 
     // Only a successful editor translation dirties the document.
     bool updateTransforms(SceneDocument& document, const TransformInput& input);

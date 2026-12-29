@@ -217,6 +217,10 @@ void SceneSnapshot::write(std::ostream& file, const std::filesystem::path& targe
                  << "\n";
         }
     }
+    if (!resources.mushroomModelPath.empty()) {
+        file << "mushroom_model_resource "
+             << std::quoted(reference(resources.mushroomModelPath)) << "\n";
+    }
     if (resources.forestPatch) {
         const auto& patch = *resources.forestPatch;
         file << "forest_patch " << patch.seed << ' ' << patch.treeCount << ' '
@@ -244,7 +248,7 @@ void SceneSnapshot::write(std::ostream& file, const std::filesystem::path& targe
         }
         if (const auto entry = resources.savedPatrols.find(model.rootNodeId); entry != resources.savedPatrols.end()) {
             const auto& patrol = entry->second;
-            file << "node_patrol " << model.rootNodeId << ' ' << patrol.enabled << ' '
+            file << (patrol.plantsMushrooms ? "node_spore_patrol " : "node_patrol ") << model.rootNodeId << ' ' << patrol.enabled << ' '
                  << patrol.offset.x << ' ' << patrol.offset.y << ' ' << patrol.speed << ' '
                  << patrol.wait << ' ' << patrol.facingOffsetDegrees << ' '
                  << std::quoted(patrol.walkClip) << ' ' << std::quoted(patrol.idleClip) << '\n';

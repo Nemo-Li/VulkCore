@@ -531,7 +531,57 @@ void Renderer::updateParticleSystems(
     }
 
     appendEnemyStones(cameraRight, cameraUp, maximumVertices);
+    appendMushrooms(cameraRight, cameraUp, maximumVertices);
     appendPlayerMoveMarker(deltaSeconds);
+}
+
+void Renderer::appendMushrooms(const glm::vec3& right, const glm::vec3& up, std::size_t limit) {
+    // The mushroom bodies are instanced from the scene's mushroom model; this pass
+    // only draws the slow aura and spore bursts.
+    const auto& world = session_.simulation_;
+    const auto first = static_cast<std::uint32_t>(particleVertices_.size());
+    const auto vertex = [&](glm::vec3 p, glm::vec4 color, glm::vec2 uv = glm::vec2(.5f)) {
+        particleVertices_.push_back({(p - modelCenter_) * modelScale_, uv, color});
+    };
+    const auto puff = [&](glm::vec3 p, float rx, float ry, glm::vec4 color) {
+        const auto x = right * rx, y = up * ry;
+        vertex(p-x-y, color, {0,0}); vertex(p+x-y, color, {1,0}); vertex(p+x+y, color, {1,1});
+        vertex(p-x-y, color, {0,0}); vertex(p+x+y, color, {1,1}); vertex(p-x+y, color, {0,1});
+    };
+    const auto ring = [&](glm::vec3 center, float radius, float width, glm::vec4 color) {
+        const auto radial = [](int i) {
+            const float a = 6.2831853f * i / 24;
+            return glm::vec3(std::cos(a), 0, std::sin(a));
+        };
+        for (int i = 0; i < 24; ++i) {
+            const auto a = radial(i), b = radial(i+1);
+            const auto p = center + radius * a, q = center + radius * b;
+            vertex(p, color); vertex(q, color); vertex(q + b*width, color);
+            vertex(p, color); vertex(q + b*width, color); vertex(p + a*width, color);
+        }
+    };
+    if (world.slowSeconds > 0 && particleVertices_.size() + 144 <= limit) {
+        const float phase = std::fmod(world.slowSeconds * 1.5f, 1.f);
+        ring(playerController_.position() + glm::vec3(0, .1f + .4f * phase, 0),
+            .45f, .05f, {.55f, 1.f, .1f, .8f * phase});
+    }
+    for (const auto& trap : world.mushrooms) {
+        if (!trap.blastAge) continue;
+        if (particleVertices_.size() + 320 > limit) break;
+        const float t = *trap.blastAge / .65f;
+        const auto center = trap.foot + glm::vec3(0,.12f,0);
+        ring(center, .18f + 1.65f * t, .14f * (1-t), {1.3f,2.f,.2f,1-t});
+        for (int i = 0; i < 24; ++i) {
+            const float a = i * 2.4f;
+            const float r = (.65f + .21f * (i % 6)) * t;
+            const float lift = .24f + t * (1.8f + .6f * (i % 5)) - 1.9f * t*t;
+            const float size = (i % 3 ? .09f : .52f) * (1 - .6f*t);
+            puff(center + glm::vec3(r*std::cos(a), lift, r*std::sin(a)), size, size,
+                i % 3 ? glm::vec4(1.4f,2.f,.32f,1-t) : glm::vec4(.34f,.85f,.08f,.65f*(1-t)));
+        }
+    }
+    const auto count = static_cast<std::uint32_t>(particleVertices_.size()) - first;
+    if (count) particleDrawRanges_.push_back({std::nullopt, first, count, ParticleSystemSettings::BlendMode::Alpha});
 }
 
 void Renderer::appendEnemyStones(const glm::vec3& cameraRight, const glm::vec3& cameraUp,

@@ -327,6 +327,9 @@ void Renderer::updateRealtimeEffects(float dt) {
                     position, 3.0f, 1.0f};
                 for (const auto& [enemy, patrol] : session_.document_.patrols) {
                     if (!travel->hitEnemies.contains(enemy) && physicsWorld_->tryKnockUp(enemy, wind, launchSpeed)) {
+#ifndef VULKCORE_OHOS
+                        if (playerAudio_ && travel->hitEnemies.empty()) playerAudio_->hitQ();
+#endif
                         travel->hitEnemies.insert(enemy);
                     }
                 }

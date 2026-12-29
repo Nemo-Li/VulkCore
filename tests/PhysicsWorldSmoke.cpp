@@ -276,13 +276,13 @@ int main() {
     }
     if (!physics.startDashThrough(10, 0.25f)) return 27;
     advance(15);
-    if (physics.playerFootPosition().z > 0.2f || physics.startDashThrough(10, 0.25f) ||
+    if (physics.playerFootPosition().z > -1.1f || physics.startDashThrough(10, 0.25f) ||
         !physics.startDashThrough(11, 0.25f)) {
         std::cerr << "target dash or chaining failed at " << physics.playerFootPosition().z << '\n';
         return 28;
     }
     advance(15);
-    if (physics.playerFootPosition().z > -2.75f) return 29;
+    if (physics.playerFootPosition().z > -5.8f) return 29;
     physics.setPlayerDebugMovement({0, 3}, 0);
     advance(90);
     if (physics.playerFootPosition().z > -2.6f) {

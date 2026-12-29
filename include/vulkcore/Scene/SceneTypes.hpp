@@ -24,6 +24,7 @@ struct EnemyPatrol {
     float speed = 1.4f;
     float wait = 0.8f;
     float facingOffsetDegrees = 0.0f;
+    bool plantsMushrooms = false;
     std::string walkClip, idleClip; // Empty selects an imported default.
 };
 

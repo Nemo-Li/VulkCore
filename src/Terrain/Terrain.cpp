@@ -1,4 +1,5 @@
 #include "vulkcore/Terrain/Terrain.hpp"
+#include "vulkcore/Terrain/Meadow.hpp"
 
 #include "vulkcore/Utils/FileUtils.hpp"
 
@@ -984,6 +985,55 @@ void TerrainChunk::appendMesh(
     }
     chunkMesh.indexCount = mesh.indices.size() - chunkMesh.indexOffset;
     mesh.chunks.push_back(chunkMesh);
+}
+
+std::unique_ptr<TerrainScene> TerrainScene::generateMeadow(
+    const Meadow& recipe, const std::atomic<bool>* cancelled
+) {
+    // Use the same quantised heightfield for physics, rendering and grass roots.
+    // Adjacent tiles include the same endpoints, including on the grass grid.
+    constexpr int side = 4;
+    constexpr float span = 96.0f;
+    auto scene = std::unique_ptr<TerrainScene>(new TerrainScene());
+    scene->header_ = {span * kTerrainGridSize / kTerrainWorldExtentMultiplier, 96.0f,
+                      1.0f, side * side};
+    scene->boundsMinimum_ = glm::vec3(std::numeric_limits<float>::max());
+    scene->boundsMaximum_ = -scene->boundsMinimum_;
+    for (int z = -side / 2; z < side / 2; ++z) {
+        for (int x = -side / 2; x < side / 2; ++x) {
+            if (loadCancelled(cancelled)) return nullptr;
+            TerrainTileMetadata meta;
+            meta.gridPosition = glm::vec2(x, z) + 0.5f;
+            meta.areaSize = 1.0f;
+            const auto [lo, hi] = surfaceArea(meta, scene->header_.worldScale);
+            constexpr auto n = kTerrainHeightmapResolution;
+            std::vector<std::uint16_t> heights(n * n);
+            for (unsigned v = 0; v < n; ++v) {
+                for (unsigned u = 0; u < n; ++u) {
+                    const float h = recipe.height(lo + glm::vec2(u, v) * (span / (n - 1)));
+                    heights[v * n + u] = static_cast<std::uint16_t>(std::lround(65535.0f *
+                        std::clamp(h / scene->header_.maximumHeight, 0.0f, 1.0f)));
+                }
+            }
+            auto& chunk = scene->chunks_.emplace_back(0, glm::ivec2(x, z));
+            chunk.addTile(TerrainTile(std::move(meta), std::move(heights),
+                                      scene->header_.worldScale, scene->header_.maximumHeight));
+            scene->boundsMinimum_ = glm::min(scene->boundsMinimum_, chunk.boundsMinimum());
+            scene->boundsMaximum_ = glm::max(scene->boundsMaximum_, chunk.boundsMaximum());
+
+            constexpr auto m = kTerrainGrassResolution;
+            indexSurfaceTile(scene->grassTilesByCell_, lo, hi, scene->grassTiles_.size());
+            auto& tile = scene->grassTiles_.emplace_back(GrassTile{lo, hi, 0, {}});
+            tile.bytes.reserve(m * m * 4);
+            for (unsigned v = 0; v < m; ++v) {
+                for (unsigned u = 0; u < m; ++u) {
+                    const auto c = recipe.grass(lo + glm::vec2(u, v) * (span / (m - 1)));
+                    tile.bytes.insert(tile.bytes.end(), {c.x, c.y, c.z, c.w});
+                }
+            }
+        }
+    }
+    return scene;
 }
 
 std::unique_ptr<TerrainScene> TerrainScene::load(

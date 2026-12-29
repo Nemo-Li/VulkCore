@@ -1,0 +1,6 @@
+# Distances in metres. The trail runs towards -Z.
+seed: 1729
+trail_width: 2.15
+hill_height: 8.5
+groves: 42
+opening_pitch_degrees: -2.5

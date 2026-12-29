@@ -251,7 +251,60 @@ bool updateWeaponAttack(PatrolState& state, const SceneDocument& document, std::
     return true;
 }
 
-bool updateEnemyPatrol(const SceneDocument& document, const EnemyPatrol& config, PatrolState& state, const ModelNode& node,
+bool roam(SimulationWorld& world, PatrolState& state, const EnemyPatrol& config, bool airborne,
+    const TransformInput& input) {
+    if (!input.groundHeight || !input.playerSpawn) return false;
+    const glm::vec2 spawn(input.playerSpawn->x, input.playerSpawn->z);
+    const auto random = [&](float low, float high) {
+        return std::uniform_real_distribution<float>(low, high)(world.patrolRandom);
+    };
+    const auto direction = [&] {
+        const float angle = random(0.f, 6.2831853f);
+        return glm::vec2(std::cos(angle), std::sin(angle));
+    };
+    if (!state.roamer) {
+        for (int i = 0; i < 40; ++i) {
+            const auto point = spawn + direction() * random(5.f, 14.f);
+            const auto height = input.groundHeight(point);
+            if (!height || std::abs(*height - input.playerSpawn->y) > 5.f) continue;
+            const bool occupied = std::any_of(world.patrolStates.begin(), world.patrolStates.end(),
+                [&](const auto& p) { return p.second.roamer && glm::distance(p.second.roamer->position, point) < 3.f; });
+            if (occupied) continue;
+            state.roamer = Roamer{point, direction(), 0, random(5.f, 25.f)};
+            break;
+        }
+        if (!state.roamer) return false;
+    }
+    auto& route = *state.roamer;
+    const float dt = input.deltaSeconds;
+    state.walking = false;
+    if (airborne) return true;
+    if (state.waitRemaining > 0) {
+        state.waitRemaining = std::max(0.f, state.waitRemaining - dt);
+    } else {
+        if (route.remaining <= 0) {
+            // Bias distant wanderers toward spawn without imposing a patrol boundary.
+            route.heading = direction();
+            if (glm::distance(route.position, spawn) > 22 && random(0, 1) < 0.6f)
+                route.heading = glm::normalize(spawn - route.position + route.heading * 12.f);
+            route.remaining = random(4.f, 13.f);
+        }
+        const float step = std::min(config.speed * dt, route.remaining);
+        const auto point = route.position + step * route.heading;
+        const auto ground = input.groundHeight(point);
+        if (ground && std::abs(*ground - input.groundHeight(route.position).value_or(*ground)) <= step + 0.05f) {
+            route.position = point;
+            route.remaining -= step;
+            state.walking = step > 0;
+        } else {
+            route.remaining = 0;
+        }
+        if (route.remaining <= 0) state.waitRemaining = random(0, config.wait);
+    }
+    return true;
+}
+
+bool updateEnemyPatrol(SimulationWorld& world, const SceneDocument& document, const EnemyPatrol& config, PatrolState& state, const ModelNode& node,
     glm::mat4& transform, bool visible, bool airborne, const TransformInput& input
 ) {
     const float deltaSeconds = input.deltaSeconds;
@@ -263,59 +316,65 @@ bool updateEnemyPatrol(const SceneDocument& document, const EnemyPatrol& config,
 
     const glm::vec3 center(transform * glm::vec4((node.boundsMinimum + node.boundsMaximum) * 0.5f, 1.0f));
     const glm::vec2 start(center.x, center.z);
-    const bool camp = routeLength < 0.01f;
-    if (camp) placeCampEquipment(state, document, node, transform, start, input);
-    else state.equipment.reset();
-    const glm::vec2 direction = camp ? glm::vec2(0) : config.offset / routeLength;
+    const bool camp = !config.plantsMushrooms && routeLength < 0.01f;
     const bool wasWalking = state.walking;
     const bool wasReturning = state.returning;
-    state.walking = false;
-    const auto current = start + direction * state.distance + state.pursuit;
-    glm::vec3 currentCenter(current.x, center.y, current.y);
-    if (input.groundHeight && input.playerPosition) {
-        if (auto ground = input.groundHeight(current)) currentCenter.y = *ground + 1.f;
-    }
-    if (!updateWeaponAttack(state, document, node.nodeId, currentCenter, airborne, input))
-        updateStoneAttack(state, document.mesh, node.nodeId, currentCenter, airborne, input);
-    const bool fetching = state.equipment && (state.equipment->phase == CampEquipment::Phase::Approach ||
-        state.equipment->phase == CampEquipment::Phase::Return);
-    const bool grabbing = state.equipment && state.equipment->handling();
-    const bool paused = airborne || state.attack || state.swing || grabbing;
+    glm::vec2 direction(0);
     glm::vec2 combatFacing(0);
-    if (grabbing) combatFacing = state.equipment->facing;
-    if (!paused && (fetching || state.engaged || state.pursuit != glm::vec2(0))) {
-        auto delta = -state.pursuit;
-        if (fetching) delta += state.equipment->facing * pickupWalk;
-        else if (state.engaged) delta = glm::vec2(input.playerPosition->x, input.playerPosition->z) - current;
-        const float distance = glm::length(delta);
-        if (distance > 0.001f) combatFacing = delta / distance;
-        const float step = std::min(config.speed * deltaSeconds, distance - (state.engaged ? 1.55f : 0.f));
-        if (step > 0 && (!input.groundHeight || input.groundHeight(current + combatFacing * step))) {
-            state.pursuit += combatFacing * step;
-            state.walking = true;
+    if (config.plantsMushrooms) {
+        if (!roam(world, state, config, airborne, input)) return false;
+        direction = state.roamer->heading;
+    } else {
+        if (camp) placeCampEquipment(state, document, node, transform, start, input);
+        else state.equipment.reset();
+        if (!camp) direction = config.offset / routeLength;
+        state.walking = false;
+        const auto current = start + direction * state.distance + state.pursuit;
+        glm::vec3 currentCenter(current.x, center.y, current.y);
+        if (input.groundHeight && input.playerPosition) {
+            if (auto ground = input.groundHeight(current)) currentCenter.y = *ground + 1.f;
         }
-        if (!fetching && !state.engaged && distance <= 0.001f) state.pursuit = glm::vec2(0);
-    } else if (!paused && !camp && state.waitRemaining > 0.0f) {
-        state.waitRemaining = std::max(0.0f, state.waitRemaining - deltaSeconds);
-    } else if (!paused && !camp) {
-        const float end = state.returning ? 0.0f : routeLength;
-        const float stride = config.speed * deltaSeconds;
-        const float next = state.returning ? std::max(end, state.distance - stride)
-            : std::min(end, state.distance + stride);
-        const bool wantsToMove = next != state.distance;
-        if (wantsToMove && (!input.groundHeight || input.groundHeight(start + direction * next))) {
-            state.walking = true;
-            state.distance = next;
-        }
-        if (state.distance == end || (wantsToMove && !state.walking)) {
-            state.returning = !state.returning;
-            state.waitRemaining = config.wait;
+        if (!updateWeaponAttack(state, document, node.nodeId, currentCenter, airborne, input))
+            updateStoneAttack(state, document.mesh, node.nodeId, currentCenter, airborne, input);
+        const bool fetching = state.equipment && (state.equipment->phase == CampEquipment::Phase::Approach ||
+            state.equipment->phase == CampEquipment::Phase::Return);
+        const bool grabbing = state.equipment && state.equipment->handling();
+        const bool paused = airborne || state.attack || state.swing || grabbing;
+        if (grabbing) combatFacing = state.equipment->facing;
+        if (!paused && (fetching || state.engaged || state.pursuit != glm::vec2(0))) {
+            auto delta = -state.pursuit;
+            if (fetching) delta += state.equipment->facing * pickupWalk;
+            else if (state.engaged) delta = glm::vec2(input.playerPosition->x, input.playerPosition->z) - current;
+            const float distance = glm::length(delta);
+            if (distance > 0.001f) combatFacing = delta / distance;
+            const float step = std::min(config.speed * deltaSeconds, distance - (state.engaged ? 1.55f : 0.f));
+            if (step > 0 && (!input.groundHeight || input.groundHeight(current + combatFacing * step))) {
+                state.pursuit += combatFacing * step;
+                state.walking = true;
+            }
+            if (!fetching && !state.engaged && distance <= 0.001f) state.pursuit = glm::vec2(0);
+        } else if (!paused && !camp && state.waitRemaining > 0.0f) {
+            state.waitRemaining = std::max(0.0f, state.waitRemaining - deltaSeconds);
+        } else if (!paused && !camp) {
+            const float end = state.returning ? 0.0f : routeLength;
+            const float stride = config.speed * deltaSeconds;
+            const float next = state.returning ? std::max(end, state.distance - stride)
+                : std::min(end, state.distance + stride);
+            const bool wantsToMove = next != state.distance;
+            if (wantsToMove && (!input.groundHeight || input.groundHeight(start + direction * next))) {
+                state.walking = true;
+                state.distance = next;
+            }
+            if (state.distance == end || (wantsToMove && !state.walking)) {
+                state.returning = !state.returning;
+                state.waitRemaining = config.wait;
+            }
         }
     }
     if (state.walking != wasWalking) state.animationTime = 0.0f;
     state.animationTime += deltaSeconds;
 
-    const glm::vec2 position = start + direction * state.distance + state.pursuit;
+    const glm::vec2 position = state.roamer ? state.roamer->position : start + direction * state.distance + state.pursuit;
     glm::vec3 patrolCenter(position.x, center.y, position.y);
     if (input.groundHeight) {
         const auto ground = input.groundHeight(position);
@@ -429,7 +488,43 @@ void updateModelGravity(
 
 } // namespace
 
+void SimulationWorld::updateMushrooms(const TransformInput& input) {
+    if (input.editing || !input.playerPosition) {
+        mushrooms.clear();
+        previousFoot.reset();
+        slowSeconds = 0;
+        return;
+    }
+    const float dt = input.deltaSeconds;
+    slowSeconds = std::max(0.f, slowSeconds - dt);
+    const auto foot = *input.playerPosition;
+    // Sweep the feet so a fast dash cannot skip over a trap. Ignore teleports.
+    auto start = previousFoot.value_or(foot);
+    if (glm::distance(start, foot) > 4.f) start = foot;
+    previousFoot = foot;
+    const auto delta = foot - start;
+    const glm::vec2 travel(delta.x, delta.z);
+    for (auto& trap : mushrooms) {
+        trap.age += dt;
+        if (trap.blastAge) {
+            *trap.blastAge += dt;
+            continue;
+        }
+        const glm::vec2 offset(trap.foot.x - start.x, trap.foot.z - start.z);
+        const float t = glm::clamp(glm::dot(offset, travel) / std::max(1e-6f, glm::dot(travel, travel)), 0.f, 1.f);
+        if (glm::length(offset - travel * t) <= 0.65f &&
+            std::abs(start.y + t * delta.y - trap.foot.y) <= 0.48f) {
+            trap.blastAge = 0.f;
+            slowSeconds = 3.f;
+        }
+    }
+    std::erase_if(mushrooms, [](const Mushroom& trap) {
+        return trap.blastAge ? *trap.blastAge >= 0.65f : trap.age >= 600.f;
+    });
+}
+
 bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformInput& input) {
+    updateMushrooms(input);
     bool edited = false;
     const auto& root = document.mesh.hierarchy;
     transforms.clear();
@@ -461,7 +556,7 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
         const auto airborneY = input.physics && patrol != document.patrols.end() && !input.editing && !isPreview
             ? input.physics->airborneFootHeight(node.nodeId) : std::nullopt;
         const bool patrolControlled = patrol != document.patrols.end() &&
-            updateEnemyPatrol(document, patrol->second, patrolStates[node.nodeId], node, transform,
+            updateEnemyPatrol(*this, document, patrol->second, patrolStates[node.nodeId], node, transform,
                 renderEnabled, airborneY.has_value(), input);
         if (input.physics) {
             const auto capsule = document.characterCapsules.find(node.nodeId);
@@ -481,7 +576,13 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
                         transform[3].y += *airborneY - foot.y;
                     }
                     auto previous = foot;
-                    if (patrolControlled && patrolStates.at(node.nodeId).walking) {
+                    if (patrolControlled && patrol->second.plantsMushrooms) {
+                        if (before.roamer) {
+                            previous.x = before.roamer->position.x;
+                            previous.z = before.roamer->position.y;
+                            previous.y = input.groundHeight(before.roamer->position).value_or(foot.y);
+                        }
+                    } else if (patrolControlled && patrolStates.at(node.nodeId).walking) {
                         const auto& state = patrolStates.at(node.nodeId);
                         auto step = state.pursuit - before.pursuit;
                         if (state.distance != before.distance)
@@ -523,7 +624,11 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
             auto& state = patrolStates.at(id);
             // A blocked step must not rewind an attack or its cooldown.
             state.pursuit = motion.before.pursuit;
-            if (state.distance != motion.before.distance) {
+            if (motion.before.roamer) {
+                state.roamer = motion.before.roamer;
+                state.roamer->remaining = 0;
+                state.waitRemaining = motion.reverse ? document.patrols.at(id).wait : 0.15f;
+            } else if (state.distance != motion.before.distance) {
                 state.distance = motion.before.distance;
                 state.returning = motion.reverse ? !motion.before.returning : motion.before.returning;
                 state.waitRemaining = motion.reverse ? document.patrols.at(id).wait : 0.15f;
@@ -537,6 +642,15 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
             adjust(adjust, motion.node);
         }
         input.physics->moveCharacterCapsule(id, path.to, path.height, path.radius);
+        auto it = patrolStates.find(id);
+        if (it != patrolStates.end() && it->second.roamer && input.playerPosition) {
+            auto& timer = it->second.roamer->plantIn;
+            timer -= input.deltaSeconds;
+            if (timer <= 0 && !input.physics->airborneFootHeight(id)) {
+                mushrooms.push_back({path.to, 0, std::nullopt});
+                timer = 120.0;
+            }
+        }
     }
     return edited;
 }
