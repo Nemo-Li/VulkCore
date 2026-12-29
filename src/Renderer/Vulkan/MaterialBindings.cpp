@@ -201,7 +201,10 @@ void VulkanRenderer::createDescriptorSets(std::span<const MaterialData> material
             depthImageInfo.imageView = targets.sceneRenderTargets_[i].depthImageView;
             depthImageInfo.sampler = targets.sceneRenderTargets_[i].depthSampler;
 
-            const Texture* grassAlbedo = grassMaterial ? uploads.terrainGrass_.bladeAlbedo.get() : nullptr;
+            // The ground, grass and flowers share a linear soil/tone/height map.
+            const bool meadowCover = fragment == "shader_grass_meadow.frag" ||
+                fragment == "shader_meadow_ground.frag" || fragment.starts_with("field_");
+            const Texture* grassAlbedo = (grassMaterial || meadowCover) ? uploads.terrainGrass_.bladeAlbedo.get() : nullptr;
             if (terrainMaterial) grassAlbedo = uploads.terrainGrass_.groundCover.get();
             if (!grassAlbedo) grassAlbedo = terrainMaterial ? uploads.fallbackTexture_.get() : texture;
             const VkDescriptorImageInfo grassAlbedoInfo{

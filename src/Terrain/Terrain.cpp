@@ -12,6 +12,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <stdexcept>
 #include <tuple>
 #include <unordered_map>
@@ -987,53 +988,104 @@ void TerrainChunk::appendMesh(
     mesh.chunks.push_back(chunkMesh);
 }
 
-std::unique_ptr<TerrainScene> TerrainScene::generateMeadow(
-    const Meadow& recipe, const std::atomic<bool>* cancelled
-) {
-    // Use the same quantised heightfield for physics, rendering and grass roots.
-    // Adjacent tiles include the same endpoints, including on the grass grid.
-    constexpr int side = 4;
-    constexpr float span = 96.0f;
-    auto scene = std::unique_ptr<TerrainScene>(new TerrainScene());
-    scene->meadow_ = true;
-    scene->header_ = {span * kTerrainGridSize / kTerrainWorldExtentMultiplier, 96.0f,
-                      1.0f, side * side};
-    scene->boundsMinimum_ = glm::vec3(std::numeric_limits<float>::max());
-    scene->boundsMaximum_ = -scene->boundsMinimum_;
-    for (int z = -side / 2; z < side / 2; ++z) {
-        for (int x = -side / 2; x < side / 2; ++x) {
-            if (loadCancelled(cancelled)) return nullptr;
-            TerrainTileMetadata meta;
-            meta.gridPosition = glm::vec2(x, z) + 0.5f;
-            meta.areaSize = 1.0f;
-            const auto [lo, hi] = surfaceArea(meta, scene->header_.worldScale);
-            constexpr auto n = kTerrainHeightmapResolution;
-            std::vector<std::uint16_t> heights(n * n);
-            for (unsigned v = 0; v < n; ++v) {
-                for (unsigned u = 0; u < n; ++u) {
-                    const float h = recipe.height(lo + glm::vec2(u, v) * (span / (n - 1)));
-                    heights[v * n + u] = static_cast<std::uint16_t>(std::lround(65535.0f *
-                        std::clamp(h / scene->header_.maximumHeight, 0.0f, 1.0f)));
-                }
-            }
-            auto& chunk = scene->chunks_.emplace_back(0, glm::ivec2(x, z));
-            chunk.addTile(TerrainTile(std::move(meta), std::move(heights),
-                                      scene->header_.worldScale, scene->header_.maximumHeight));
-            scene->boundsMinimum_ = glm::min(scene->boundsMinimum_, chunk.boundsMinimum());
-            scene->boundsMaximum_ = glm::max(scene->boundsMaximum_, chunk.boundsMaximum());
+namespace {
+// One shared topology for the walkable terrain, rendered geometry and height
+// probes. The radius grows geometrically beyond the level clearing.
+constexpr std::uint32_t kMeadowSectors = 144;
+constexpr double kMeadowAngle = 2.0 * std::numbers::pi / kMeadowSectors;
+const auto meadowRadii = [] {
+    std::vector<float> radii;
+    for (double r = 2; r < 25; r += 2.3) radii.push_back(static_cast<float>(r));
+    for (double r = 25; r < 230; r *= 1.055) radii.push_back(static_cast<float>(r));
+    return radii;
+}();
+const auto meadowAxes = [] {
+    std::array<glm::vec2, kMeadowSectors> axes;
+    for (unsigned i = 0; i < axes.size(); ++i) {
+        axes[i] = {static_cast<float>(std::cos(i * kMeadowAngle)), static_cast<float>(std::sin(i * kMeadowAngle))};
+    }
+    return axes;
+}();
 
-            constexpr auto m = kTerrainGrassResolution;
-            indexSurfaceTile(scene->grassTilesByCell_, lo, hi, scene->grassTiles_.size());
-            auto& tile = scene->grassTiles_.emplace_back(GrassTile{lo, hi, 0, {}});
-            tile.bytes.reserve(m * m * 4);
-            for (unsigned v = 0; v < m; ++v) {
-                for (unsigned u = 0; u < m; ++u) {
-                    const auto c = recipe.grass(lo + glm::vec2(u, v) * (span / (m - 1)));
-                    tile.bytes.insert(tile.bytes.end(), {c.x, c.y, c.z, c.w});
-                }
+std::optional<float> meadowSurface(glm::vec2 p, std::span<const float> heights) {
+    if (!std::isfinite(p.x) || !std::isfinite(p.y)) return std::nullopt;
+    if (glm::dot(p, p) < 24.0f * 24.0f) return 10.0f;
+
+    // Resolve p into distances along the two bounding rays. Their sum is
+    // constant on the chord of a ring, even between the sector vertices.
+    const int sector = static_cast<int>(std::floor(std::atan2(p.y, p.x) / kMeadowAngle));
+    const unsigned i = (sector + int(kMeadowSectors)) % kMeadowSectors;
+    const unsigned j = (i + 1) % kMeadowSectors;
+    // Project in double precision. The angle between adjacent rays is just
+    // 2.5 degrees, so a float inverse can misclassify the outermost vertices.
+    const glm::dvec2 uv = glm::inverse(glm::dmat2(meadowAxes[i], meadowAxes[j])) * glm::dvec2(p);
+    const float radius = static_cast<float>(uv.x + uv.y);
+    if (radius > meadowRadii.back() + 0.0001f) return std::nullopt;
+    const float r = std::min(meadowRadii.back(), radius);
+    const auto it = std::lower_bound(meadowRadii.begin(), meadowRadii.end(), r);
+    const auto outer = (it - meadowRadii.begin()) * kMeadowSectors;
+    const auto inner = outer - kMeadowSectors;
+    const float t = (r - it[-1]) / (*it - it[-1]);
+    if (uv.y <= it[-1] * (1.0f - t)) {
+        const float h = heights[inner + i];
+        return h + (heights[outer + i] - h) * t + (heights[inner + j] - h) * static_cast<float>(uv.y / it[-1]);
+    }
+    const float h = heights[outer + j];
+    return h + (heights[inner + j] - h) * (1.0f - t) + (heights[outer + i] - h) * static_cast<float>(uv.x / *it);
+}
+
+TerrainMeshData meadowDisc(const Meadow& recipe, std::span<const float> heights,
+                           const std::atomic<bool>* cancelled) {
+    TerrainMeshData mesh;
+    mesh.vertices.reserve(1 + heights.size());
+    mesh.indices.reserve(6 * heights.size() - 3 * kMeadowSectors);
+    mesh.vertices.push_back({{0, 10, 0}, {0, 1, 0}, {}, glm::vec4(1)});
+    auto& chunk = mesh.chunks.emplace_back();
+    chunk.tileCount = 1;
+    chunk.boundsMinimum = chunk.boundsMaximum = mesh.vertices.front().position;
+    constexpr glm::vec2 dx{0.6f, 0}, dz{0, 0.6f};
+    for (float radius : meadowRadii) {
+        if (loadCancelled(cancelled)) return {};
+        const auto ring = static_cast<std::uint32_t>(mesh.vertices.size());
+        for (unsigned i = 0; i < kMeadowSectors; ++i) {
+            const unsigned j = (i + 1) % kMeadowSectors;
+            const auto p = meadowAxes[i] * radius;
+            const auto n = glm::normalize(glm::vec3(recipe.height(p - dx) - recipe.height(p + dx),
+                1.2f, recipe.height(p - dz) - recipe.height(p + dz)));
+            const glm::vec3 point(p.x, heights[ring - 1 + i], p.y);
+            mesh.vertices.push_back({point, n, {}, glm::vec4(1)});
+            chunk.boundsMinimum = glm::min(chunk.boundsMinimum, point);
+            chunk.boundsMaximum = glm::max(chunk.boundsMaximum, point);
+            if (ring == 1) {
+                mesh.indices.insert(mesh.indices.end(), {0u, ring + j, ring + i});
+            } else {
+                const auto inner = ring - kMeadowSectors;
+                mesh.indices.insert(mesh.indices.end(), {inner + i, inner + j, ring + i,
+                                                        ring + i, inner + j, ring + j});
             }
         }
     }
+    chunk.indexCount = mesh.indices.size();
+    return mesh;
+}
+} // namespace
+
+std::unique_ptr<TerrainScene> TerrainScene::generateMeadow(
+    const Meadow& recipe, const std::atomic<bool>* cancelled
+) {
+    if (loadCancelled(cancelled)) return {};
+    auto scene = std::unique_ptr<TerrainScene>(new TerrainScene());
+    scene->meadow_ = std::make_shared<const Meadow>(recipe);
+    const float radius = meadowRadii.back();
+    scene->meadowHeights_.reserve(meadowRadii.size() * kMeadowSectors);
+    for (float r : meadowRadii) {
+        if (loadCancelled(cancelled)) return {};
+        for (const auto axis : meadowAxes) scene->meadowHeights_.push_back(recipe.height(r * axis));
+    }
+    const auto [lo, hi] = std::minmax_element(scene->meadowHeights_.begin(), scene->meadowHeights_.end());
+    scene->boundsMinimum_ = {-radius, *lo, -radius};
+    scene->boundsMaximum_ = {radius, *hi, radius};
+    scene->header_ = {2 * radius * kTerrainGridSize / kTerrainWorldExtentMultiplier, *hi, 1.0f, 1};
     return scene;
 }
 
@@ -1561,6 +1613,7 @@ std::size_t TerrainMeshData::selectMaterialTiles(std::span<const int> textureLay
 }
 
 std::size_t TerrainScene::tileCount() const {
+    if (meadow_) return 1;
     std::size_t count = 0;
     for (const TerrainChunk& chunk : chunks_) {
         count += chunk.tiles().size();
@@ -1885,6 +1938,12 @@ TerrainGrassSurface TerrainScene::bakeGrassSurface(const std::atomic<bool>* canc
 }
 
 std::optional<GrassSample> TerrainScene::grassAtWorld(const glm::vec2& worldPosition) const {
+    if (meadow_) {
+        if (!renderedHeightAtWorld(worldPosition)) return std::nullopt;
+        const auto tint = meadow_->grass(worldPosition);
+        return GrassSample{tint.x / 255.0f,
+            {kGrassSrgbToLinear[tint.y], kGrassSrgbToLinear[tint.z], kGrassSrgbToLinear[tint.w]}};
+    }
     if (grassTiles_.empty()) return std::nullopt;
     const auto candidates = grassTilesByCell_.find(surfaceCell(worldPosition));
     if (candidates == grassTilesByCell_.end()) return std::nullopt;
@@ -1960,6 +2019,7 @@ std::optional<float> TerrainScene::waterHeightAtWorld(const glm::vec2& worldPosi
 }
 
 std::optional<float> TerrainScene::heightAtWorld(const glm::vec2& worldPosition) const {
+    if (meadow_) return renderedHeightAtWorld(worldPosition);
     const TerrainTile* selectedTile = nullptr;
     for (const TerrainChunk& chunk : chunks_) {
         for (const TerrainTile& tile : chunk.tiles()) {
@@ -2020,6 +2080,7 @@ std::optional<glm::vec3> TerrainScene::materialWeightsAtWorld(
 }
 
 std::optional<float> TerrainScene::renderedHeightAtWorld(const glm::vec2& worldPosition) const {
+    if (meadow_) return meadowSurface(worldPosition, meadowHeights_);
     const auto* selectedTile = renderedTileAtWorld(worldPosition);
     return selectedTile == nullptr
         ? std::nullopt
@@ -2084,6 +2145,7 @@ glm::vec3 TerrainScene::centerPosition() const {
 TerrainMeshData TerrainScene::buildMesh(const TerrainMeshOptions& options,
                                         const std::atomic<bool>* cancelled) const {
     TerrainMeshData mesh;
+    if (meadow_) return meadowDisc(*meadow_, meadowHeights_, cancelled);
     std::vector<std::size_t> chunkVertexOffsets;
     chunkVertexOffsets.reserve(chunks_.size() + 1);
     for (const TerrainChunk& chunk : chunks_) {

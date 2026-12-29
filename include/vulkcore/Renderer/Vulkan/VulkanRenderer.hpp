@@ -135,8 +135,6 @@ struct UploadCache {
         std::uint64_t stagedRevision = 0;
         std::uint64_t uploadedRevision = 0;
         VkDeviceSize pendingUploadBytes = 0;
-        std::uint64_t predictedGeneration = 0;
-        std::size_t predictedCount = 0;
         std::uint32_t totalInstances = 0;
         std::array<GrassLodSpan, kGrassLodSlotCount> lodSpans{};
         bool lodSpansContiguous = false;
@@ -152,8 +150,6 @@ struct UploadCache {
     std::unique_ptr<Buffer> indexBuffer_;
     std::unique_ptr<Buffer> residentVertices;
     bool verticesPatched = false;
-    std::array<std::unique_ptr<Buffer>, kMaxFramesInFlight> meadowTransforms;
-    std::vector<glm::mat4> instanceScratch;
     std::vector<std::unique_ptr<Buffer>> particleVertexBuffers_;
     std::vector<std::unique_ptr<Buffer>> boundingBoxVertexBuffers_;
     std::vector<std::unique_ptr<Texture>> materialTextures_;
@@ -265,7 +261,7 @@ public:
     void createSunShadowResources();
     void destroySunShadowResources();
     VkDescriptorImageInfo sunShadowImageInfo(std::uint32_t frame) const;
-    VkPipeline sunShadowPipelineForMaterial(const MaterialData& material, bool meadowBatch = false);
+    VkPipeline sunShadowPipelineForMaterial(const MaterialData& material);
     void createSceneRenderTarget(SceneRenderTarget& target, VkExtent2D extent, bool sampleDepth);
     void destroySceneRenderTarget(SceneRenderTarget& target);
     void createDescriptorSetLayout();
@@ -283,10 +279,10 @@ public:
         const ShaderConfiguration& configuration,
         const MaterialData& material,
         VkRenderPass pass,
-        VkCullModeFlags cullMode, bool meadowBatch = false
+        VkCullModeFlags cullMode
     );
     VkPipeline graphicsPipelineForMaterial(
-        const MaterialData& material, bool hdr, VkCullModeFlags cullMode, bool meadowBatch = false
+        const MaterialData& material, bool hdr, VkCullModeFlags cullMode
     );
     VkPipeline computePipelineForMaterial(const MaterialData& material);
     std::string graphicsPipelineKey(

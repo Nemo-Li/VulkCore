@@ -45,6 +45,20 @@ void check(float scale) {
     require(farSlice.empty(), "All receivers nearer than final cascade");
     require(!ShadowReceiver(frame, 2).empty(), "Unknown scene bounds must not discard far cascade");
 
+    // An edge spray 41 m away can sample the first cascade when the sun
+    // is behind the camera. Its receiver is outside the original 32 m slice.
+    frame = camera(scale, {0, 0, 1});
+    frame.terrainStyle.x = 1;
+    const ShadowReceiver canopy(frame, 0);
+    const glm::vec3 anchor(41.f / frame.projection[0][0], 0, -41.f + 9.405f);
+    const auto edgeCaster = anchor + glm::vec3(0, 0, 20);
+    require(!canopy.outside(identity, edgeCaster, edgeCaster), "Culled a canopy edge caster");
+    const auto sample = frame.sunShadowMatrices[0] * frame.model * glm::vec4(anchor, 1);
+    const float u = sample.x * 0.5f + 0.5f;
+    const float margin = 1.5f / frame.sunShadowParams.z;
+    require(canopy.uvBounds().x <= u - margin && canopy.uvBounds().z >= u + margin,
+            "Scissor clipped the sunward canopy sample");
+
     // Sweep a slanted sun over samples on all frustum edges. The camera
     // moves independently of the terrain's origin and normalization scale.
     const auto sun = glm::normalize(glm::vec3(-0.60f, 0.70f, 0.38f));

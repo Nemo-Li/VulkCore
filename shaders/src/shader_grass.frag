@@ -30,7 +30,7 @@ layout(push_constant) uniform MaterialPushConstants {
     mat4 nodeTransform;
     vec4 baseColor;
     uint textureFlags;
-    float metallic;
+    float ochreDirtRatio;
     float roughness;
     float opacity;
     vec4 waterFlow;
@@ -179,22 +179,7 @@ void main() {
         float specularMask = texture(grassSpecular, vec2(billboard ? 0.5 : uv.x, uv.y)).r;
         float specular = specularMask * pow(max(dot(bladeNormal, halfDirection), 0.0), 22.0) * 0.085 * smoothstep(0.25, 0.95, bladeHeight);
         vec3 color;
-        if (ubo.terrainStyle.x > 0.5 && fragMapColor.a > 0.0) {
-            vec3 world = daylightWorldPosition(fragWorldPosition);
-            float distanceM = length(viewRay) / max(abs(ubo.cameraPosition.w), 1e-8);
-            float nearWeight = 1.0 - smoothstep(7.0, 32.0, distanceM);
-            float sunlit = mix(0.68, 1.0, meadowDiffuse(bladeFacing)) * (0.96 + 0.08 * fragWindGust);
-            float light = mix(0.80, sunlit, nearWeight);
-            // The root sits in the cool body of the tuft. As subpixel blades
-            // merge into pasture, fade their highlights before the LOD change.
-            vec3 field = meadowPasture(world.xz);
-            float tip = smoothstep(0.08, 0.95, bladeHeight) - 0.52;
-            vec3 blade = field * (1.0 + nearWeight * (0.53 * tip + 0.19 * (variation - 0.5)));
-            blade += vec3(0.115,0.084,0.021) * nearWeight * max(0.0, tip) * (1.0 + fragWindGust);
-            vec3 fill = ambient * vec3(0.56,0.55,0.79) * mix(1.0,0.68,contactShadow);
-            vec3 direct = sunlight * vec3(0.46,0.425,0.35) * light;
-            color = blade * (fill + direct + pointLight) + vec3(0.018,0.020,0.030) * (1.0 - sunVis);
-        } else if (fragMapColor.a > 0.0) {
+        if (fragMapColor.a > 0.0) {
             // The root uses the calibrated linear map tint. Texture contrast fades
             // in up the blade and is normalized by the visible texels' mean.
             const float bladeMeanLuminance = 0.07531;

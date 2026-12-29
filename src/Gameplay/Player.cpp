@@ -17,6 +17,7 @@ constexpr float kPi = 3.14159265358979323846f;
 constexpr float kPlayerTurnSpeed = 10.0f;
 constexpr float kJumpSpeed = 6.2f;
 constexpr float kClickToMoveSpeedMultiplier = 2.0f;
+constexpr float kSprintSpeedMultiplier = 2.5f;
 constexpr float kDebugMovementSpeedMultiplier = 4.0f;
 constexpr float kDebugAscentSpeed = 6.0f;
 constexpr float kPlayerTerrainClearance = 0.025f;
@@ -334,9 +335,10 @@ float PlayerController::cameraHeight() const {
     return cameraHeight_.value_or(cameraFollowDistance_ ? kDefaultFollowCameraHeight : kDefaultOrbitCameraHeight);
 }
 
-void PlayerController::setFollowCameraElevation(float radians) {
-    if (!std::isfinite(radians)) return;
-    followElevation_ = std::clamp(radians, kMinCameraElevation, kMaxCameraElevation);
+void PlayerController::setFollowCameraAngles(float elevation, float yaw) {
+    if (!std::isfinite(elevation) || !std::isfinite(yaw)) return;
+    yawRadians_ = std::remainder(yaw, 2.0f * kPi);
+    followElevation_ = std::clamp(elevation, kMinCameraElevation, kMaxCameraElevation);
     cameraElevationRadians_ = *followElevation_;
     followCameraPose_.reset();
 }
@@ -608,7 +610,10 @@ void PlayerController::update(
         facingYawRadians_ = std::remainder(facingYawRadians_ +
             std::clamp(facingDelta, -maximumTurn, maximumTurn), 2.0f * kPi);
     }
+    const bool sprinting = moving_ && !dashing_ && !keyboardCaptured &&
+        (keyPressed(window, Key::LeftShift) || keyPressed(window, Key::RightShift));
     const float speedMultiplier = moveSpeedMultiplier_ * movementStrength * movementFactor *
+        (sprinting ? kSprintSpeedMultiplier : 1.0f) *
         (activeDestination ? kClickToMoveSpeedMultiplier : 1.0f) *
         (debugModeEnabled_ ? kDebugMovementSpeedMultiplier : 1.0f);
     const float targetSpeed = runGroundSpeed_ * speedMultiplier;

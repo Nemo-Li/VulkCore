@@ -13,15 +13,16 @@ struct Meadow {
     float hillHeight;
     int groves;
     float openingPitchDegrees;
+    float openingYawDegrees = 0;
+    std::filesystem::path directory;
+    EmbeddedTextureData cover;
 
     static Meadow read(const std::filesystem::path& file);
     float trailOffset(glm::vec2 p) const;
     float trailEdge(glm::vec2 p) const; // negative inside the paths and clearing
     float height(glm::vec2 p) const;
     glm::u8vec4 grass(glm::vec2 p) const; // height, sRGB
-    static constexpr std::uint32_t maskSize = 96;
-    std::vector<std::uint8_t> bladeMask() const;
-    std::array<EmbeddedTextureData, 3> grassTextures() const;
+    glm::vec3 coverAt(glm::vec2 p) const;
 
     struct Model {
         MeshData mesh;

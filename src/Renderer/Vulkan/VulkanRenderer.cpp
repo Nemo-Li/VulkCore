@@ -60,7 +60,6 @@ VulkanRenderer::~VulkanRenderer() {
     for (auto& frame : uploads.roadFrameBuffers_) frame.buffer.reset();
     uploads.vertexBuffers_.clear();
     uploads.residentVertices.reset();
-    for (auto& buffer : uploads.meadowTransforms) buffer.reset();
     for (auto& buffer : uploads.playerAfterimageBuffers_) buffer.reset();
     uploads.particleVertexBuffers_.clear();
     uploads.boundingBoxVertexBuffers_.clear();

@@ -239,6 +239,9 @@ bool Renderer::drawMiniMap(const glm::vec2& viewportOrigin, const glm::vec2& vie
     constexpr glm::vec3 lowColor(0.10f, 0.27f, 0.13f);
     constexpr glm::vec3 middleColor(0.33f, 0.52f, 0.19f);
     constexpr glm::vec3 highColor(0.52f, 0.50f, 0.38f);
+    if (terrainScene_->isMeadow()) {
+        drawList->AddCircleFilled(worldToMap(0, 0), mapSize.x * 0.5f, IM_COL32(84, 133, 48, 255));
+    }
     for (const TerrainChunk& chunk : terrainScene_->chunks()) {
         for (const TerrainTile& tile : chunk.tiles()) {
             const auto& minimum = tile.boundsMinimum();

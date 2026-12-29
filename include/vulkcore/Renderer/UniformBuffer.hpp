@@ -39,8 +39,9 @@ struct UniformBufferObject {
     glm::vec4 environmentFogRanges{0.0f}; // start, end (zero when disabled), base height, top height
     glm::vec4 environmentFogColor{0.0f}; // linear RGB, distance opacity
     glm::vec4 environmentFogHeightColor{0.0f}; // linear RGB, height opacity
-    glm::vec4 terrainStyle{0.0f}; // x: generated meadow, independent of sky visibility
-    std::array<glm::vec4, 29> reservedCloudPuffs{};
+    glm::vec4 terrainStyle{0.0f}; // meadow flag, height scale, soil bias, terrain radius
+    std::array<glm::vec4, 8> meadowCrowns{}; // centre and radius, relative to the clearing
+    std::array<glm::vec4, 21> reservedCloudPuffs{};
     std::array<glm::mat4, 3> sunShadowMatrices{}; // normalized scene to cascade clip space
     glm::vec4 sunShadowParams{0.0f}; // two view-depth splits, atlas tile size, enabled
     glm::vec4 sunShadowBias{0.0f}; // comparison bias in normalized light depth for each cascade

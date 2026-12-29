@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <map>
 #include <optional>
-#include <span>
 #include <utility>
 #include <vector>
 
@@ -120,6 +119,25 @@ inline constexpr std::array<std::uint16_t, 21> kGrassIndices{
     0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6, 5, 7, 6, 6, 7, 8
 };
 
+// Keep the normal blade/card prefix intact for the compute-indirect path.
+// The meadow draws one tuft per instance. Each vertex index encodes both the
+// blade number and its position in a tapered strip (shader_grass_meadow.vert).
+struct GrassTemplate {
+    std::uint32_t firstIndex, indexCount;
+};
+inline constexpr GrassTemplate kMeadowNearTuft{static_cast<std::uint32_t>(kGrassIndices.size()), 7 * 15};
+inline constexpr GrassTemplate kMeadowFarTuft{kMeadowNearTuft.firstIndex + kMeadowNearTuft.indexCount, 6 * 3};
+inline constexpr auto kGrassIndexBuffer = [] {
+    std::array<std::uint16_t, kMeadowFarTuft.firstIndex + kMeadowFarTuft.indexCount> indices{};
+    auto next = indices.begin();
+    for (auto i : kGrassIndices) *next++ = i;
+    for (int b = 0; b < 7; ++b) {
+        for (int i : {0,1,2, 2,1,3, 2,3,4, 4,3,5, 4,5,6}) *next++ = std::uint16_t(b * 7 + i);
+    }
+    for (int i = 0; i < 6 * 3; ++i) *next++ = std::uint16_t(i);
+    return indices;
+}();
+
 glm::vec4 grassFadeDistances(GrassLod lod);
 
 class GrassCoverage {
@@ -134,14 +152,6 @@ public:
 
     const std::vector<GrassInstance>& instances() const { return instances_; }
     const std::vector<GrassDrawRange>& ranges() const { return ranges_; }
-    // Prefixes of a prediction are immutable until its generation changes.
-    // A generation becomes active only when its anchor is actually reached.
-    std::uint64_t activeGeneration() const { return activeGeneration_; }
-    std::uint64_t pendingGeneration() const { return pending_.anchor ? generation_ : 0; }
-    std::span<const GrassInstance> pendingInstances() const {
-        if (!pending_.anchor) return {};
-        return pending_.instances;
-    }
 
 private:
     struct Cell {
@@ -154,8 +164,8 @@ private:
     };
     using CellCoordinate = std::pair<int, int>;
 
-    void appendCellRows(const TerrainScene& terrain, GrassLod lod, CellCoordinate coordinate,
-                        Cell& cell, int beginRow, int endRow) const;
+    void appendCell(const TerrainScene& terrain, GrassLod lod, CellCoordinate coordinate, Cell& cell) const;
+    void scatterMeadow(const TerrainScene& terrain);
     void scatterTerrainDetails(const TerrainScene& terrain, CellCoordinate coordinate, Cell& cell) const;
 
     void invalidate();
@@ -167,20 +177,8 @@ private:
     std::array<glm::vec3, 256> detailMaterials_{}; // Exposed rock or snow, beach sand, and stony ground.
     std::map<CellCoordinate, std::vector<TerrainDetailTree>> detailTrees_;
     std::optional<CellCoordinate> anchor_;
-    // An unpublished stream for the next meadow anchor. A prediction may
-    // finish early, be abandoned, or be completed synchronously on arrival.
-    struct PendingCoverage {
-        std::optional<CellCoordinate> anchor;
-        std::size_t nextCell = 0;
-        Cell partial;
-        int nextRow = 0;
-        bool ready = false;
-        std::vector<GrassInstance> instances;
-        std::vector<GrassDrawRange> ranges;
-    } pending_;
-    glm::vec2 lastCenter_{0};
+    std::optional<std::uint32_t> meadowSeed_;
     std::uint64_t generation_ = 0;
-    std::uint64_t activeGeneration_ = 0;
     std::array<std::map<CellCoordinate, Cell>, kGrassLods.size()> cells_;
     std::vector<GrassInstance> instances_;
     std::vector<GrassDrawRange> ranges_;

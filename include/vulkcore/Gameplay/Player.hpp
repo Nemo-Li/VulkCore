@@ -80,7 +80,7 @@ public:
     float cameraHeight() const;
     std::optional<float> configuredCameraHeight() const { return cameraHeight_; }
     void setCameraHeight(float height);
-    void setFollowCameraElevation(float radians);
+    void setFollowCameraAngles(float elevation, float yaw);
     void recenterFollowCamera();
     void setMoveDestination(const glm::vec2& destination) { moveDestination_ = destination; }
     void cancelMove() { moveDestination_.reset(); }

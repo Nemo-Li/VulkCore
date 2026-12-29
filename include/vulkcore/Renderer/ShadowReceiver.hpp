@@ -30,13 +30,16 @@ public:
         const float texel = 2.0f / (axis * scale * splits.z);
         if (!std::isfinite(texel)) return;
 
-        // shader_meadow.frag moves a receiver toward its spray centre and
-        // 0.55 m along the sun. Include the largest scaled LOD card as well.
-        constexpr float receiverPad = 3.0f;
+        // field_foliage.vert samples at the spray centre + 0.25 m along the
+        // normal, then up to 3.3 * 1.5 * 1.9 m toward the sun. The largest
+        // thinned card has a half-diagonal of 2 * 1.16 * 1.5 / sqrt(2 * 0.42).
+        const bool meadow = frame.terrainStyle.x > 0.5f;
+        const float lateralPad = meadow ? 4.1f : 3.0f;
+        const float sunOffset = meadow ? 3.3f * 1.5f * 1.9f : 0.0f;
         // The furthest 3x3 PCF tap is 1.5 texels away on each axis. Its
         // receiver-plane depth adjustment divides by a cosine of at least 0.13.
         constexpr float tapRadius = 2.13f;
-        const float pad = receiverPad + tapRadius * texel;
+        const float pad = lateralPad + tapRadius * texel;
         const auto addPlane = [&](glm::vec4 eq) {
             const float length = glm::length(glm::vec3(eq));
             if (!(length > 0)) return;
@@ -44,7 +47,7 @@ public:
             const float slope = glm::dot(glm::vec3(eq), sun);
             // A ray parallel to the plane can never cross it.
             if (slope != 0 && std::abs(slope) < 1e-6f) return;
-            eq.w += pad + std::abs(slope) * (tapRadius / 0.13f) * texel;
+            eq.w += pad + std::abs(slope) * (sunOffset + (tapRadius / 0.13f) * texel);
             if (slope != 0) eq /= std::abs(slope);
             planes_[count_++] = {eq, glm::abs(glm::vec3(eq)), glm::sign(slope)};
         };
@@ -53,6 +56,7 @@ public:
         // distances used for box tests, including optional bounds, are metres.
         const glm::mat4 view = frame.view * frame.model;
         const glm::vec4 depth = -glm::transpose(view)[2] / scale;
+        const float receiverPad = lateralPad + sunOffset * std::abs(glm::dot(glm::vec3(depth), sun));
         const bool bounded = glm::all(glm::lessThanEqual(sceneMin, sceneMax));
         // sun_shadow.glsl starts blending the next cascade at 88% of a split.
         const float start = cascade ? 0.88f * splits[int(cascade) - 1] / scale : 0.0f;
@@ -98,7 +102,8 @@ public:
                 hi = glm::max(hi, uv);
             }
         }
-        const float margin = (receiverPad / texel + tapRadius) / splits.z;
+        // Translation along an orthographic sunlight ray does not move its UV.
+        const float margin = (lateralPad / texel + tapRadius) / splits.z;
         lo = glm::max(lo - margin, glm::vec2(0));
         hi = glm::min(hi + margin, glm::vec2(1));
         if (glm::all(glm::lessThan(lo, hi))) uv_ = {lo, hi};

@@ -39,6 +39,7 @@ struct DrawItem {
     std::optional<GrassLod> grassLod;
     std::optional<TerrainChunkBounds> bounds;
     bool tree = false;
+    MeshInstanceRange instances{};
 };
 
 enum class VertexTarget { Scene, Preview };
@@ -76,9 +77,6 @@ struct RenderPacket {
     std::span<const GrassDrawRange> grassRanges;
     std::span<const GrassInstance> grassInstances;
     std::uint64_t grassRevision = 0;
-    std::span<const GrassInstance> pendingGrass;
-    std::uint64_t grassGeneration = 0;
-    std::uint64_t pendingGrassGeneration = 0;
     GrassGrowthSettings grassGrowth;
     float grassHeightScale = 1.0f;
     float ochreDirtRatio = 0;

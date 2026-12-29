@@ -49,6 +49,7 @@ std::size_t Renderer::appendStaticModel(MeshData mesh) {
         std::make_move_iterator(mesh.materials.end()));
     for (auto& part : mesh.parts) {
         part.firstIndex += indexOffset;
+        if (part.instances.count) part.instances.first += vertexOffset;
         part.materialIndex += materialOffset;
         for (auto& range : part.lowerLods) if (range.indexCount) range.firstIndex += indexOffset;
     }

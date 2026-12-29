@@ -21,8 +21,10 @@ public:
     };
 
     enum class Output { Device, Offline };
-    explicit PlayerAudio(const std::filesystem::path& directory, Output output = Output::Device);
+    // A scene without a voiced character can use just the music channel.
+    explicit PlayerAudio(const std::filesystem::path& directory = {}, Output output = Output::Device);
     ~PlayerAudio();
+    bool playMusic(const std::filesystem::path& path);
     void update(const Frame& frame);
     void hitQ();
     bool renderStereo(std::span<float> samples);

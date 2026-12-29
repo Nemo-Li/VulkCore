@@ -253,27 +253,10 @@ void VulkanRenderer::recordCommandBuffer(
     const auto& transparent = packet.transparent;
     const auto& casters = packet.casters;
     const bool needsOpaqueSnapshot = plan.snapshot;
-    // Reserve the maximum stream required by this frame before binding it.
-    // The fence for this slot has signalled. The other slot remains untouched.
-    auto& transforms = uploads.instanceScratch;
-    auto& instanceBuffer = uploads.meadowTransforms[frames.currentFrame_];
-    transforms.clear();
+    // The resident scene buffer holds both the indexed prototypes and
+    // their immutable, per-instance records. firstInstance selects a slice.
     const bool meadow = packet.camera.terrainStyle.x > 0.5f;
-    if (meadow) {
-        const auto capacity = opaque.size() * (needsOpaqueSnapshot ? 2 : 1) +
-            (targets.sunShadowsActive_ ? casters.size() * kSunShadowCascadeCount : 0);
-        const auto size = capacity * sizeof(glm::mat4);
-        if (size && (!instanceBuffer || instanceBuffer->size() < size)) {
-            instanceBuffer = std::make_unique<Buffer>(*frames.context_, size + size / 4,
-                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        }
-        if (size) {
-            const auto stream = instanceBuffer->handle();
-            vkCmdBindVertexBuffers(commandBuffer, 1, 1, &stream, offsets);
-            transforms.reserve(capacity);
-        }
-    }
+    if (meadow) vkCmdBindVertexBuffers(commandBuffer, 1, 1, buffers, offsets);
     const bool grassGroundCoverEnabled = packet.grassGroundCoverEnabled;
     const float grassBillboardVisibility = packet.grassBillboardVisibility;
     const auto& activeGrassLods = packet.activeGrassLods;
@@ -283,7 +266,8 @@ void VulkanRenderer::recordCommandBuffer(
     const bool anyActiveGrassLod = std::any_of(
         activeGrassLods.begin(), activeGrassLods.end(), [](bool active) { return active; }
     );
-    const bool grassComputeActive = grassComputeEnabled_ && hasGrassInstances &&
+    // Meadow instances encode wrapped tuft offsets, not fixed world roots.
+    const bool grassComputeActive = !meadow && grassComputeEnabled_ && hasGrassInstances &&
         grassFrame.compacted != nullptr && grassFrame.indirect != nullptr &&
         grassFrame.cullUniform != nullptr && grassFrame.cullDescriptorSet != VK_NULL_HANDLE &&
         grassFrame.lodSpansContiguous && clipFromScene.has_value() && anyActiveGrassLod;
@@ -340,14 +324,13 @@ void VulkanRenderer::recordCommandBuffer(
                isOutsideVulkanFrustum(targets.sunShadowClipFromWorld_[cascade] * item.transform,
                                       box.minimum, box.maximum);
     };
-    const auto drawPart = [&](const DrawItem& item, bool hdr, int cascade = -1,
-                              VkPipeline batch = VK_NULL_HANDLE, uint32_t instanceCount = 1, uint32_t firstInstance = 0) {
+    const auto drawPart = [&](const DrawItem& item, bool hdr, int cascade = -1) {
         const bool shadow = cascade >= 0;
         const std::uint32_t materialIndex = item.materialIndex;
         const MaterialData& material = packet.materials[materialIndex];
         const auto& shaders = material.shaderConfiguration;
         const auto& nodeTransform = item.transform;
-        if (shadow && item.tree && !batch && outsideShadow(item, cascade)) return;
+        if (shadow && item.tree && outsideShadow(item, cascade)) return;
         if (shadow && !item.tree && item.bounds && shaders.shader(ShaderStage::Vertex) == "shader_terrain.vert" &&
             shaders.shader(ShaderStage::TessellationControl).empty() &&
             shaders.shader(ShaderStage::TessellationEvaluation).empty() &&
@@ -447,7 +430,7 @@ void VulkanRenderer::recordCommandBuffer(
             &materialPushConstants
         );
         const auto drawFaces = [&](VkCullModeFlags cullMode) {
-            const VkPipeline pipeline = batch ? batch : shadow ? sunShadowPipelineForMaterial(material)
+            const VkPipeline pipeline = shadow ? sunShadowPipelineForMaterial(material)
                 : graphicsPipelineForMaterial(material, hdr, cullMode);
             if (pipeline == VK_NULL_HANDLE) return;
             if (pipeline != boundPipeline) {
@@ -456,13 +439,20 @@ void VulkanRenderer::recordCommandBuffer(
             }
             if (!item.grassLod) {
                 const auto range = item.indices;
-                vkCmdDrawIndexed(commandBuffer, range.indexCount, instanceCount, range.firstIndex, 0, firstInstance);
+                vkCmdDrawIndexed(commandBuffer, range.indexCount, std::max(1u, item.instances.count),
+                                 range.firstIndex, 0, item.instances.first);
                 return;
             }
 
             const auto slot = static_cast<std::size_t>(*item.grassLod);
             vkCmdBindIndexBuffer(commandBuffer, uploads.grassIndexBuffer_->handle(), 0, VK_INDEX_TYPE_UINT16);
-            if (!shadow && grassComputeActive && nodeTransform == glm::mat4(1.0f)) {
+            if (meadow) {
+                const auto& span = grassFrame.lodSpans[slot];
+                const auto tuft = *item.grassLod == GrassLod::NearMesh ? kMeadowNearTuft : kMeadowFarTuft;
+                const VkBuffer buffer = grassFrame.source->handle();
+                vkCmdBindVertexBuffers(commandBuffer, 0, 1, &buffer, offsets);
+                vkCmdDrawIndexed(commandBuffer, tuft.indexCount, span.instanceCount, tuft.firstIndex, 0, span.firstInstance);
+            } else if (!shadow && grassComputeActive && nodeTransform == glm::mat4(1.0f)) {
                 if (slot < kGrassLodSlotCount && grassFrame.lodSpans[slot].instanceCount > 0) {
                     const VkBuffer compactedBuffer = grassFrame.compacted->handle();
                     const VkDeviceSize instanceOffset =
@@ -528,60 +518,6 @@ void VulkanRenderer::recordCommandBuffer(
         }
     };
 
-    // Coalesce adjacent copies only. This preserves depth ties, material
-    // overrides and the exact per-instance LOD selected by RenderExtract.
-    const auto drawList = [&](std::span<const DrawItem> items, bool hdr, int cascade, bool snapshotOnly) {
-        const auto start = transforms.size();
-        // One pipeline lookup per material per pass, regardless of LOD runs.
-        std::vector<VkPipeline> batchPipelines(meadow ? materialCount : 0, VK_NULL_HANDLE);
-        uint32_t batches = 0;
-        for (std::size_t i = 0; i < items.size();) {
-            const auto& item = items[i++];
-            if (snapshotOnly && item.grassLod) continue;
-            const auto& material = packet.materials[item.materialIndex];
-            if (!meadow || !item.tree || !material.depthWrite || isTransparentMaterial(material) ||
-                !material.shaderConfiguration.shader(ShaderStage::TessellationControl).empty() ||
-                !material.shaderConfiguration.shader(ShaderStage::TessellationEvaluation).empty() ||
-                !material.shaderConfiguration.shader(ShaderStage::Geometry).empty() ||
-                material.shaderConfiguration.shader(ShaderStage::Vertex) != "shader_meadow.vert" ||
-                material.shaderConfiguration.shader(ShaderStage::Fragment) != "shader_meadow.frag") {
-                drawPart(item, hdr, cascade);
-                continue;
-            }
-            auto& pipeline = batchPipelines[item.materialIndex];
-            if (!pipeline) {
-                const auto cull = material.doubleSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT;
-                pipeline = cascade >= 0 ? sunShadowPipelineForMaterial(material, true)
-                                        : graphicsPipelineForMaterial(material, hdr, cull, true);
-            }
-            if (!pipeline) {
-                drawPart(item, hdr, cascade);
-                continue;
-            }
-            const auto first = static_cast<uint32_t>(transforms.size());
-            for (;;) {
-                const auto& copy = items[i - 1];
-                if (cascade < 0 || !outsideShadow(copy, cascade)) transforms.push_back(copy.transform);
-                if (i == items.size()) break;
-                const auto& next = items[i];
-                if (!next.tree || next.materialIndex != item.materialIndex || next.nodeId != item.nodeId ||
-                    next.indices.firstIndex != item.indices.firstIndex ||
-                    next.indices.indexCount != item.indices.indexCount) break;
-                ++i;
-            }
-            const auto count = static_cast<uint32_t>(transforms.size()) - first;
-            if (count) {
-                drawPart(item, hdr, cascade, pipeline, count, first);
-                ++batches;
-            }
-        }
-        if (meadow && captureScreenshot) {
-            std::clog << "Meadow " << (cascade < 0 ? "camera" : "cascade " + std::to_string(cascade))
-                      << ": " << transforms.size() - start << " instances in " << batches
-                      << " draws, resident=" << (vertices == uploads.residentVertices) << '\n';
-        }
-    };
-
     const bool drawDaylight = options.skybox && frames.currentFrame_ < skyboxDescriptorSets_.size();
     // Preserve the draw order when an opaque material deliberately skips depth writes.
     const bool skyBeforeOpaque = drawDaylight && std::any_of(opaque.begin(), opaque.end(),
@@ -612,7 +548,9 @@ void VulkanRenderer::recordCommandBuffer(
         if (skyBeforeOpaque) drawSky(hdr);
         boundPipeline = VK_NULL_HANDLE;
         boundSet = VK_NULL_HANDLE;
-        drawList(opaque, hdr, -1, snapshotOnly);
+        for (const auto& item : opaque) {
+            if (!snapshotOnly || !item.grassLod) drawPart(item, hdr);
+        }
         // Fill the remaining clear-depth pixels before capturing the scene for water.
         if (drawDaylight && !skyBeforeOpaque) drawSky(hdr);
     };
@@ -669,7 +607,7 @@ void VulkanRenderer::recordCommandBuffer(
         boundPipeline = VK_NULL_HANDLE;
         boundSet = VK_NULL_HANDLE;
         vkCmdBindVertexBuffers(commandBuffer, 0, 1, buffers, offsets);
-        drawList(casters, false, static_cast<int>(i), false);
+        for (const auto& item : casters) drawPart(item, false, static_cast<int>(i));
         drawParticles(false, true);
     });
     uniformOffset = 0;
@@ -879,9 +817,6 @@ void VulkanRenderer::recordCommandBuffer(
     }
     if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
         throw std::runtime_error("failed to record command buffer!");
-    }
-    if (!transforms.empty()) {
-        instanceBuffer->upload(transforms.data(), transforms.size() * sizeof(glm::mat4));
     }
 }
 

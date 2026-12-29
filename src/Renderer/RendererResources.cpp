@@ -10,7 +10,7 @@
 #include "SceneLoadTask.hpp"
 #include "vulkcore/Renderer/Frustum.hpp"
 #include "vulkcore/Renderer/SceneProjection.hpp"
-#include "vulkcore/Terrain/Terrain.hpp"
+#include "vulkcore/Terrain/MeadowTrees.hpp"
 #include "vulkcore/Utils/SbfresLoader.hpp"
 
 #include <charconv>
@@ -830,8 +830,11 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
         const std::array slots{&gpu_.uploads.materialTextures_[index], &gpu_.uploads.normalTextures_[index],
                                &gpu_.uploads.specularTextures_[index], &gpu_.uploads.alphaMaskTextures_[index]};
         constexpr std::array labels{"base color", "normal", "specular", "alpha mask"};
-        constexpr std::array colorSpaces{
-            TextureColorSpace::Srgb,
+        // Foliage and weathered stone encode masks and brush channels in RGB.
+        const auto& fragment = material.shaderConfiguration.shader(ShaderStage::Fragment);
+        const bool linear = fragment == "field_foliage.frag" || fragment == "field_rock.frag";
+        const std::array colorSpaces{
+            linear ? TextureColorSpace::Linear : TextureColorSpace::Srgb,
             TextureColorSpace::Linear,
             TextureColorSpace::Linear,
             TextureColorSpace::Linear
@@ -1324,6 +1327,7 @@ SceneLoadTask Renderer::uploadTerrainGrass(TerrainGrassImages images) {
             if (i == 1) continue;
         }
         auto& image = images.images[i];
+        if (image.empty()) continue; // Meadow tufts need just the linear cover texture.
         const std::uint32_t layers = i == 1 ? 2 : 1;
         *targets[i] = std::make_unique<Texture>(*gpu_.frames.context_, image.data, image.width, image.height,
             layers > 1, image.srgb ? TextureColorSpace::Srgb : TextureColorSpace::Linear, layers, clamp);
@@ -1527,7 +1531,7 @@ std::optional<glm::mat4> Renderer::buildCamera(UniformBufferObject& ubo) {
         coverReferenceViewport,
         verticalFov
     );
-    if (playerView) {
+    if (playerView && !(terrainScene_ && terrainScene_->isMeadow())) {
         // Widen the horizontal frustum by 10% at the selected vertical FOV.
         ubo.projection[0][0] /= kPlayerHorizontalFovScale;
     }
@@ -1586,7 +1590,20 @@ std::optional<glm::mat4> Renderer::buildCamera(UniformBufferObject& ubo) {
     );
     ubo.cameraPosition = glm::vec4(cameraPosition_, modelScale_);
     ubo.grassBladeWidthRange = glm::vec4(grassGrowth_.minimumBladeWidth, grassGrowth_.maximumBladeWidth, 0.0f, 0.0f);
-    ubo.terrainStyle.x = terrainScene_ && terrainScene_->isMeadow() ? 1.0f : 0.0f;
+    ubo.terrainStyle = glm::vec4(0);
+    if (terrainScene_ && terrainScene_->isMeadow()) {
+        const auto& recipe = *terrainScene_->meadow();
+        ubo.terrainStyle = {1.0f, recipe.hillHeight / 8.5f, (recipe.trailWidth - 2.65f) / 6.0f,
+                            terrainScene_->boundsMaximum().x};
+        // Approximate each central canopy by its light shaft volume.
+        constexpr glm::vec2 crowns[]{{5.3f,3.5f}, {5.3f,3.5f}, {5.3f,3.4f},
+                                     {4.9f,2.2f}, {5.6f,2.0f}, {5.2f,1.9f}};
+        for (size_t i = 0; i < std::size(MeadowTrees::clearingTrees); ++i) {
+            const auto& tree = MeadowTrees::clearingTrees[i];
+            const auto shape = crowns[tree.kind] * float(tree.size);
+            ubo.meadowCrowns[i] = {float(tree.x), shape.x, float(tree.z), shape.y};
+        }
+    }
     if (skyboxEnabled_) {
         ubo.daylight = glm::vec4(1.0f, weatherTime, gpu_.uploads.skyCloudFields_ ? 1.0f : 0.0f, gpu_.uploads.skyboxTexture_ ? 1.0f : 0.0f);
     }

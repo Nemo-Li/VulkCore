@@ -2,6 +2,8 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "solar_flare.glsl"
+#define VULKCORE_SCENE_FRAME_BINDING 4
+#include "meadow_veil.glsl"
 
 // HDR 呈现阶段。先做可选的 SMAA 邻域混合，再在线性空间叠加 Bloom 和镜头光晕。
 
@@ -29,6 +31,18 @@ vec3 neighborhood(vec3 center) {
     vec3 first = texture(source, uv + direction * weight.x).rgb;
     vec3 second = texture(source, uv - direction * weight.y).rgb;
     return (first * weight.x + second * weight.y) / (weight.x + weight.y);
+}
+
+// The reference downsamples a 1.5x image with a separable smoothstep kernel.
+// At native resolution four bilinear taps cover the same 3x3 footprint.
+vec3 fieldResolve(vec3 center) {
+    float edge = 1.0 - smoothstep(0.0, 0.9 * 1.5, 1.0);
+    vec2 stepUv = (2.0 * edge / (1.0 + 2.0 * edge)) / vec2(textureSize(source, 0));
+    vec3 sum = texture(source, uv - stepUv).rgb + texture(source, uv + stepUv).rgb;
+    stepUv.x = -stepUv.x;
+    sum += texture(source, uv - stepUv).rgb + texture(source, uv + stepUv).rgb;
+    float middle = 1.0 / (1.0 + 2.0 * edge);
+    return sum * 0.25 + (center - texture(source, uv).rgb) * (middle * middle);
 }
 
 vec3 pbrNeutralToneMap(vec3 color) {
@@ -61,10 +75,13 @@ void main() {
     if (parameters.value.y > 0.5) color = neighborhood(color);
     // 线性域的加法完成后执行可选 PBR Neutral 色调映射或直接截到显示范围。
     // UNORM 目标由 shader 编码，sRGB 目标由附件格式编码。
+    bool meadow = ubo.terrainStyle.x > 0.5 && ubo.projection[3][3] == 0.0;
+    if (meadow) color = fieldAtmosphere(fieldResolve(color), uv);
     if (parameters.value.x > 0.0) {
         color += texture(bloom, uv).rgb * parameters.value.x;
     }
     color += solarFlareRadiance(uv, solarFlare);
+    if (meadow) color = fieldLens(color, uv);
     if (parameters.value.w > 0.0) {
         color = pbrNeutralToneMap(max(color, vec3(0.0)) * parameters.value.w);
     }

@@ -155,8 +155,8 @@ cmake --build build --parallel
 
 ```powershell
 cmake --preset windows
-cmake --build --preset windows-release --target VulkCore vulkcore_meadow_smoke --parallel
-ctest --preset windows-release -R vulkcore_meadow_smoke
+cmake --build --preset windows-release --target VulkCore vulkcore_meadow_smoke vulkcore_meadow_trees_smoke vulkcore_movement_smoke vulkcore_player_audio_smoke --parallel
+ctest --preset windows-release -R 'vulkcore_(meadow|movement|player_audio)'
 .\build\windows\Release\vulkcore.exe --scene scenes/anime_meadow.scene --hide-ui
 ```
 
@@ -167,13 +167,23 @@ cmake --build build --target VulkCore --parallel
 ./build/vulkcore --scene scenes/anime_meadow.scene --hide-ui
 ```
 
-用 WASD 移动，按住鼠标左键拖动视角。场景隐藏玩家胶囊，保留地面、树干和大石块的物理碰撞。花丛和小石子可以穿过。
+用 WASD 移动，按住左右任一 Shift 键以 2.5 倍速度奔跑，松开恢复步行。按住鼠标左键拖动视角。场景隐藏玩家胶囊，保留地面、树干和大石块的物理碰撞。花丛和小石子可以穿过。桌面版进入草原后会淡入并循环播放[原创配乐](assets/anime_meadow/meadow.mp3)，切换场景时停止。固定帧截图时不播放音乐。
 
-[场景文件](scenes/anime_meadow.scene) 引用独立的 [草原配置](assets/anime_meadow/meadow.yml)。修改配置后重新加载场景。用 `seed` 改变植被和石块的形状与分布，`groves` 调整远处树丛数量，`hill_height` 和 `trail_width` 以米为单位，`opening_pitch_degrees` 控制跟随相机俯角。主要树木的位置固定，便于对照参数变化。
+[场景文件](scenes/anime_meadow.scene) 引用[草原配置](assets/anime_meadow/meadow.yml)。修改后重新加载场景即可生效。`seed` 控制树木、灌木和草簇的随机序列，默认值为 4711。`groves` 控制远处的树丛数量，最多 23 组。`hill_height` 和 `trail_width` 以米为单位。`opening_pitch_degrees` 和 `opening_yaw_degrees` 分别控制开场俯角和水平朝向。
 
-地形目录存在 `MainField.tscb` 时沿用原加载流程。只有目录中没有该文件且包含 `meadow.yml` 才创建程序化草原。加载时生成 384 × 384 米的高度场。主路、岔路和空地共享一套路缘计算，控制地表、草高和灌木分布。岩台和山坡使用同一份高度数据渲染和碰撞，瀑布由岩壁着色器绘制。
+场景采用 [anime-meadow](https://github.com/andrewtdiz/anime-meadow/tree/2b8ebe1) 的成熟草甸布局，保留 VulkCore 的云层。移植的代码和贴图沿用[上游 MIT 许可](assets/anime_meadow/LICENSE.txt)。地形目录存在 `MainField.tscb` 时沿用原加载流程。只有目录中没有该文件且包含 `meadow.yml` 才创建程序化草原。
 
-六种树形共用程序生成的阔叶和针叶图集。树冠由分层叶簇构成，远处减少叶簇数量并放大保留的叶簇。运行时复用草地剔除和场景阴影，着色器驱动叶片、云影、飞鸟和蝴蝶。生成器见 [Meadow.cpp](src/Terrain/Meadow.cpp)，场景测试见 [MeadowSmoke.cpp](tests/MeadowSmoke.cpp)。
+- [树木生成器](src/Terrain/MeadowTrees.cpp) 在加载时构建六种树形，用相交球体分布叶簇。默认配置生成 143 株树、183 株灌木和 38,264 个叶簇。树干与树枝共用一个网格，叶簇共用一个实例化四边形。详见[树木测试](tests/MeadowTreesSmoke.cpp)。
+- [地形](src/Terrain/Terrain.cpp) 使用 144 扇区的同心环网格，地面渲染和碰撞使用相同的三角面。地表与[草地](src/Terrain/Grass.cpp)共用覆盖图。11,000 个近景草簇和 9,000 个远景草簇随相机循环铺设。
+- [场景加载器](src/Terrain/Meadow.cpp) 从 `field.bin` 读取岩石、花卉、远山、瀑布、鸟群和蝴蝶等 15 层几何原型与实例。布局由上游脚本离线生成，运行时由 Vulkan 着色器处理风、飞行轨迹、远近切换和光照。详见[场景测试](tests/MeadowSmoke.cpp)。
+
+仓库已包含运行资源。仅在更新上游几何或贴图时需要重新生成。以下命令使用 Node.js 26，在 `build` 下隔离工具依赖，并从相邻目录中已检出的 `anime-meadow` 版本 `2b8ebe1` 加载脚本。请只使用可信的源码。生成过程会更新 `field.bin`、五张贴图和许可证，保留场景配置与配乐。
+
+```powershell
+npm install --prefix build/meadow-port --ignore-scripts --no-audit --no-fund three@0.180.0 typescript@5.9.3
+Copy-Item tools/bake-meadow.mjs build/meadow-port/bake-meadow.mjs
+node build/meadow-port/bake-meadow.mjs ..\anime-meadow assets/anime_meadow
+```
 
 在 Windows 上复测草原的 1080p 性能时，先关闭其他占用显卡的程序，再从仓库根目录运行以下命令。
 

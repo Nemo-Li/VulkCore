@@ -248,14 +248,15 @@ public:
     );
 
     const TerrainSceneHeader& header() const { return header_; }
-    bool isMeadow() const { return meadow_; }
+    bool isMeadow() const { return meadow_ != nullptr; }
+    const Meadow* meadow() const { return meadow_.get(); }
     const std::vector<TerrainMaterialInfo>& materialInfos() const { return materialInfos_; }
     const std::vector<TerrainChunk>& chunks() const { return chunks_; }
     const glm::vec3& boundsMinimum() const { return boundsMinimum_; }
     const glm::vec3& boundsMaximum() const { return boundsMaximum_; }
     std::size_t tileCount() const;
     std::size_t waterTileCount() const;
-    std::size_t grassTileCount() const { return grassTiles_.size(); }
+    std::size_t grassTileCount() const { return isMeadow() ? 1 : grassTiles_.size(); }
     std::size_t materialTileCount() const { return materialTiles_.size(); }
     TerrainMaterialLayers buildMaterialLayers(const std::array<int, 256>& albedoLayers) const;
     TerrainMacroAlbedo bakeMacroAlbedo(const TerrainMaterialLayers& layers,
@@ -288,7 +289,8 @@ private:
     const TerrainTile* renderedTileAtWorld(glm::vec2 position) const;
 
     TerrainSceneHeader header_;
-    bool meadow_ = false;
+    std::shared_ptr<const Meadow> meadow_;
+    std::vector<float> meadowHeights_; // radial samples in mesh order, excluding the centre
     std::vector<TerrainMaterialInfo> materialInfos_;
     std::vector<TerrainChunk> chunks_;
     std::vector<std::vector<TerrainMaterialSample>> materialTiles_;

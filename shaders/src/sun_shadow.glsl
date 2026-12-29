@@ -48,16 +48,20 @@ float sampleSunShadow(vec3 position, vec3 geometricNormal, int cascade) {
         slope = -plane * (2.0 * length(depthAxis) / (float(size) * facing));
     }
     // PCF 对每个采样点做深度比较，再加权平均。采样点限制在本级瓦片内。
+    // 草原近景随接收点在纹素内的位置平移权重，避免移动时树影和岩石边缘逐格跳动。
+    vec2 f = ubo.terrainStyle.x > 0.5 ? fract(pixelPosition) : vec2(0.5);
+    vec3 weightX = vec3(1.0 - f.x, 1.0, f.x);
+    vec3 weightY = vec3(1.0 - f.y, 1.0, f.y);
     float visible = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             ivec2 samplePixel = clamp(pixel + ivec2(x, y), ivec2(0), ivec2(size - 1));
             float blocker = texelFetch(sunShadowAtlas, tile + samplePixel, 0).r;
             float receiver = depth + dot(slope, vec2(samplePixel) + 0.5 - pixelPosition);
-            visible += step(receiver, blocker) * float((2 - abs(x)) * (2 - abs(y)));
+            visible += step(receiver, blocker) * weightX[x + 1] * weightY[y + 1];
         }
     }
-    return visible / 16.0;
+    return visible * 0.25;
 }
 
 float sunVisibility(vec3 position, vec3 geometricNormal) {

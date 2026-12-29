@@ -282,6 +282,7 @@ void Renderer::initializeEmptyScene() {
     playerController_.clear();
 #ifndef VULKCORE_OHOS
     playerAudio_.reset();
+    sceneMusic_.reset();
     basicAttackPressed_ = false;
 #endif
     playerClickToMove_ = false;
@@ -647,15 +648,17 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetai
         material.roughness = 0.92f;
         material.doubleSided = true;
         if (texture) material.texturePath = assetsDirectory_ / "textures" / texture;
-        material.shaderConfiguration.shader(ShaderStage::Vertex) = kGrassVertexShader;
-        material.shaderConfiguration.shader(ShaderStage::Fragment) = "shader_grass.frag";
+        material.shaderConfiguration.shader(ShaderStage::Vertex) =
+            terrain.isMeadow() ? "shader_grass_meadow.vert" : kGrassVertexShader;
+        material.shaderConfiguration.shader(ShaderStage::Fragment) =
+            terrain.isMeadow() ? "shader_grass_meadow.frag" : "shader_grass.frag";
 
         const auto index = static_cast<std::uint32_t>(session_.document_.mesh.materials.size());
         session_.document_.mesh.materials.push_back(std::move(material));
         return index;
     };
     const auto grassMaterial = makeMaterial("World Grass", nullptr);
-    const auto flowerMaterial = terrainDetails
+    const auto flowerMaterial = terrain.isMeadow() ? grassMaterial : terrainDetails
         ? makeMaterial("Terrain Flowers and Ground Details", nullptr)
         : makeMaterial("Meadow Wildflowers", "botw_wildflowers.png");
     ModelNode grassNode;
@@ -673,11 +676,11 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetai
     for (std::size_t layer = 0; layer < lodNames.size(); ++layer) {
         const auto lod = kGrassLods[layer];
         if constexpr (!kGrassCrossCardsEnabled) {
-            if (lod == GrassLod::CrossCard) continue;
+            if (lod == GrassLod::CrossCard && !terrain.isMeadow()) continue;
         }
-        if (!isGrassVegetation(lod) && (lod == GrassLod::TerrainDetail) != terrainDetails) continue;
+        if (!isGrassVegetation(lod) && (terrain.isMeadow() || (lod == GrassLod::TerrainDetail) != terrainDetails)) continue;
         ModelNode node;
-        node.name = lodNames[layer];
+        node.name = terrain.isMeadow() && lod == GrassLod::CrossCard ? "LOD1 Far Blades" : lodNames[layer];
         node.nodeId = kGrassLodNodeBase + static_cast<std::uint32_t>(lod);
         node.globalTransform = glm::mat4(1.0f);
         node.meshCount = 1;
@@ -1579,12 +1582,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                     prepared.roadLayoutError = "no road surface overlaps the loaded terrain";
                 }
                 if (prepared.meadow && !stopping()) {
-                    const auto& meadow = *prepared.meadow;
-                    for (auto& vertex : prepared.terrainMesh.vertices) {
-                        const glm::vec2 point{vertex.position.x, vertex.position.z};
-                        vertex.texCoord = {meadow.trailEdge(point), meadow.trailOffset(point)};
-                    }
-                    prepared.scenery = meadow.populate(*prepared.terrain);
+                    prepared.scenery = prepared.meadow->populate(*prepared.terrain);
                 } else if (!stopping()) {
                     try {
                         prepared.terrainMaterials = decodeTerrainMaterials(*prepared.terrain, terrainPath, cancelled);
@@ -1618,8 +1616,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
             try {
                 if (prepared.meadow) {
                     auto& grass = prepared.grass.emplace();
-                    grass.images = prepared.meadow->grassTextures();
-                    grass.coverMask = GrassCoverMask(Meadow::maskSize, Meadow::maskSize, prepared.meadow->bladeMask());
+                    grass.images[0] = std::move(prepared.meadow->cover);
                 } else {
                     prepared.grass = decodeTerrainGrass(terrainPath, terrainDetails);
                 }
@@ -1786,7 +1783,8 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                         playerController_.setCameraHeight(*source.playerCameraHeight);
                     }
                     if (assets.meadow) {
-                        playerController_.setFollowCameraElevation(glm::radians(assets.meadow->openingPitchDegrees));
+                        playerController_.setFollowCameraAngles(glm::radians(assets.meadow->openingPitchDegrees),
+                            glm::radians(assets.meadow->openingYawDegrees));
                     }
                     if (source.playerModelPath.empty()) {
                         appendPlayerToScene();
@@ -1798,11 +1796,14 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                     }
                     appendGrassToScene(*terrainScene_, source.terrainDetails);
                 }
-                std::cerr << (assets.meadow ? "Generated meadow: " : "Loaded BOTW terrain: ") << terrainScene_->tileCount()
-                          << " tiles in " << terrainScene_->chunks().size()
-                          << " chunks, " << terrainScene_->waterTileCount()
-                          << " water tiles, " << terrainScene_->grassTileCount()
-                          << " grass map tiles\n";
+                if (assets.meadow) {
+                    std::cerr << "Generated meadow disc with shared grass cover\n";
+                } else {
+                    std::cerr << "Loaded BOTW terrain: " << terrainScene_->tileCount()
+                              << " tiles in " << terrainScene_->chunks().size()
+                              << " chunks, " << terrainScene_->waterTileCount()
+                              << " water tiles, " << terrainScene_->grassTileCount() << " grass map tiles\n";
+                }
             } catch (const std::exception& terrainError) {
                 throw std::runtime_error("Failed to load scene terrain: " + std::string(terrainError.what()));
             }
@@ -2047,6 +2048,14 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         sceneLoadApplying_ = false;
         co_yield 100;
     }
+#ifndef VULKCORE_OHOS
+    if (assets.meadow && terrainScene_ && fixedFrameOutput_.empty()) {
+        const auto track = terrainResourcePath_ / "meadow.mp3";
+        auto music = std::make_unique<PlayerAudio>();
+        if (music->playMusic(track)) sceneMusic_ = std::move(music);
+        else warnResource("Meadow music", track, "cannot start playback");
+    }
+#endif
     lastFrameElapsedSeconds_ = std::chrono::duration<float>(
         std::chrono::steady_clock::now() - startTime_
     ).count();

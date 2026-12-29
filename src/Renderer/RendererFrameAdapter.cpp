@@ -129,9 +129,6 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     packet.ochreDirtRatio = ochreDirtRatio_;
     packet.grassRevision = grassRevision_;
     packet.grassInstances = grassCoverage_.instances();
-    packet.grassGeneration = grassCoverage_.activeGeneration();
-    packet.pendingGrass = grassCoverage_.pendingInstances();
-    packet.pendingGrassGeneration = grassCoverage_.pendingGeneration();
     packet.grassRanges = grassCoverage_.ranges();
     packet.grassHeightScale = grassHeightScale_;
     packet.grassGrowth = grassGrowth_;

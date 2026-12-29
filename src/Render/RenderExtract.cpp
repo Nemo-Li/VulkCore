@@ -41,7 +41,8 @@ RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& 
     packet.patches = storage.patches;
     if (world.preview) packet.preview = extractPreview(*world.preview, storage);
     // Fade billboards from 45° to 60° below the horizon and skip their draw past the cutoff.
-    packet.grassBillboardVisibility = 1.0f - glm::smoothstep(
+    // Meadow's second patch uses real triangular blades at all viewing angles.
+    packet.grassBillboardVisibility = packet.camera.terrainStyle.x > 0.5f ? 1.0f : 1.0f - glm::smoothstep(
         glm::sin(glm::radians(45.0f)), glm::sin(glm::radians(60.0f)), -world.forwardY
     );
     for (const MeshPart& part : world.parts) {
@@ -113,12 +114,12 @@ RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& 
                 const auto materialIndex = part.materialIndex;
                 if (materialIndex >= world.materials.size() || materialIndex >= world.materialSlots) continue;
                 const DrawItem item{part.indexRange(lod), materialIndex, part.nodeId,
-                    tree.transform, std::nullopt, model.bounds, true};
+                    tree.transform, std::nullopt, model.bounds, true, part.instances};
                 if (visible) {
                     auto& queue = isTransparentMaterial(world.materials[materialIndex]) ? storage.transparent : storage.opaque;
                     queue.push_back(item);
                 }
-                if (world.shadows) storage.casters.push_back(item);
+                if (world.shadows && part.castsShadow) storage.casters.push_back(item);
             }
         };
         for (const auto& tree : world.forest) queueInstance(tree, packet.forestLodCounts, false);

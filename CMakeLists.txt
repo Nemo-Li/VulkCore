@@ -347,6 +347,7 @@ add_library(vulkcore_support STATIC
 add_library(vulkcore_terrain STATIC
     src/Terrain/Grass.cpp
     src/Terrain/Meadow.cpp
+    src/Terrain/MeadowTrees.cpp
     src/Terrain/RoadLayout.cpp
     src/Terrain/Terrain.cpp
     src/Utils/SbfresLoader.cpp)
@@ -358,6 +359,7 @@ foreach(target IN ITEMS vulkcore_scene_data vulkcore_support vulkcore_terrain)
     endif()
 endforeach()
 target_include_directories(vulkcore_support PRIVATE third_party/stb)
+target_include_directories(vulkcore_terrain PRIVATE third_party/stb)
 target_link_libraries(vulkcore_scene_data PUBLIC ${VULKCORE_GLM_TARGET})
 target_link_libraries(vulkcore_terrain PUBLIC ${VULKCORE_GLM_TARGET} PRIVATE vulkcore_support yaml-cpp::yaml-cpp)
 
@@ -692,8 +694,8 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     add_dependencies(vulkcore_vertex_layout_smoke vulkcore_cpu_headers)
     add_test(NAME vulkcore_vertex_layout_smoke COMMAND vulkcore_vertex_layout_smoke)
 
-    add_executable(vulkcore_movement_smoke tests/MovementInputSmoke.cpp)
-    target_include_directories(vulkcore_movement_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_executable(vulkcore_movement_smoke tests/MovementInputSmoke.cpp src/Gameplay/Player.cpp)
+    target_link_libraries(vulkcore_movement_smoke PRIVATE vulkcore_terrain vulkcore_physics)
     add_test(NAME vulkcore_movement_smoke COMMAND vulkcore_movement_smoke)
 
     add_executable(vulkcore_touch_smoke tests/TouchLookSmoke.cpp)
@@ -725,6 +727,11 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     target_include_directories(vulkcore_particle_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(vulkcore_particle_smoke PRIVATE vulkcore_simulation)
     add_test(NAME vulkcore_particle_smoke COMMAND vulkcore_particle_smoke)
+
+    add_executable(vulkcore_meadow_trees_smoke tests/MeadowTreesSmoke.cpp)
+    target_link_libraries(vulkcore_meadow_trees_smoke PRIVATE vulkcore_terrain)
+    add_test(NAME vulkcore_meadow_trees_smoke COMMAND vulkcore_meadow_trees_smoke
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/anime_meadow/meadow.yml")
 
     add_executable(vulkcore_meadow_smoke tests/MeadowSmoke.cpp)
     target_link_libraries(vulkcore_meadow_smoke PRIVATE vulkcore_terrain vulkcore_physics)

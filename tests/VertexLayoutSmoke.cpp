@@ -24,11 +24,11 @@ static_assert(matches(meshBinding, meshAttributes, 96, {0, 12, 24, 32, 48, 64, 8
 static_assert(matches(particleBinding, particleAttributes, 36, {0, 12, 20},
     {VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT}));
 
-static_assert(meadowBindings[1].inputRate == VK_VERTEX_INPUT_RATE_INSTANCE &&
-              meadowBindings[1].stride == 64 && meadowBindings[1].binding == 1);
+static_assert(fieldBindings[1].inputRate == VK_VERTEX_INPUT_RATE_INSTANCE &&
+              fieldBindings[1].stride == 96 && fieldBindings[1].binding == 1);
 static_assert([]{
-    for (unsigned c = 0; c < 4; ++c) {
-        const auto& column = meadowAttributes[5 + c];
+    for (unsigned c = 0; c < 5; ++c) {
+        const auto& column = fieldAttributes[4 + c];
         if (column.location != 7 + c || column.binding != 1 || column.offset != 16 * c ||
             column.format != VK_FORMAT_R32G32B32A32_SFLOAT) return false;
     }

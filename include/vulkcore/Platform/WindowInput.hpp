@@ -17,7 +17,10 @@ struct Window;
 using Window = GLFWwindow;
 #endif
 
-enum class Key { A, D, W, S, Left, Right, Up, Down, Jump, SkillQ, SkillE, SkillR, Screenshot, SkillW, Dash, Count };
+enum class Key {
+    A, D, W, S, Left, Right, Up, Down, Jump, SkillQ, SkillE, SkillR, Screenshot, SkillW, Dash,
+    LeftShift, RightShift, Count
+};
 using ResizeCallback = void (*)(Window*, int, int);
 
 struct GamepadInput {

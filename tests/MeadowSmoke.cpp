@@ -1,268 +1,236 @@
 #include "vulkcore/Terrain/Meadow.hpp"
-
+#include "vulkcore/Terrain/MeadowTrees.hpp"
 #include "vulkcore/Physics/PhysicsWorld.hpp"
 #include "vulkcore/Terrain/Grass.hpp"
+
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace {
+using namespace VulkCore;
+
 void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-void checkGrassMovement(const VulkCore::TerrainScene& terrain, const VulkCore::Meadow& recipe) {
-    using namespace VulkCore;
-    static_assert(sizeof(GrassInstance) == 56);
-    const GrassCoverMask mask(Meadow::maskSize, Meadow::maskSize, recipe.bladeMask());
-    GrassCoverage moving;
-    moving.setCoverMask(mask);
-    moving.setTerrainDetails({});
-    const auto compare = [&](const auto& instances, const auto& ranges) {
-        require(instances.size() == moving.instances().size() &&
-                (instances.empty() || std::memcmp(instances.data(), moving.instances().data(),
-                    instances.size() * sizeof(GrassInstance)) == 0), "Grass instance stream changed");
-        require(ranges.size() == moving.ranges().size(), "Grass range count changed");
-        for (std::size_t i = 0; i < ranges.size(); ++i) {
-            const auto& a = ranges[i];
-            const auto& b = moving.ranges()[i];
-            require(a.lod == b.lod && a.firstInstance == b.firstInstance && a.instanceCount == b.instanceCount &&
-                    a.minimum == b.minimum && a.maximum == b.maximum, "Grass range differs from fresh generation");
-        }
-    };
-    const auto cross = [&](glm::vec2 center, const GrassCoverMask& cover) {
-        GrassCoverage fresh;
-        fresh.setCoverMask(cover);
-        fresh.setTerrainDetails({});
-        require(moving.update(terrain, center) && fresh.update(terrain, center), "Missing grass update");
-        compare(fresh.instances(), fresh.ranges());
-    };
+void checkGround(const Meadow& recipe, const TerrainScene& terrain, const TerrainMeshData& mesh) {
+    require(terrain.isMeadow() && terrain.tileCount() == 1 && terrain.grassTileCount() == 1,
+            "Meadow must expose one ground and grass surface");
+    require(mesh.vertices.size() == 1 + 52 * 144 && mesh.indices.size() == 14832 * 3 &&
+            mesh.chunks.size() == 1 && mesh.chunks.front().indexCount == mesh.indices.size(),
+            "Wrong radial mesh or collision range");
+    require(mesh.vertices.front().position == glm::vec3(0, 10, 0) &&
+            std::abs(terrain.boundsMaximum().x - 224.53852f) < 0.001f, "Wrong meadow origin or radius");
+    require(!terrain.renderedHeightAtWorld({225, 0}) && !terrain.grassAtWorld({-168, -168}),
+            "Terrain queries must stop at the edge of the disc");
 
-    // Approach a 4 m grid boundary in walking steps, then stop just short of it.
-    require(moving.update(terrain, {1,11.96f}) && !moving.instances().empty(), "Missing initial meadow grass");
-    {
-        const auto instances = moving.instances();
-        const auto ranges = moving.ranges();
-        for (int i = 1; i <= 98; ++i)
-            require(!moving.update(terrain, {1,11.96f - 0.04f * i}), "Grass switched before crossing");
-        compare(instances, ranges);
-        for (int i = 0; i < 30; ++i)
-            require(!moving.update(terrain, {1,8.04f}), "Stopped camera changed grass");
-        compare(instances, ranges);
-        const auto prediction = moving.pendingGeneration();
-        const auto staged = moving.pendingInstances();
-        require(prediction && prediction != moving.activeGeneration() && !staged.empty(),
-                "No distinct grass prediction before crossing");
-        cross({1,7.96f}, mask);
-        require(!moving.pendingGeneration() && moving.activeGeneration() == prediction &&
-                moving.instances().size() == staged.size() && moving.instances().data() == staged.data(),
-                "Predicted grass was not published unchanged");
-        // Reverse and cross before the new prediction can finish.
-        require(!moving.update(terrain, {1,6.5f}) && !moving.update(terrain, {1,7.96f}) &&
-                moving.update(terrain, {1,8.04f}), "Reverse crossing failed");
-        compare(instances, ranges);
+    // land.ts at the clearing, rolling hills and far valley, with VulkCore's 10 m offset.
+    require(recipe.height({18,-10}) == 10.0f &&
+            std::abs(recipe.height({29,14}) - 10.415863f) < 0.0001f &&
+            std::abs(recipe.height({-41.02f,-34.33f}) - 14.047278f) < 0.0001f &&
+            std::abs(recipe.height({35,-136}) - 23.903223f) < 0.0001f &&
+            std::abs(recipe.height({0,-136}) - 18.035687f) < 0.0001f,
+            "Hill profile differs from the reference");
+    for (const auto& v : mesh.vertices) {
+        const glm::vec2 p(v.position.x, v.position.z);
+        require(std::abs(recipe.height(p) - v.position.y) < 0.0001f &&
+                std::abs(glm::length(v.normal) - 1.0f) < 0.0001f && v.normal.y > 0,
+                "Invalid meadow elevation or ground normal");
     }
-    require(!moving.update(terrain, {0.0002f,10.8f}) &&
-            !moving.update(terrain, {-0.0002f,10.7f}) &&
-            !moving.update(terrain, {-0.0002f,10.7f}),
-            "Grazing a grid line caused unnecessary grass rebuilds");
-    cross({-0.05f,10.7f}, mask);
-    require(!moving.update(terrain, {-0.05f,11.9f}), "Grass changed before teleport");
-    const auto abandoned = moving.pendingGeneration();
-    cross({-189,-191.9f}, mask);
-    require(abandoned && moving.activeGeneration() != abandoned, "Teleport reused an unrelated grass prediction");
-    require(!moving.update(terrain, {-189,-188.1f}), "Grass changed before invalidation");
-    const GrassCoverMask dark(1, 1, {127});
-    moving.setCoverMask(dark);
-    cross({-189,-187.9f}, dark);
+    // Test every sector, both halves of each quad and the wrap across the last ray.
+    for (std::size_t i = 0; i < mesh.indices.size(); i += 3) {
+        const auto& a = mesh.vertices.at(mesh.indices[i]).position;
+        const auto& b = mesh.vertices.at(mesh.indices[i + 1]).position;
+        const auto& c = mesh.vertices.at(mesh.indices[i + 2]).position;
+        require(glm::cross(b - a, c - a).y > 0, "Inverted or degenerate ground triangle");
+        const auto p = (a + b + c) / 3.0f;
+        const auto surface = terrain.renderedHeightAtWorld({p.x, p.z});
+        require(surface && std::abs(*surface - p.y) < 0.001f, "Height probe left its rendered triangle");
+    }
+
+    // Sample the actual unflipped, linear cover.png, including a bilinear soil edge.
+    require(recipe.cover.width == 512 && recipe.cover.height == 512 && !recipe.cover.srgb &&
+            recipe.cover.data.size() == 512 * 512 * 4, "Invalid meadow cover map");
+    require(glm::distance(recipe.coverAt({4.75f, 3.875f}), glm::vec3(120,144,44) / 255.0f) < 0.0001f &&
+            glm::distance(recipe.coverAt({70, -8}), glm::vec3(0, 0.55f, 0.7f)) < 0.0001f,
+            "Incorrect cover sampling or outer turf");
+    for (const auto p : {glm::vec2(0,0), glm::vec2(0.4f,18.15f), glm::vec2(0,8.4f), glm::vec2(7,-4)}) {
+        require(recipe.trailEdge(p) < 0 && terrain.grassAtWorld(p).value().height == 0,
+                "Grass covers the clearing, approach or side path");
+    }
+    const auto turf = terrain.grassAtWorld({2.5f, -12});
+    require(turf && std::abs(turf->height - 0.808f) < 0.003f && turf->color.g > turf->color.r,
+            "Grass height or color diverged from the cover map");
 }
 
-struct LeafCover {
-    unsigned cards = 0;
-    float area = 0;
+void checkGrass(const TerrainScene& terrain) {
+    GrassCoverage grass;
+    require(grass.update(terrain, {0.4f, 18.15f}) && grass.instances().size() == 20000 &&
+            grass.ranges().size() == 2, "Missing meadow grass patches");
+    const auto checkPatch = [&](const GrassDrawRange& range, GrassLod lod, unsigned first,
+                                unsigned count, unsigned side, float span) {
+        require(range.lod == lod && range.firstInstance == first && range.instanceCount == count,
+                "Incorrect grass patch range");
+        const float cell = span / side;
+        for (unsigned i = 0; i < count; ++i) {
+            const auto& tuft = grass.instances()[first + i].rootHeight;
+            const unsigned k = (i * 7919) % (side * side);
+            const glm::vec2 offset = glm::vec2(tuft) / cell - glm::vec2(k % side, k / side);
+            require(offset.x >= -0.0001f && offset.y >= -0.0001f &&
+                    offset.x <= 1.0001f && offset.y <= 1.0001f &&
+                    tuft.z >= 0 && tuft.z <= 6.283186f && tuft.w >= 0 && tuft.w < 1,
+                    "Tuft outside shuffled grid cell or invalid rotation and seed");
+        }
+    };
+    checkPatch(grass.ranges()[0], GrassLod::NearMesh, 0, 11000, 105, 34);
+    checkPatch(grass.ranges()[1], GrassLod::CrossCard, 11000, 9000, 95, 96);
+    static_assert(kMeadowNearTuft.indexCount == 7 * 15 && kMeadowFarTuft.indexCount == 6 * 3);
+    static_assert(sizeof(GrassInstance) == 56);
+    const auto* upload = grass.instances().data();
+    for (const auto p : {glm::vec2(0.4f,18.15f), glm::vec2(0.1f,7.9f), glm::vec2(-8,11), glm::vec2(135,-140)}) {
+        require(!grass.update(terrain, p) && grass.instances().data() == upload,
+                "Crossing cells or teleporting regenerated camera-relative grass");
+    }
+    GrassCoverage fresh;
+    require(fresh.update(terrain, {-45, 15}) && fresh.instances().size() == grass.instances().size() &&
+            std::memcmp(upload, fresh.instances().data(), grass.instances().size() * sizeof(GrassInstance)) == 0,
+            "Grass must reproduce the same instance stream independently of camera position");
+}
+
+// Expected prototype draws from anime-meadow 2b8ebe1. Flowers share identical
+// near/far placements, and each rock has a matching contact shadow.
+struct Layer {
+    const char* shader;
+    unsigned instances;
+    unsigned parts = 1;
+    unsigned casters = 0;
+    bool transparent = false;
+};
+constexpr Layer field[]{
+    {"rock",312,24,18}, {"sprigs",9690}, {"hills",6500}, {"small",1865},
+    {"flowers",3279}, {"discs",3279}, {"wings",17}, {"ranges",1}, {"woods",871},
+    {"mist",1,1,0,true}, {"collar",312,24,0,true}, {"falls",1,1,0,true},
+    {"birds",7,1,0,true}, {"glints",107,1,0,true}, {"drift",130,1,0,true}
 };
 
-LeafCover checkLeafCards(const VulkCore::MeshData& mesh, VulkCore::MeshIndexRange range) {
-    // Weight card area by the part of each atlas cell that survives alpha testing.
-    const auto& mat = mesh.materials.front();
-    const auto& mask = mat.embeddedTexture;
-    constexpr unsigned grid = 3;
-    require(mask.width == mask.height && mask.width % grid == 0, "Invalid leaf atlas grid");
-    const unsigned side = mask.width / grid;
-    unsigned covered[grid][grid]{};
-    for (unsigned y = 0; y < mask.height; ++y) {
-        for (unsigned x = 0; x < mask.width; ++x) {
-            if (mask.data[(y * mask.width + x) * 4 + 3] >= 255 * mat.alphaCutoff) {
-                ++covered[y / side][x / side];
+void checkModels(const std::vector<Meadow::Model>& models, const std::vector<Meadow::Model>& repeat) {
+    require(models.size() == std::size(field) + 1 && models.size() == repeat.size(),
+            "Missing or inconsistent scenery layers");
+    for (std::size_t i = 0; i < models.size(); ++i) {
+        const auto& [mesh, transforms, solid] = models[i];
+        const auto& other = repeat[i].mesh;
+        require(!mesh.parts.empty() && mesh.hierarchy.hasBounds && transforms.size() == 1 &&
+                transforms.front() == glm::mat4(1), "Invalid world-space batch");
+        require(transforms == repeat[i].instances && solid == repeat[i].solidIndices &&
+                mesh.indices == other.indices && mesh.vertices.size() == other.vertices.size() &&
+                mesh.parts.size() == other.parts.size(), "Non-deterministic scenery layout");
+        require((solid > 0) == (i == 0) && solid <= mesh.parts.front().indexCount && solid % 3 == 0,
+                "Invalid trunk collision prefix");
+        unsigned instances = 0, casters = 0;
+        std::vector<bool> attributes(mesh.vertices.size());
+        for (std::size_t j = 0; j < mesh.parts.size(); ++j) {
+            const auto& part = mesh.parts[j];
+            const auto& copy = other.parts[j];
+            require(part.materialIndex < mesh.materials.size() &&
+                    part.firstIndex == copy.firstIndex && part.indexCount == copy.indexCount &&
+                    part.materialIndex == copy.materialIndex && part.castsShadow == copy.castsShadow &&
+                    part.instances.first == copy.instances.first && part.instances.count == copy.instances.count,
+                    "Invalid or unstable draw parameters");
+            for (std::size_t lod = 0; lod <= part.lowerLods.size(); ++lod) {
+                const auto range = part.indexRange(lod);
+                require(range.indexCount && range.indexCount % 3 == 0 &&
+                        std::size_t(range.firstIndex) + range.indexCount <= mesh.indices.size(),
+                        "Invalid mesh draw range");
             }
+            const auto [first, count] = part.instances;
+            require(std::size_t(first) + count <= mesh.vertices.size(), "Invalid instance attribute range");
+            for (std::size_t k = first; k < std::size_t(first) + count; ++k) {
+                require(!attributes[k], "Overlapping instance ranges");
+                attributes[k] = true;
+                // The fourth GPU vec4 uses the integer skinning slot in the CPU vertex.
+                float lanes[20];
+                std::memcpy(lanes, &mesh.vertices[k], sizeof(lanes));
+                for (float value : lanes) require(std::isfinite(value), "Invalid instance lane");
+            }
+            instances += count;
+            casters += part.castsShadow;
+        }
+        if (i == 0) {
+            require(mesh.parts.size() == 2 && mesh.materials.size() == 2 && casters == 2 &&
+                    !mesh.parts[0].instances.count && mesh.parts[1].instances.count == 38264 &&
+                    mesh.parts[1].indexCount == 6, "Incorrect wood or instanced foliage batch");
+        } else {
+            const auto& expected = field[i - 1];
+            const auto& mat = mesh.materials.front();
+            const auto shader = std::string("field_") + expected.shader;
+            require(mesh.parts.size() == expected.parts && instances == expected.instances &&
+                    casters == expected.casters, "Incorrect field instances or shadow casters");
+            require(mat.shaderConfiguration.shader(ShaderStage::Vertex) == shader + ".vert" &&
+                    mat.shaderConfiguration.shader(ShaderStage::Fragment) == shader + ".frag" &&
+                    (mat.blendMode == MaterialData::BlendMode::AlphaBlend) == expected.transparent &&
+                    mat.depthWrite != expected.transparent, "Incorrect field shader or transparency");
+        }
+        for (const auto index : mesh.indices)
+            require(index < mesh.vertices.size() && !attributes[index], "Index references invalid or instance data");
+        for (std::size_t j = 0; j < mesh.vertices.size(); ++j) {
+            const auto& a = mesh.vertices[j];
+            const auto& b = other.vertices[j];
+            require(std::isfinite(glm::length(a.position)) && std::isfinite(glm::length(a.normal)) &&
+                    std::isfinite(glm::length(a.texCoord)) && std::isfinite(glm::length(a.color)) &&
+                    std::isfinite(glm::length(a.terrainMapping)) && std::isfinite(glm::length(a.boneWeights)),
+                    "Non-finite geometry or instance attribute");
+            require(a.position == b.position && a.normal == b.normal && a.texCoord == b.texCoord &&
+                    a.color == b.color && a.terrainMapping == b.terrainMapping &&
+                    a.boneIndices == b.boneIndices && a.boneWeights == b.boneWeights,
+                    "Seeded vertex or instance data changed");
         }
     }
-    const auto cell = [](const auto& v) {
-        return glm::vec2(v.terrainMapping) * float(grid);
-    };
-    const auto offset = [](const auto& v) {
-        return glm::vec2(v.terrainMapping.z, v.terrainMapping.w);
-    };
-    LeafCover cover;
-    const auto end = range.firstIndex + range.indexCount;
-    for (auto i = range.firstIndex; i < end; i += 3) {
-        const auto& a = mesh.vertices[mesh.indices[i]];
-        if (a.color.a <= 0) continue;
-        require(a.color.a > 0.8f, "Opaque foliage shell obscures cutouts");
-        require(i + 6 <= end, "Truncated leaf card");
-        const float radius = glm::length(offset(a));
-        const auto& bounds = mesh.hierarchy;
-        require(radius > 0 && glm::all(glm::greaterThanEqual(a.position - radius, bounds.boundsMinimum)) &&
-                glm::all(glm::lessThanEqual(a.position + radius, bounds.boundsMaximum)), "Leaf outside bounds");
-        for (unsigned j = 1; j < 6; ++j) {
-            const auto& v = mesh.vertices[mesh.indices[i + j]];
-            require(v.position == a.position && v.normal == a.normal && v.texCoord == a.texCoord &&
-                    v.color == a.color, "Leaf corners must share one anchor, normal, wind and shade");
-        }
-        const auto& b = mesh.vertices[mesh.indices[i + 1]];
-        const auto& c = mesh.vertices[mesh.indices[i + 2]];
-        const auto& d = mesh.vertices[mesh.indices[i + 5]];
-        require(offset(a) == -offset(c) && offset(b) == -offset(d) &&
-                std::abs(glm::dot(offset(a), offset(b))) < 1e-5f &&
-                std::abs(glm::length(offset(b)) - radius) < 1e-5f, "Distorted leaf card");
-        const auto origin = glm::round(cell(a));
-        require(origin.x >= 0 && origin.x < grid && origin.y >= 0 && origin.y < grid &&
-                glm::length(cell(a) - origin) < 1e-5f &&
-                glm::length(cell(b) - origin - glm::vec2(1,0)) < 1e-5f &&
-                glm::length(cell(c) - origin - glm::vec2(1,1)) < 1e-5f &&
-                glm::length(cell(d) - origin - glm::vec2(0,1)) < 1e-5f &&
-                mesh.indices[i + 3] == mesh.indices[i] && mesh.indices[i + 4] == mesh.indices[i + 2],
-                "Leaf triangles must cover one complete atlas cell");
-        const float coverage = float(covered[unsigned(origin.y)][unsigned(origin.x)]) / (side * side);
-        require(coverage > 0.15f && coverage < 0.75f, "Empty or solid leaf cutout");
-        cover.area += 2 * radius * radius * coverage;
-        ++cover.cards;
-        i += 3;
-    }
-    require(cover.cards > 0, "LOD dropped every leaf card");
-    return cover;
-}
 }
 
+void checkCollisions(TerrainMeshData& geometry, const std::vector<Meadow::Model>& models) {
+    const auto ground = geometry.indices.size();
+    Meadow::appendColliders(geometry, models);
+    require(geometry.indices.size() > ground && geometry.chunks.size() > 1,
+            "Scenery collision mesh missing");
+    PhysicsWorld physics;
+    physics.setTerrain(geometry);
+    for (const auto& tree : MeadowTrees::clearingTrees) {
+        const float x = static_cast<float>(tree.x), z = static_cast<float>(tree.z);
+        const auto hit = physics.raycastTerrain({x,10.3f,z + 1}, {0,0,-1}, 2);
+        require(hit && std::abs(hit->z - z) < 0.8f, "Missing clearing tree trunk collision");
+    }
+    // Heights where vertical rays cross the six original Near meshes at local x=z=0.
+    constexpr float tops[]{0.69209f, 1.30488f, 0.86001f, 1.51903f, 0.96696f, 0.55834f};
+    static_assert(std::size(tops) == std::size(MeadowTrees::rocks));
+    for (std::size_t i = 0; i < std::size(tops); ++i) {
+        const auto& rock = MeadowTrees::rocks[i];
+        const auto hit = physics.raycastTerrain({float(rock.x), 14, float(rock.z)}, {0,-1,0}, 5);
+        require(hit && std::abs(hit->y - 10 - tops[i]) < 0.01f, "Boulder collision differs from visible surface");
+    }
+    require(!physics.raycastTerrain({0.4f,11,18.15f}, {0,0,-1}, 21), "Blocked approach to clearing");
+}
+} // namespace
+
 int main(int argc, char** argv) try {
-    using namespace VulkCore;
     require(argc == 2, "Expected meadow recipe path");
     const auto recipe = Meadow::read(argv[1]);
     std::atomic<bool> cancelled{true};
     require(!TerrainScene::generateMeadow(recipe, &cancelled), "Cancellation ignored");
     const auto terrain = TerrainScene::generateMeadow(recipe);
-    require(terrain && terrain->isMeadow() && terrain->tileCount() == 16 && terrain->grassTileCount() == 16,
-            "Missing meadow or tiles");
-    for (glm::vec2 p : {glm::vec2(0,9.5f), glm::vec2(0,0), glm::vec2(7,-4)}) {
-        require(recipe.trailEdge(p) < 0 && terrain->grassAtWorld(p).value().height < 0.08f,
-                "Grass inside approach, clearing or side path");
-    }
-    require(terrain->grassAtWorld({6,0}).value().height > 0, "No grass alongside trail");
-    const auto elevation = [&](float x, float z) {
-        return terrain->renderedHeightAtWorld({x,z}).value();
-    };
-    require(elevation(35,-136) > 43 && elevation(0,-136) < 20,
-            "Missing high shelf or open valley");
-    require(elevation(37.5f,-127) - elevation(37.5f,-123) > 16,
-            "Waterfall no longer follows a steep cliff");
-    require(!terrain->renderedHeightAtWorld({200,0}), "Out-of-bounds height");
-    for (int i = -96; i <= 96; i += 96) {
-        for (int j = -180; j <= 180; j += 10) {
-            require(std::abs(elevation(i - 0.001f,j) - elevation(i + 0.001f,j)) < 0.04f, "X seam");
-            require(std::abs(elevation(j,i - 0.001f) - elevation(j,i + 0.001f)) < 0.04f, "Z seam");
-        }
-    }
-    checkGrassMovement(*terrain, recipe);
-    const auto models = recipe.populate(*terrain);
-    const auto repeat = recipe.populate(*terrain);
-    require(!models.empty() && models.size() == repeat.size(), "Missing scenery");
-    std::size_t count = 0;
-    unsigned treeTypes = 0;
-    bool foundRock = false;
-    for (std::size_t i = 0; i < models.size(); ++i) {
-        const auto& [mesh, instances, solidIndices] = models[i];
-        require(solidIndices <= mesh.indices.size() && solidIndices % 3 == 0, "Invalid collider range");
-        require(instances == repeat[i].instances && mesh.indices == repeat[i].mesh.indices,
-                "Identical seed must reproduce geometry and placement");
-        require(mesh.parts.size() == 1 && mesh.materials.size() == 1 && mesh.hierarchy.hasBounds,
-                "Invalid prototype");
-        for (auto index : mesh.indices) require(index < mesh.vertices.size(), "Invalid vertex index");
-        bool foliage = false, rock = false;
-        for (const auto& v : mesh.vertices) {
-            require(std::isfinite(glm::length(v.position)) && std::abs(glm::length(v.normal) - 1) < 0.001f,
-                    "Invalid position or normal");
-            rock |= v.color.a < 0;
-            if (v.color.a > 0.8f) {
-                foliage = true;
-                const auto uv = v.terrainMapping;
-                require(uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1, "Invalid leaf UV");
-            }
-        }
-        const auto& part = mesh.parts.front();
-        if (foliage) {
-            const auto& material = mesh.materials.front();
-            const auto& mask = material.embeddedTexture;
-            require(!mask.empty() && mask.data.size() == mask.width * mask.height * 4 &&
-                    material.alphaCutoff > 0 && material.alphaCutoff < 1, "Missing foliage cutout");
-            const auto center = (mask.width * (mask.height / 2) + mask.width / 2) * 4;
-            require(mask.data[3] == 0 && mask.data[center + 3] == 255, "Invalid leaf or branch shadow");
-            require(!mask.srgb && mask.data == repeat[i].mesh.materials.front().embeddedTexture.data,
-                    "Expected a deterministic linear leaf mask");
-            for (std::size_t p = 0; p < mask.data.size(); p += 4) {
-                require(mask.data[p] <= mask.data[p + 3], "Leaf colour bleeding into transparent texel");
-            }
-            if (solidIndices && !instances.empty()) {
-                ++treeTypes;
-                require(solidIndices < part.indexCount, "Tree collider includes its canopy");
-                for (unsigned j = 0; j < solidIndices; ++j) {
-                    require(mesh.vertices[mesh.indices[j]].color.a == 0, "Leaf in trunk collider");
-                }
-            }
-        }
-        if (rock) {
-            require(solidIndices == part.indexCount, "Rock collision must use only the full mesh");
-            foundRock = true;
-        }
-        LeafCover previous;
-        for (int lod = 0; lod < 3; ++lod) {
-            const auto range = part.indexRange(lod);
-            require(range.indexCount && range.indexCount % 3 == 0 &&
-                    range.firstIndex + range.indexCount <= mesh.indices.size(), "Invalid LOD");
-            if (foliage) {
-                const auto cover = checkLeafCards(mesh, range);
-                if (lod) {
-                    require(cover.cards < previous.cards &&
-                            cover.area / cover.cards > previous.area / previous.cards,
-                            "Reduced LOD should compensate with larger sprays");
-                    require(cover.area > previous.area * 0.47f && cover.area < previous.area * 1.35f,
-                            "Foliage coverage changed abruptly between LODs");
-                }
-                previous = cover;
-            }
-            if (lod && (foliage || rock)) {
-                require(range.indexCount < part.indexRange(lod - 1).indexCount, "LOD did not simplify");
-            }
-        }
-        for (const auto& transform : instances) {
-            const auto p = transform[3];
-            require(std::abs(terrain->renderedHeightAtWorld({p.x,p.z}).value() - p.y) < 0.001f,
-                    "Scenery root does not touch terrain");
-        }
-        count += instances.size();
-    }
-    require(treeTypes >= 6 && foundRock && count > 100, "Insufficient tree variety or scenery");
+    require(terrain != nullptr, "Meadow generation failed");
     auto geometry = terrain->buildMesh();
-    Meadow::appendColliders(geometry, models);
-    PhysicsWorld physics;
-    physics.setTerrain(geometry);
-    const auto tree = physics.raycastTerrain({-8.6f, 11.1f, -9}, {0,0,-1}, 3);
-    require(tree && tree->z > -11.0f, "Tree trunk not solid");
-    auto top = physics.raycastTerrain({-3.7f, 15, -6.2f}, {0,-1,0}, 8);
-    require(top && top->y > terrain->renderedHeightAtWorld({-3.7f,-6.2f}).value() + 0.4f,
-            "Missing boulder collision");
-    require(!physics.raycastTerrain({0,11,9.5f}, {0,0,-1}, 12.5f), "Blocked approach to clearing");
-    std::cout << "Meadow: " << count << " deterministic transforms, seams and LODs verified\n";
+    checkGround(recipe, *terrain, geometry);
+    checkGrass(*terrain);
+    const auto models = recipe.populate(*terrain);
+    checkModels(models, recipe.populate(*terrain));
+    checkCollisions(geometry, models);
+    std::cout << "Meadow terrain, grass, deterministic scenery and collisions passed\n";
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

@@ -207,6 +207,13 @@ struct MeshIndexRange {
     std::uint32_t indexCount = 0;
 };
 
+// Static instance attributes share storage and lifetime with scene vertices.
+// Both values are in Vertex records. Zero count denotes an ordinary mesh.
+struct MeshInstanceRange {
+    std::uint32_t first = 0;
+    std::uint32_t count = 0;
+};
+
 struct MeshPart {
     std::uint32_t firstIndex = 0;
     std::uint32_t indexCount = 0;
@@ -214,6 +221,8 @@ struct MeshPart {
     std::uint32_t nodeId = 0;
     std::optional<TerrainChunkBounds> terrainBounds = std::nullopt;
     std::array<MeshIndexRange, 2> lowerLods{};
+    MeshInstanceRange instances{};
+    bool castsShadow = true;
 
     MeshIndexRange indexRange(std::size_t lod) const {
         lod = std::min(lod, lowerLods.size());

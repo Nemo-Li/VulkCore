@@ -12,6 +12,15 @@ struct PlayerAudio::Mixer {
     struct Clip {
         ma_sound sound{};
         bool loaded = false;
+        bool load(ma_engine& engine, const std::filesystem::path& path, ma_uint32 flags) {
+            flags |= MA_SOUND_FLAG_NO_SPATIALIZATION;
+#ifdef _WIN32
+            loaded = ma_sound_init_from_file_w(&engine, path.c_str(), flags, nullptr, nullptr, &sound) == MA_SUCCESS;
+#else
+            loaded = ma_sound_init_from_file(&engine, path.c_str(), flags, nullptr, nullptr, &sound) == MA_SUCCESS;
+#endif
+            return loaded;
+        }
         ~Clip() { if (loaded) ma_sound_uninit(&sound); }
     };
     using Bank = std::vector<std::unique_ptr<Clip>>;
@@ -22,6 +31,7 @@ struct PlayerAudio::Mixer {
         ~Engine() { if (ready) ma_engine_uninit(&handle); }
     } engine;
     bool offline = false;
+    std::unique_ptr<Clip> music;
     std::minstd_rand random{197};
     Bank basic, q, w, e, r, qHit, eHit, rHit, sheath, joke, taunt, laugh;
     Bank basicVoice, qVoice, wVoice, eVoice, rVoice, jokeVoice, tauntVoice, laughVoice;
@@ -37,14 +47,7 @@ struct PlayerAudio::Mixer {
             for (int i = 0; i < std::max(1, count); ++i) {
                 const auto path = root / (std::string(stem) + (count ? "_" + std::to_string(i) : "") + ".ogg");
                 auto clip = std::make_unique<Clip>();
-                constexpr auto flags = MA_SOUND_FLAG_DECODE | MA_SOUND_FLAG_NO_SPATIALIZATION;
-#ifdef _WIN32
-                const auto result = ma_sound_init_from_file_w(&engine.handle, path.c_str(), flags, nullptr, nullptr, &clip->sound);
-#else
-                const auto result = ma_sound_init_from_file(&engine.handle, path.c_str(), flags, nullptr, nullptr, &clip->sound);
-#endif
-                if (result == MA_SUCCESS) {
-                    clip->loaded = true;
+                if (clip->load(engine.handle, path, MA_SOUND_FLAG_DECODE)) {
                     bank.push_back(std::move(clip));
                 } else {
                     std::cerr << "Cannot load player audio " << path << '\n';
@@ -141,11 +144,24 @@ PlayerAudio::PlayerAudio(const std::filesystem::path& directory, Output output) 
         return;
     }
     mixer->engine.ready = true;
-    mixer->load(directory);
+    if (!directory.empty()) mixer->load(directory);
     mixer_ = std::move(mixer);
 }
 
 PlayerAudio::~PlayerAudio() = default;
+
+bool PlayerAudio::playMusic(const std::filesystem::path& path) {
+    if (!mixer_) return false;
+    auto clip = std::make_unique<Mixer::Clip>();
+    // Offline rendering can run faster than the streaming thread can refill its buffers.
+    const auto flags = MA_SOUND_FLAG_LOOPING | (mixer_->offline ? 0 : MA_SOUND_FLAG_STREAM);
+    if (!clip->load(mixer_->engine.handle, path, flags)) return false;
+    ma_sound_set_volume(&clip->sound, 0.35f);
+    ma_sound_set_fade_in_milliseconds(&clip->sound, 0.0f, 1.0f, 700);
+    if (ma_sound_start(&clip->sound) != MA_SUCCESS) return false;
+    mixer_->music = std::move(clip);
+    return true;
+}
 
 void PlayerAudio::update(const Frame& frame) {
     if (mixer_) mixer_->update(frame);

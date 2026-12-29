@@ -362,6 +362,7 @@ private:
     PlayerController playerController_;
 #ifndef VULKCORE_OHOS
     std::unique_ptr<PlayerAudio> playerAudio_;
+    std::unique_ptr<PlayerAudio> sceneMusic_;
     bool basicAttackPressed_ = false;
 #endif
     bool playerClickToMove_ = false;

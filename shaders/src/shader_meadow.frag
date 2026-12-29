@@ -1,113 +1,41 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-#include "scene_fog.glsl"
-#include "sky_clouds.glsl"
+#include "meadow_air.glsl"
 #include "sun_shadow.glsl"
 
-layout(location = 0) in vec2 leafUv;
-layout(location = 1) in vec3 surface;
-layout(location = 2) in vec4 paint; // rock -1, opaque 0, leaf card 1
-layout(location = 3) in vec3 scenePos;
-layout(location = 4) in vec3 localPoint;
-layout(set = 0, binding = 1) uniform sampler2D spray;
 layout(location = 0) out vec4 outColor;
-
-// Project in two directions so a steep face never stretches into long streaks.
-float brush(vec3 p) {
-    return (mistNoise(p.xz + p.y * vec2(0.51,-0.23)) +
-            mistNoise(p.xy * vec2(-0.87,1.33) + p.z * 0.68)) * 0.5;
-}
-
-vec3 foliage(vec3 n, float facing, float vis, vec4 leaf, vec3 ambient, vec3 sun) {
-    vec3 ray = scenePos - ubo.cameraPosition.xyz;
-    float metres = length(ray) / max(ubo.cameraPosition.w, 1e-7);
-    vec2 pigment = leaf.rg / leaf.a - 0.5;
-    float broad = smoothstep(-0.36, 0.94, facing + 0.10 * n.y) * mix(0.27, 1.0, vis);
-    // Read the folded leaves most clearly on sunlit lobes. Suppress their
-    // contrast in shadow and at distance without flattening the crown itself.
-    float detail = (1.0 - 0.70 * smoothstep(13.0, 60.0, metres))
-                 * mix(0.36, 1.0, smoothstep(0.08, 0.73, broad));
-    float light = clamp(broad + pigment.r * detail * 0.91, 0.0, 1.0);
-    float gold = smoothstep(0.96, 1.45, paint.r / max(paint.g, 0.001));
-    vec3 shadow = mix(vec3(0.29,0.36,0.78), vec3(0.62,0.44,0.67), gold);
-    vec3 sky = mix(vec3(0.062,0.035,0.049), vec3(0.034,0.038,0.025), gold);
-    vec3 fill = ambient * (paint.rgb * shadow + sky) * (0.84 + 0.16 * smoothstep(-0.56,0.38,n.y));
-    vec3 base = vec3(0.42,0.41,0.37) * light;
-    float crest = smoothstep(0.42, 1.0, light) * (1.0 + pigment.g * detail * 0.54);
-    vec3 tips = mix(vec3(0.39,0.14,0.035), vec3(0.035,0.13,0.02), gold) * crest;
-    vec3 lit = fill + paint.rgb * sun * (base + tips);
-    // A little upwelling light from the pasture reveals the underside.
-    lit += (1.0 - light) * (1.0 - smoothstep(-0.68, 0.51, n.y)) * ambient * vec3(0.026,0.018,0.007);
-
-    // Backlight shines through the crown rim only when looking toward the sun.
-    vec3 view = normalize(ray);
-    float rim = 1.0 - abs(dot(n, view));
-    float transmission = pow(max(0.0, dot(view, normalize(ubo.sunLightDirection.xyz))), 3.0);
-    lit += paint.rgb * sun * vec3(0.61,0.46,0.20) * transmission * rim * rim * vis;
-    return lit * (1.0 + 0.47 * detail * pigment.r);
-}
-
-vec3 rock(vec3 n, float facing, float vis, vec3 ambient, vec3 sun) {
-    vec3 p = localPoint;
-    float grain = brush(p * 6.4);
-    float grit = brush(p * 36.0);
-    float strata = p.y + p.x * 0.11 - p.z * 0.085 + grain * 0.093 + grit * 0.024;
-    float veins = mistNoise(vec2(p.x * 3.3 + p.z * 3.9, strata * 18.0));
-    float cleft = 1.0 - smoothstep(0.14, 0.31, veins);
-    float chips = smoothstep(0.62, 0.76, veins);
-    float lichen = n.y + 0.68 * (grain - 0.5) + 0.48 * (grit - 0.5) + 0.12 * (veins - 0.5);
-    float moss = smoothstep(0.87, 0.99, lichen) * smoothstep(0.06, 0.51, p.y);
-    vec3 stone = paint.rgb * (0.52 + 0.51 * grain + 0.34 * grit + 0.34 * chips - 0.48 * cleft);
-    vec3 turf = mix(vec3(0.082,0.18,0.036), vec3(0.27,0.41,0.075), smoothstep(0.35,0.79,grain));
-    vec3 pigment = mix(stone, turf * (0.51 + 0.77 * grit + 0.20 * veins), moss);
-    float light = smoothstep(-0.08,0.42,facing + (veins - 0.5) * 0.43 + (grit - 0.5) * 0.21);
-    vec3 shadow = vec3(0.38, 0.53, 0.78) * ambient;
-    // Soften the shadow terminator on facets almost parallel to the light.
-    float direct = mix(0.3, vis, smoothstep(0.0,0.31,facing));
-    return pigment * (shadow + sun * direct * (0.36 * light + 0.20 * max(facing, 0.0)));
-}
+layout(location = 0) in vec3 world;
+layout(location = 1) in vec3 surface;
+layout(location = 2) in vec4 bark;
+layout(location = 3) in vec2 kindHeight;
+layout(location = 4) in vec3 lamp;
 
 void main() {
-    vec3 n = normalize(surface);
-    vec3 geometric = sunReceiverNormal(scenePos);
-    vec4 leaf = vec4(0.0);
-    vec2 dx = dFdx(leafUv), dy = dFdy(leafUv);
-    if (paint.a > 0.0) {
-        leaf = textureGrad(spray, leafUv, 0.63 * dx, 0.63 * dy);
-        if (leaf.a < 0.42) discard;
-    }
-    // Lift the receiver slightly on bevels where a shadow texel spans several
-    // rock facets. The offset is in metres, before scene normalisation.
-    vec3 receiver = scenePos;
-    if (paint.a < 0.0) {
-        receiver += n * (0.032 * ubo.cameraPosition.w);
-        geometric = n;
-    } else if (paint.a > 0.0) {
-        // localPoint stores the undeformed card centre in scene space.
-        // Bias along the light to avoid self-shadow from the facing quad.
-        geometric = normalize(ubo.sunLightDirection.xyz);
-        receiver = mix(localPoint, scenePos, 0.14) + geometric * (0.55 * ubo.cameraPosition.w);
-    }
-    float vis = sunVisibility(receiver, geometric) * skyCloudSunTransmission(scenePos);
-    float facing = dot(n, normalize(ubo.sunLightDirection.xyz));
-    vec3 ambient = ubo.ambientLight.rgb * ubo.ambientLight.w;
-    vec3 sun = ubo.sunLightColor.rgb * ubo.sunLightDirection.w;
-    vec3 lit;
-    if (paint.a > 0.0) {
-        lit = foliage(n, facing, vis, leaf, ambient, sun);
-    } else if (paint.a < 0.0) {
-        lit = rock(n, facing, vis, ambient, sun);
-    } else {
-        // Vertical grain and broken skylight on the supporting limbs. Keep
-        // short stems, petals and butterfly wings out of the bark treatment.
-        float trunk = smoothstep(0.68, 1.25, localPoint.y);
-        float bark = mistNoise(localPoint.xz * 14.0 + vec2(0.0, localPoint.y * 0.56));
-        float groove = mistNoise(localPoint.xz * 42.0 + vec2(localPoint.y * 2.1, bark));
-        float grain = 0.78 + 0.30 * bark + 0.15 * groove - 0.17 * smoothstep(0.68, 0.78, groove);
-        float ramp = smoothstep(-0.18, 0.76, facing + trunk * (bark - 0.5) * 0.24);
-        vec3 fill = ambient * mix(vec3(0.60,0.64,0.82), vec3(0.50,0.73,0.70), trunk);
-        float wrap = 0.086 * ramp * (1.0 - vis) * smoothstep(0.5, 0.86, bark);
-        lit = paint.rgb * mix(1.0, grain, trunk) * (fill + sun * (ramp * 0.53 * vis + wrap));
-    }
-    outColor = vec4(applySceneFog(lit, sceneFogAt(scenePos)), 1.0);
+    vec3 scenePos = (ubo.model * vec4(world,1.0)).xyz;
+    float visibility = sunVisibility(scenePos, normalize(surface));
+    float near = 1.0 - smoothstep(12.0, 40.0, distance(daylightWorldPosition(ubo.cameraPosition.xyz), world));
+    // Long strokes run up the wood, twisting a little. The pattern is read across the grain, so it closes round the trunk.
+    vec2 q = bark.xy + vec2(bark.z * 0.17, bark.z * -0.21) + 20.0; float high = kindHeight.y;
+    float broken = smoothstep(0.30, 0.70, noise2(vec2(bark.z * 1.1, (q.x + q.y) * 0.9)));
+    float ridge = mix(noise2(q * 1.25), noise2(q * 1.55 + 7.0), broken), fine = mix(noise2(q * 4.2 - bark.z * 0.7), noise2(q * 4.8 + 3.0 + bark.z * 0.5), broken);
+    vec3 up = normalize(surface);
+    float grey = step(0.5, kindHeight.x) * step(kindHeight.x, 1.5), pine = step(1.5, kindHeight.x) * step(kindHeight.x, 2.5), birch = step(2.5, kindHeight.x);
+    vec3 dark = vec3(0.1559, 0.1022, 0.0648) + grey * vec3(0.040, 0.058, 0.060) + pine * vec3(0.010, -0.026, -0.022) + birch * vec3(0.385, 0.405, 0.375);
+    vec3 pale = vec3(0.3419, 0.2384, 0.1470) + grey * vec3(0.070, 0.110, 0.125) + pine * vec3(0.060, -0.045, -0.040) + birch * vec3(0.450, 0.520, 0.530);
+    vec3 c = mix(dark, pale, smoothstep(0.22, 0.78, ridge + (fine - 0.5) * 0.34 * near));
+    c = mix(c, vec3(0.070, 0.050, 0.044), descending(0.36, 0.20, ridge) * 0.55 * near * (1.0 - birch));
+    // Birch peels in short dark dashes that lie across the trunk.
+    float dash = noise2(vec2((q.x - q.y) * 1.05, bark.z * 9.0)) * 0.74 + noise2(vec2((q.x + q.y) * 0.80, bark.z * 1.7 + 9.0)) * 0.40;
+    c = mix(c, vec3(0.075, 0.062, 0.058), birch * smoothstep(0.70, 0.78, dash) * mix(0.55, 0.92, near));
+    // Moss climbs a little way up from the roots, and lies along the tops of the limbs.
+    float moss = descending(0.62, 0.05, high + (ridge - 0.5) * 1.1) * 0.75 + smoothstep(0.45, 0.95, up.y) * 0.35 * step(1.0, high);
+    c = mix(c, vec3(0.150, 0.260, 0.045), clamp(moss, 0.0, 0.8) * (1.0 - birch * 0.6) * (0.55 + 0.45 * fine));
+    // Where a limb goes in among the leaves it takes their colour, so it melts into them.
+    c = mix(vec3(0.030, 0.120, 0.055), c, smoothstep(0.0, 0.55, bark.w));
+    float light = visibility * smoothstep(-0.08, 0.70, dot(up, uSun) + (ridge - 0.5) * 0.30 * near) * (0.35 + 0.65 * bark.w);
+    // Shade is not flat: the sky lights it from above and the grass from below.
+    float round1 = 0.80 + 0.34 * smoothstep(-0.7, 0.7, up.x * -0.5 + up.y * 0.6 + up.z * 0.3) + (ridge - 0.5) * 0.35;
+    c = sunlit(c, light) * mix(mix(vec3(2.05, 1.20, 0.84), vec3(1.55, 1.10, 0.92), birch) * round1, vec3(1.0), light) + c * lamp * 1.3;
+    c += vec3(0.020, 0.034, 0.006) * descending(1.8, 0.0, high) * (1.0 - light);
+    outColor = vec4(inHaze(c, world), 1.0);
 }
