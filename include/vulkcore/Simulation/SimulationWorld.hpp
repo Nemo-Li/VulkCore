@@ -64,6 +64,7 @@ struct PlayerIdle {
     struct Clip {
         std::uint32_t index;
         float duration;
+        PlayerGesture gesture = PlayerGesture::None;
     };
     std::optional<Clip> basic;
     std::vector<Clip> variants;
@@ -80,6 +81,8 @@ struct PlayerIdle {
 
 struct PlayerClips {
     PlayerIdle idle;
+    std::optional<std::uint32_t> basicAttack;
+    float basicAttackDuration = 0;
     std::optional<std::uint32_t> run;
     std::optional<std::uint32_t> dash;
     float dashDuration = 0;

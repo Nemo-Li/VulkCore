@@ -274,6 +274,10 @@ void Renderer::initializeEmptyScene() {
     inlineRoadPathCount_ = 0;
     waterResourcePath_.clear();
     playerController_.clear();
+#ifndef VULKCORE_OHOS
+    playerAudio_.reset();
+    basicAttackPressed_ = false;
+#endif
     playerClickToMove_ = false;
 #ifdef VULKCORE_DESKTOP_EDITOR
     playerAimClip_.reset();
@@ -768,6 +772,32 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) 
         dashTarget
     );
     if (playerController_.dashStarted()) playerMoveMarker_.reset();
+#ifndef VULKCORE_OHOS
+    if (playerAudio_) {
+        bool basicStarted = false;
+#ifdef VULKCORE_DESKTOP_EDITOR
+        // A click swings the sword. Dragging the same button still orbits the camera.
+        const bool available = canIssuePlayerMove() && viewportHovered && !terrainEditorActive() &&
+            !keyboardCaptured && !ImGui::IsAnyItemActive() && !ImGui::GetDragDropPayload() &&
+            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        if (!available || ImGui::IsMouseDragging(ImGuiMouseButton_Left)) basicAttackPressed_ = false;
+        if (available && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) basicAttackPressed_ = true;
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            basicStarted = basicAttackPressed_ &&
+                io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < io.MouseDragThreshold * io.MouseDragThreshold &&
+                playerController_.beginBasicAttack(session_.simulation_.playerClips.basicAttackDuration);
+            basicAttackPressed_ = false;
+            if (basicStarted) playerMoveMarker_.reset();
+        }
+#endif
+        const auto& idle = session_.simulation_.playerClips.idle;
+        const bool resting = !editor_.sceneEditMode_ && !effectCamera_ && !playerController_.moving() &&
+            !playerController_.attacking() && !playerController_.dashing() && playerController_.grounded() && idle.current;
+        playerAudio_->update({basicStarted, playerController_.triggeredSkill(),
+            playerController_.dashAnimationTimeSeconds(), playerController_.airStrikePhase(),
+            resting, idle.elapsed, resting ? idle.current->gesture : PlayerGesture::None});
+    }
+#endif
     updatePlayerSkillEffects();
     if (!terrainEditorActive()) updatePlayerCamera();
 }
@@ -1159,6 +1189,13 @@ void Renderer::appendImportedModel(
     });
     if (playerModel) {
         configurePlayerRunAnimation();
+#ifndef VULKCORE_OHOS
+        playerAudio_.reset();
+        if (path.filename() == "high_noon_yasuo.glb" && fixedFrameOutput_.empty()) {
+            playerAudio_ = std::make_unique<PlayerAudio>(
+                std::filesystem::path(VULKCORE_ASSET_DIR) / "audio/yasuo/high_noon");
+        }
+#endif
     }
     if (updateBounds) recalculateSceneBounds();
 }
@@ -2398,6 +2435,10 @@ bool Renderer::removeSceneNodeById(std::uint32_t nodeId, bool authored) {
     if (removingPlayer) {
         if (physicsWorld_) physicsWorld_->removePlayer();
         playerController_.clear();
+#ifndef VULKCORE_OHOS
+        playerAudio_.reset();
+        basicAttackPressed_ = false;
+#endif
         for (const auto& skill : playerSkillEffects_) {
             if (skill) stopRealtimeEffect(skill->nodeId);
         }

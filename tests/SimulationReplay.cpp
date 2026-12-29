@@ -400,6 +400,8 @@ void replayPlayerSetup() {
     const auto setup = preparePlayerAnimation(mesh, 1);
     check(setup.clips.run == 1 && setup.clips.dash == 3 && setup.clips.skills[0] == 4,
         "accessory-only wind clip displaced the full-body attack fallback");
+    check(setup.clips.skills[2] == setup.clips.dash && setup.skillDurations[2] == 0.5f,
+        "E must continue the lunge animation beyond the dash");
     auto& cast = mesh.skeletalAnimations.emplace_back();
     cast.name = "Spell1C";
     cast.durationTicks = 30;
@@ -414,8 +416,13 @@ void replayPlayerSetup() {
         ++player.animationCount;
     }
     const auto withCast = preparePlayerAnimation(mesh, 1);
+    check(withCast.clips.basicAttack == 4 && near(withCast.clips.basicAttackDuration, 0.5f),
+        "basic attack uses its own full-body clip");
     auto idle = withCast.clips.idle;
     check(idle.basic && idle.variants.size() == 2 && idle.gestures.size() == 4, "idle discovery");
+    check(idle.gestures[0].gesture == PlayerGesture::Joke && idle.gestures[1].gesture == PlayerGesture::Taunt &&
+        idle.gestures[2].gesture == PlayerGesture::Laugh && idle.gestures[3].gesture == PlayerGesture::Dance,
+        "idle gestures retain their audio identity");
     idle.update(true, 9.75f);
     check(idle.current && idle.current->index == 9 && near(idle.time, 1.75f), "basic idle loop");
     idle.update(true, 0.25f);

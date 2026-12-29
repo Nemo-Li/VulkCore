@@ -194,6 +194,7 @@ void PlayerController::clear() {
     dashing_ = dashStarted_ = false;
     dashAnimationTimeSeconds_ = 0.0f;
     skillWasDown_.fill(false);
+    basicAttackDuration_ = 0;
     activeSkill_ = PlayerSkill::None;
     triggeredSkill_ = PlayerSkill::None;
     aerialUltimate_ = false;
@@ -248,6 +249,7 @@ void PlayerController::reset(
     dashing_ = dashStarted_ = false;
     dashAnimationTimeSeconds_ = 0.0f;
     skillWasDown_.fill(false);
+    basicAttackDuration_ = 0;
     activeSkill_ = PlayerSkill::None;
     triggeredSkill_ = PlayerSkill::None;
     attackAnimationTimeSeconds_ = 0.0f;
@@ -297,6 +299,7 @@ bool PlayerController::teleport(
     moving_ = false;
     dashing_ = dashStarted_ = false;
     dashAnimationTimeSeconds_ = 0.0f;
+    basicAttackDuration_ = 0;
     activeSkill_ = PlayerSkill::None;
     triggeredSkill_ = PlayerSkill::None;
     attackAnimationTimeSeconds_ = 0.0f;
@@ -370,6 +373,16 @@ void PlayerController::configureSkillAnimation(PlayerSkill skill, float duration
     if (skill != PlayerSkill::None && std::isfinite(durationSeconds) && durationSeconds > 0.0f) {
         skillAnimationSeconds_[static_cast<std::size_t>(skill)] = durationSeconds;
     }
+}
+
+bool PlayerController::beginBasicAttack(float duration) {
+    if (!active_ || !grounded_ || attacking() || dashing_ || debugModeEnabled_ ||
+        !std::isfinite(duration) || duration <= 0) return false;
+    cancelMove();
+    moving_ = false;
+    basicAttackDuration_ = duration;
+    attackAnimationTimeSeconds_ = 0;
+    return true;
 }
 
 float PlayerController::airStrikePhase() const {
@@ -450,21 +463,29 @@ void PlayerController::update(
         dashAnimationTimeSeconds_ = 0.0f;
         dashStarted_ = dashing_ = true;
         facingYawRadians_ = std::atan2(direction.x, direction.y);
+        basicAttackDuration_ = 0;
         activeSkill_ = PlayerSkill::None;
         cancelMove();
     };
     if (triggeredSkill_ == PlayerSkill::E && dashTarget) {
         if (const auto direction = physics.startDashThrough(*dashTarget, kDashDurationSeconds)) {
             beginDash(*direction);
+            // Keep the attack clock in sync with the lunge through the last physics step.
+            activeSkill_ = PlayerSkill::E;
+            attackAnimationTimeSeconds_ = deltaSeconds;
         } else {
             triggeredSkill_ = PlayerSkill::None;
         }
     } else if (triggeredSkill_ != PlayerSkill::None) {
+        basicAttackDuration_ = 0;
         activeSkill_ = triggeredSkill_;
         attackAnimationTimeSeconds_ = 0.0f;
     } else if (attacking()) {
         attackAnimationTimeSeconds_ += deltaSeconds;
-        if (attackAnimationTimeSeconds_ >= skillAnimationSeconds_[static_cast<std::size_t>(activeSkill_)]) {
+        const float duration = basicAttacking() ? basicAttackDuration_
+            : skillAnimationSeconds_[static_cast<std::size_t>(activeSkill_)];
+        if (attackAnimationTimeSeconds_ >= duration) {
+            basicAttackDuration_ = 0;
             activeSkill_ = PlayerSkill::None;
         }
     }

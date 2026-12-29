@@ -955,8 +955,10 @@ std::optional<glm::vec2> PhysicsWorld::startDashThrough(std::uint32_t id, float 
     auto& target = impl_->characters.at(id);
     const auto offset = fromPhysX(target.target) - playerFootPosition();
     const auto direction = glm::vec2(offset.x, offset.z) / *distance;
-    // Leave room for both capsules and the target's patrol stride during the dash.
-    const float travel = std::max(4.0f, *distance + target.radius + impl_->playerRadius + 0.95f);
+    constexpr float minimumTravel = 5.0f;
+    constexpr float clearancePastTarget = 2.25f;
+    const float travel = std::max(minimumTravel,
+        *distance + target.radius + impl_->playerRadius + clearancePastTarget);
     if (!startPlayerDash(direction * (travel / duration), duration)) return {};
     setDashTargetFilter(*target.actor, true);
     impl_->passThrough = id;

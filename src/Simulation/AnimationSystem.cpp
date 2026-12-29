@@ -255,6 +255,7 @@ int playerSkillClipScore(const SkeletalAnimationClip& clip, PlayerSkill skill) {
         if (name == "attack3") return 900;
         break;
     case PlayerSkill::E:
+        if (name == "spell3" || name == "spell3model") return 1100;
         if (name == "attack4") return 1000;
         if (name == "attack3") return 900;
         break;
@@ -532,8 +533,12 @@ PlayerAnimationSetup preparePlayerAnimation(MeshData& mesh, float modelAutoScale
         const auto& clip = mesh.skeletalAnimations[animationStart + clipIndex];
         const std::string normalized = normalizedAnimationName(clip.name);
         const double rate = clip.ticksPerSecond > 0 ? clip.ticksPerSecond : 25.0;
-        const PlayerIdle::Clip idleClip{clipIndex, static_cast<float>(clip.durationTicks / rate)};
+        PlayerIdle::Clip idleClip{clipIndex, static_cast<float>(clip.durationTicks / rate)};
         if (idleClip.duration > 0) {
+            if (normalized == "attack1" || (!setup.clips.basicAttack && normalized == "attack2")) {
+                setup.clips.basicAttack = clipIndex;
+                setup.clips.basicAttackDuration = idleClip.duration;
+            }
             auto& idle = setup.clips.idle;
             if (normalized == "yasuoidle1anm" || normalized == "idle1" || normalized == "idle") {
                 idle.basic = idleClip;
@@ -541,6 +546,9 @@ PlayerAnimationSetup preparePlayerAnimation(MeshData& mesh, float modelAutoScale
                 idle.variants.push_back(idleClip);
             } else if (normalized == "joke" || normalized == "taunt" || normalized == "laugh" ||
                        normalized == "yasuoskin01danceloopanm") {
+                idleClip.gesture = normalized == "joke" ? PlayerGesture::Joke :
+                    normalized == "taunt" ? PlayerGesture::Taunt :
+                    normalized == "laugh" ? PlayerGesture::Laugh : PlayerGesture::Dance;
                 idle.gestures.push_back(idleClip);
             }
         }
@@ -914,7 +922,7 @@ std::vector<VertexRange> SimulationWorld::updateAnimations(SceneDocument& docume
             const bool hasRunClip = playerClips.run.has_value() &&
                 *playerClips.run < instance.animationCount;
             const bool attacking = player.attacking();
-            const auto skillClip = attacking
+            const auto skillClip = player.basicAttacking() ? playerClips.basicAttack : attacking
                 ? playerClips.skills[static_cast<std::size_t>(player.activeSkill())]
                 : std::nullopt;
             const bool hasSkillClip = skillClip && *skillClip < instance.animationCount;

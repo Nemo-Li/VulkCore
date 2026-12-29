@@ -97,7 +97,9 @@ public:
     void setAerialUltimate(bool enabled) { aerialUltimate_ = enabled; }
     bool airStriking() const { return aerialUltimate_ && activeSkill_ == PlayerSkill::R; }
     float airStrikePhase() const;
-    bool attacking() const { return activeSkill_ != PlayerSkill::None; }
+    bool beginBasicAttack(float duration);
+    bool basicAttacking() const { return basicAttackDuration_ > 0; }
+    bool attacking() const { return basicAttacking() || activeSkill_ != PlayerSkill::None; }
     PlayerSkill activeSkill() const { return activeSkill_; }
     PlayerSkill triggeredSkill() const { return triggeredSkill_; }
     float attackAnimationTimeSeconds() const { return attackAnimationTimeSeconds_; }
@@ -130,6 +132,7 @@ private:
     glm::vec2 dashDirection_{0.0f};
     float dashAnimationTimeSeconds_ = 0.0f;
     std::array<bool, kPlayerSkillCount> skillWasDown_{};
+    float basicAttackDuration_ = 0;
     PlayerSkill activeSkill_ = PlayerSkill::None;
     PlayerSkill triggeredSkill_ = PlayerSkill::None;
     bool lookWasDown_ = false;

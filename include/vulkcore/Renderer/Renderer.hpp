@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vulkcore/Runtime/FrameCoordinator.hpp"
+#include "vulkcore/Gameplay/PlayerAudio.hpp"
 #include "vulkcore/Render/RenderExtract.hpp"
 
 #include <array>
@@ -353,6 +354,10 @@ private:
     std::size_t inlineRoadPathCount_ = 0;
     std::filesystem::path waterResourcePath_;
     PlayerController playerController_;
+#ifndef VULKCORE_OHOS
+    std::unique_ptr<PlayerAudio> playerAudio_;
+    bool basicAttackPressed_ = false;
+#endif
     bool playerClickToMove_ = false;
     struct PlayerMoveMarker {
         glm::vec3 position;
