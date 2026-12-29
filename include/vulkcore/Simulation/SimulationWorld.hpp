@@ -4,6 +4,7 @@
 #include "vulkcore/Scene/SceneDocument.hpp"
 
 #include <functional>
+#include <random>
 
 namespace VulkCore {
 
@@ -59,7 +60,26 @@ struct VertexRange {
     std::size_t count;
 };
 
+struct PlayerIdle {
+    struct Clip {
+        std::uint32_t index;
+        float duration;
+    };
+    std::optional<Clip> basic;
+    std::vector<Clip> variants;
+    std::vector<Clip> gestures;
+
+    std::optional<Clip> current;
+    float elapsed = 0;
+    float time = 0;
+    bool gesture = false;
+    std::minstd_rand random{42}; // Reproducible simulation replays.
+
+    void update(bool resting, float deltaSeconds);
+};
+
 struct PlayerClips {
+    PlayerIdle idle;
     std::optional<std::uint32_t> run;
     std::optional<std::uint32_t> dash;
     float dashDuration = 0;

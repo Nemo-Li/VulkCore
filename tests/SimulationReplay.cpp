@@ -405,7 +405,31 @@ void replayPlayerSetup() {
     cast.durationTicks = 30;
     cast.ticksPerSecond = 30;
     ++player.animationCount;
+    for (const char* name : {"Yasuo_Idle1.anm", "Yasuo_Idle2.anm", "Yasuo_Skin01_Idle2.anm",
+                             "Joke", "Taunt", "Laugh", "Yasuo_Skin01_Dance_loop.anm", "Idle_Out"}) {
+        auto& clip = mesh.skeletalAnimations.emplace_back();
+        clip.name = name;
+        clip.durationTicks = 48;
+        clip.ticksPerSecond = 24;
+        ++player.animationCount;
+    }
     const auto withCast = preparePlayerAnimation(mesh, 1);
+    auto idle = withCast.clips.idle;
+    check(idle.basic && idle.variants.size() == 2 && idle.gestures.size() == 4, "idle discovery");
+    idle.update(true, 9.75f);
+    check(idle.current && idle.current->index == 9 && near(idle.time, 1.75f), "basic idle loop");
+    idle.update(true, 0.25f);
+    check(idle.current->index >= 10 && idle.current->index <= 11 && near(idle.time, 0), "idle at 10s");
+    idle.update(true, 19.75f);
+    check(!idle.gesture, "early gesture");
+    idle.update(true, 0.5f);
+    check(idle.current->index >= 12 && idle.current->index <= 15 && near(idle.time, 0.25f), "gesture at 30s");
+    idle.update(true, 1.75f);
+    check(!idle.gesture && near(idle.time, 0), "resume variant after gesture");
+    idle.update(false, 0);
+    check(!idle.current && idle.elapsed == 0, "interrupt idle");
+    idle.update(true, 0.1f);
+    check(idle.current->index == 9 && near(idle.time, 0.1f), "restart basic idle");
     check(withCast.clips.skills[0] == 8 && withCast.skillDurations[0] == 1.0f,
         "Q must play the full-body cast at its authored duration");
     check(setup.clips.skills[3] == 7 && setup.clips.aerialUltimate, "air strike clip priority");
