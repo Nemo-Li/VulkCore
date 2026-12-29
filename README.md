@@ -151,6 +151,17 @@ cmake --build build --parallel
 
 ### Anime Meadow 程序化草原
 
+在 Windows 上使用 Release 预设构建和运行。
+
+```powershell
+cmake --preset windows
+cmake --build --preset windows-release --target VulkCore vulkcore_meadow_smoke --parallel
+ctest --preset windows-release -R vulkcore_meadow_smoke
+.\build\windows\Release\vulkcore.exe --scene scenes/anime_meadow.scene --hide-ui
+```
+
+使用已配置的单配置构建目录时运行以下命令。
+
 ```bash
 cmake --build build --target VulkCore --parallel
 ./build/vulkcore --scene scenes/anime_meadow.scene --hide-ui
@@ -160,7 +171,18 @@ cmake --build build --target VulkCore --parallel
 
 [场景文件](scenes/anime_meadow.scene) 引用独立的 [草原配置](assets/anime_meadow/meadow.yml)。修改配置后重新加载场景。用 `seed` 改变植被和石块的形状与分布，`groves` 调整远处树丛数量，`hill_height` 和 `trail_width` 以米为单位，`opening_pitch_degrees` 控制跟随相机俯角。主要树木的位置固定，便于对照参数变化。
 
-地形目录存在 `MainField.tscb` 时沿用原加载流程。只有目录中没有该文件且包含 `meadow.yml` 才创建程序化草原。加载时生成 384 × 384 米的高度场、草地数据、植被网格和岩石。小路沿地形绘制，使用同一条曲线控制草高。运行时复用草地剔除和场景阴影，着色器驱动树叶和蝴蝶。生成器见 [Meadow.cpp](src/Terrain/Meadow.cpp)，场景测试见 [MeadowSmoke.cpp](tests/MeadowSmoke.cpp)。
+地形目录存在 `MainField.tscb` 时沿用原加载流程。只有目录中没有该文件且包含 `meadow.yml` 才创建程序化草原。加载时生成 384 × 384 米的高度场。主路、岔路和空地共享一套路缘计算，控制地表、草高和灌木分布。岩台和山坡使用同一份高度数据渲染和碰撞，瀑布由岩壁着色器绘制。
+
+六种树形共用程序生成的阔叶和针叶图集。树冠由分层叶簇构成，远处减少叶簇数量并放大保留的叶簇。运行时复用草地剔除和场景阴影，着色器驱动叶片、云影、飞鸟和蝴蝶。生成器见 [Meadow.cpp](src/Terrain/Meadow.cpp)，场景测试见 [MeadowSmoke.cpp](tests/MeadowSmoke.cpp)。
+
+在 Windows 上复测草原的 1080p 性能时，先关闭其他占用显卡的程序，再从仓库根目录运行以下命令。
+
+```powershell
+cmake --build --preset windows-release --target vulkcore_renderer_baseline
+.\build\windows\Release\vulkcore_renderer_baseline.exe scenes/anime_meadow.scene --1080p --stages
+```
+
+程序会检查帧缓冲区是否为 1920×1080，在隐藏窗口中连续测三轮开场画面。每轮预热 120 帧，再统计 600 帧的平均 FPS、P95 和 P99 帧耗时。以 90 FPS 为目标时，可查看 `FrameP99Ms` 是否低于 11.11 毫秒。该测试不包含载入和移动。
 
 ### 地形绘制
 

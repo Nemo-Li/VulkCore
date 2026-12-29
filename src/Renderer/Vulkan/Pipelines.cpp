@@ -116,7 +116,8 @@ void VulkanRenderer::discoverShaderBinaries() {
         }
         // Full-screen demo shaders use a different vertex interface and are
         // owned by the post-process pipeline, not by mesh materials.
-        if (shaderName.starts_with("sun_caster_") || shaderName == "shader_fullscreen.vert" ||
+        if (shaderName.starts_with("sun_caster_") || shaderName == "meadow_instanced.vert" ||
+            shaderName == "shader_fullscreen.vert" ||
             shaderName == "shader_postprocess.vert" ||
             shaderName == "shader_postprocess.frag" ||
             shaderName == "shader_hdr_composite.vert" ||
@@ -178,7 +179,7 @@ VkPipeline VulkanRenderer::createMaterialGraphicsPipeline(
     const ShaderConfiguration& configuration,
     const MaterialData& material,
     VkRenderPass pass,
-    VkCullModeFlags cullMode
+    VkCullModeFlags cullMode, bool meadowBatch
 ) {
     const bool hasTessellationControl =
         !configuration.shader(ShaderStage::TessellationControl).empty();
@@ -238,6 +239,7 @@ VkPipeline VulkanRenderer::createMaterialGraphicsPipeline(
         if (legacyTerrain && shaderName == "shader_terrain.frag" && !usesRoadMesh) {
             shaderName = "legacy/shader_terrain.frag";
         }
+        if (meadowBatch && stage == ShaderStage::Vertex) shaderName = "meadow_instanced.vert";
         stageInfo.module = shaderModule(shaderName);
         stageInfo.pName = "main";
         if (shaderName == kGrassVertexShader && usesRoadMesh) {
@@ -269,6 +271,12 @@ VkPipeline VulkanRenderer::createMaterialGraphicsPipeline(
     );
     vertexInputInfo.pVertexAttributeDescriptions = instancedGrass
         ? grassAttributes.data() : attributeDescriptions.data();
+    if (meadowBatch) {
+        vertexInputInfo.vertexBindingDescriptionCount = static_cast<uint32_t>(Vulkan::meadowBindings.size());
+        vertexInputInfo.pVertexBindingDescriptions = Vulkan::meadowBindings.data();
+        vertexInputInfo.vertexAttributeDescriptionCount = static_cast<uint32_t>(Vulkan::meadowAttributes.size());
+        vertexInputInfo.pVertexAttributeDescriptions = Vulkan::meadowAttributes.data();
+    }
 
     VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
     inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -384,7 +392,7 @@ VkPipeline VulkanRenderer::createMaterialGraphicsPipeline(
 }
 
 VkPipeline VulkanRenderer::graphicsPipelineForMaterial(
-    const MaterialData& material, bool hdr, VkCullModeFlags cullMode
+    const MaterialData& material, bool hdr, VkCullModeFlags cullMode, bool meadowBatch
 ) {
     const bool isDefaultState = material.blendMode == MaterialData::BlendMode::Opaque &&
         material.depthWrite && !material.depthLessEqual &&
@@ -393,19 +401,20 @@ VkPipeline VulkanRenderer::graphicsPipelineForMaterial(
         return graphicsPipeline_;
     }
 
-    const std::string key = graphicsPipelineKey(material.shaderConfiguration, material, hdr, cullMode);
+    auto key = graphicsPipelineKey(material.shaderConfiguration, material, hdr, cullMode);
+    if (meadowBatch) key += ";meadowBatch";
     if (const auto existing = nodeGraphicsPipelines_.find(key); existing != nodeGraphicsPipelines_.end()) {
         return existing->second;
     }
     const bool instancedGrass = material.shaderConfiguration.shader(ShaderStage::Vertex).starts_with("shader_grass");
     if (failedNodeGraphicsPipelineKeys_.contains(key)) {
-        return hdr || instancedGrass ? VK_NULL_HANDLE : graphicsPipeline_;
+        return hdr || instancedGrass || meadowBatch ? VK_NULL_HANDLE : graphicsPipeline_;
     }
 
     const VkRenderPass pass = hdr ? targets.hdrComposition_->geometryPass() : targets.renderPass_;
     try {
         const VkPipeline pipeline = createMaterialGraphicsPipeline(
-            material.shaderConfiguration, material, pass, cullMode
+            material.shaderConfiguration, material, pass, cullMode, meadowBatch
         );
         nodeGraphicsPipelines_.emplace(key, pipeline);
         return pipeline;
@@ -413,7 +422,7 @@ VkPipeline VulkanRenderer::graphicsPipelineForMaterial(
         failedNodeGraphicsPipelineKeys_.insert(key);
         std::cerr << "warning: material '" << material.name
                   << "' shader pipeline failed: " << error.what() << '\n';
-        if (instancedGrass) return VK_NULL_HANDLE;
+        if (instancedGrass || meadowBatch) return VK_NULL_HANDLE;
         if (!hdr) return graphicsPipeline_;
         const VkPipeline fallback = createMaterialGraphicsPipeline({}, material, pass, cullMode);
         nodeGraphicsPipelines_.emplace(key, fallback);
@@ -421,17 +430,18 @@ VkPipeline VulkanRenderer::graphicsPipelineForMaterial(
     }
 }
 
-VkPipeline VulkanRenderer::sunShadowPipelineForMaterial(const MaterialData& material) {
-    const std::string key = graphicsPipelineKey(material.shaderConfiguration, material, false, VK_CULL_MODE_NONE) +
+VkPipeline VulkanRenderer::sunShadowPipelineForMaterial(const MaterialData& material, bool meadowBatch) {
+    auto key = graphicsPipelineKey(material.shaderConfiguration, material, false, VK_CULL_MODE_NONE) +
         ";sunCaster;cutout=" + std::to_string(material.alphaCutoff >= 0.0f) +
         ";transparent=" + std::to_string(isTransparentMaterial(material));
+    if (meadowBatch) key += ";meadowBatch";
     if (const auto existing = nodeGraphicsPipelines_.find(key); existing != nodeGraphicsPipelines_.end()) {
         return existing->second;
     }
     if (failedNodeGraphicsPipelineKeys_.contains(key)) return VK_NULL_HANDLE;
     try {
         const VkPipeline pipeline = createMaterialGraphicsPipeline(material.shaderConfiguration, material,
-            targets.sunShadowRenderPass_, VK_CULL_MODE_NONE);
+            targets.sunShadowRenderPass_, VK_CULL_MODE_NONE, meadowBatch);
         nodeGraphicsPipelines_.emplace(key, pipeline);
         return pipeline;
     } catch (const std::exception& error) {

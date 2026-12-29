@@ -455,7 +455,7 @@ void Renderer::createVertexBuffer() {
 
 SceneLoadTask Renderer::createVertexBufferSteps() {
     for (std::size_t slot = 0; slot < kMaxFramesInFlight; ++slot) {
-        gpu_.uploadVertexSlot(slot, session_.document_.mesh.vertices);
+        gpu_.uploadVertexSlot(slot, session_.document_.mesh.vertices, terrainScene_ && terrainScene_->isMeadow());
         co_yield 0;
     }
     co_return true;
@@ -1586,6 +1586,7 @@ std::optional<glm::mat4> Renderer::buildCamera(UniformBufferObject& ubo) {
     );
     ubo.cameraPosition = glm::vec4(cameraPosition_, modelScale_);
     ubo.grassBladeWidthRange = glm::vec4(grassGrowth_.minimumBladeWidth, grassGrowth_.maximumBladeWidth, 0.0f, 0.0f);
+    ubo.terrainStyle.x = terrainScene_ && terrainScene_->isMeadow() ? 1.0f : 0.0f;
     if (skyboxEnabled_) {
         ubo.daylight = glm::vec4(1.0f, weatherTime, gpu_.uploads.skyCloudFields_ ? 1.0f : 0.0f, gpu_.uploads.skyboxTexture_ ? 1.0f : 0.0f);
     }

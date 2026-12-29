@@ -38,6 +38,15 @@ float meadowValueNoise(vec2 p) {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+// The generated field has no diffuse atlas. Paint the same patches across
+// the short turf, individual blades and the silhouettes on distant cards.
+vec3 meadowPasture(vec2 p) {
+    float wash = meadowValueNoise(p * 0.13 + vec2(7.2, 3.4));
+    float streak = meadowValueNoise(p * vec2(0.47, 0.84) + wash);
+    float warm = smoothstep(0.21, 0.79, wash * 0.60 + streak * 0.40);
+    return mix(vec3(0.131, 0.312, 0.061), vec3(0.341, 0.501, 0.105), warm);
+}
+
 // Low-frequency two-octave painterly meadow color patches (~26m and ~64m wavelengths)
 // shared across LOD0, LOD1, and ground canopy for seamless Ghibli hillside color variation.
 vec3 meadowMacroTint(vec2 worldXZ) {

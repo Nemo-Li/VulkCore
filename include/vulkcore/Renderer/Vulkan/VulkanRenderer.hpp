@@ -11,6 +11,7 @@
 #include "vulkcore/Renderer/Texture.hpp"
 #include "vulkcore/Renderer/VulkanContext.hpp"
 #include "vulkcore/Renderer/SceneEffects.hpp"
+#include "vulkcore/Renderer/ShadowReceiver.hpp"
 #include "vulkcore/Runtime/FrameCoordinator.hpp"
 #include "vulkcore/Render/FramePlan.hpp"
 
@@ -86,12 +87,14 @@ struct TargetSet {
     VkPipeline sunShadowParticlePipeline_ = VK_NULL_HANDLE;
     std::uint32_t sunShadowTileSize_ = 0;
     std::array<UniformBufferObject, kSunShadowCascadeCount> shadowViews{};
+    std::array<ShadowReceiver, kSunShadowCascadeCount> shadowReceivers{};
     bool sunShadowsActive_ = false;
 };
 
 struct MeshBuffers {
     std::vector<std::unique_ptr<Buffer>> vertices;
     std::unique_ptr<Buffer> indices;
+    std::unique_ptr<Buffer> residentVertices;
 };
 
 struct UploadCache {
@@ -132,6 +135,8 @@ struct UploadCache {
         std::uint64_t stagedRevision = 0;
         std::uint64_t uploadedRevision = 0;
         VkDeviceSize pendingUploadBytes = 0;
+        std::uint64_t predictedGeneration = 0;
+        std::size_t predictedCount = 0;
         std::uint32_t totalInstances = 0;
         std::array<GrassLodSpan, kGrassLodSlotCount> lodSpans{};
         bool lodSpansContiguous = false;
@@ -145,6 +150,10 @@ struct UploadCache {
     std::array<std::unique_ptr<Buffer>, kMaxFramesInFlight> playerAfterimageBuffers_;
     std::vector<std::unique_ptr<Buffer>> vertexBuffers_;
     std::unique_ptr<Buffer> indexBuffer_;
+    std::unique_ptr<Buffer> residentVertices;
+    bool verticesPatched = false;
+    std::array<std::unique_ptr<Buffer>, kMaxFramesInFlight> meadowTransforms;
+    std::vector<glm::mat4> instanceScratch;
     std::vector<std::unique_ptr<Buffer>> particleVertexBuffers_;
     std::vector<std::unique_ptr<Buffer>> boundingBoxVertexBuffers_;
     std::vector<std::unique_ptr<Texture>> materialTextures_;
@@ -216,7 +225,7 @@ public:
     void initialize(Window* window);
     void configureHdrComposition(const HdrSettings& settings, bool realtimePost);
     void collectRetiredMeshes();
-    void uploadVertexSlot(std::size_t slot, std::span<const Vertex> vertices);
+    void uploadVertexSlot(std::size_t slot, std::span<const Vertex> vertices, bool cacheStatic = false);
     void prepareReadback(bool diagnostics);
     FramePlan plan(const RenderPacket& packet, bool capture) const;
     PresentStatus submitFrame(const FrameTicket&, const RenderPacket&, const FramePlan&);
@@ -256,7 +265,7 @@ public:
     void createSunShadowResources();
     void destroySunShadowResources();
     VkDescriptorImageInfo sunShadowImageInfo(std::uint32_t frame) const;
-    VkPipeline sunShadowPipelineForMaterial(const MaterialData& material);
+    VkPipeline sunShadowPipelineForMaterial(const MaterialData& material, bool meadowBatch = false);
     void createSceneRenderTarget(SceneRenderTarget& target, VkExtent2D extent, bool sampleDepth);
     void destroySceneRenderTarget(SceneRenderTarget& target);
     void createDescriptorSetLayout();
@@ -274,10 +283,10 @@ public:
         const ShaderConfiguration& configuration,
         const MaterialData& material,
         VkRenderPass pass,
-        VkCullModeFlags cullMode
+        VkCullModeFlags cullMode, bool meadowBatch = false
     );
     VkPipeline graphicsPipelineForMaterial(
-        const MaterialData& material, bool hdr, VkCullModeFlags cullMode
+        const MaterialData& material, bool hdr, VkCullModeFlags cullMode, bool meadowBatch = false
     );
     VkPipeline computePipelineForMaterial(const MaterialData& material);
     std::string graphicsPipelineKey(

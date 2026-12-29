@@ -206,6 +206,7 @@ void GrassCoverage::setDetailTrees(std::vector<TerrainDetailTree> trees) {
 
 void GrassCoverage::invalidate() {
     anchor_.reset();
+    pending_.anchor.reset();
     for (auto& cache : cells_) cache.clear();
     instances_.clear();
     ranges_.clear();
@@ -224,15 +225,17 @@ void GrassCoverage::Cell::append(const GrassInstance& instance, float maxWidth) 
     instances.push_back(instance);
 }
 
-GrassCoverage::Cell GrassCoverage::buildCell(
-    const TerrainScene& terrain, GrassLod lod, CellCoordinate coordinate
+void GrassCoverage::appendCellRows(
+    const TerrainScene& terrain, GrassLod lod, CellCoordinate coordinate,
+    Cell& cell, int beginRow, int endRow
 ) const {
-    Cell cell;
-    cell.minimum = glm::vec3(std::numeric_limits<float>::max());
-    cell.maximum = glm::vec3(std::numeric_limits<float>::lowest());
+    if (!beginRow) {
+        cell.minimum = glm::vec3(std::numeric_limits<float>::max());
+        cell.maximum = glm::vec3(std::numeric_limits<float>::lowest());
+    }
     if (lod == GrassLod::TerrainDetail) {
         scatterTerrainDetails(terrain, coordinate, cell);
-        return cell;
+        return;
     }
     const auto& lodSettings = settings(lod);
     const int count = lodSettings.samplesPerSide;
@@ -263,7 +266,7 @@ GrassCoverage::Cell GrassCoverage::buildCell(
         cell.append(instance, bladeMesh ? GrassGrowthSettings::kMaxBladeWidth : widthOrSeed);
     };
 
-    for (int z = 0; z < count; ++z) {
+    for (int z = beginRow; z < endRow; ++z) {
         for (int x = 0; x < count; ++x) {
             const int gx = coordinate.first * count + x;
             const int gz = coordinate.second * count + z;
@@ -364,7 +367,6 @@ GrassCoverage::Cell GrassCoverage::buildCell(
             }
         }
     }
-    return cell;
 }
 
 void GrassCoverage::scatterTerrainDetails(
@@ -649,23 +651,79 @@ bool GrassCoverage::update(const TerrainScene& terrain, glm::vec2 center) {
     const glm::vec2 terrainMax(terrain.boundsMaximum().x, terrain.boundsMaximum().z);
     const glm::vec2 limit(kCrossCardSettings.fade.w + kAnchorPadding + kAnchorSize);
     center = glm::clamp(center, terrainMin - limit, terrainMax + limit);
-    const glm::ivec2 rounded(glm::floor(center / kAnchorSize));
+    glm::ivec2 rounded(glm::floor(center / kAnchorSize));
+    const glm::vec2 travel = center - lastCenter_;
+    lastCenter_ = center;
+    // Near-parallel travel along a grid line can oscillate across it at
+    // millimetre scale. Keep the current strip inside the existing overlap.
+    // The farthest possible camera corner is still within the original pad.
+    constexpr float overlap = 0.02f;
+    constexpr float reach = kAnchorSize * 0.5f + overlap;
+    static_assert(2 * reach * reach < kAnchorPadding * kAnchorPadding);
+    glm::vec2 direction = travel;
+    if (anchor_ && terrain.isMeadow()) {
+        const glm::ivec2 active(anchor_->first, anchor_->second);
+        for (int i = 0; i < 2; ++i) {
+            if (std::abs(travel[i]) > 0.02f * std::abs(travel[1 - i])) continue;
+            const float origin = (float(active[i]) + 0.5f) * kAnchorSize;
+            if (std::abs(center[i] - origin) <= reach) {
+                rounded[i] = active[i];
+                direction[i] = 0;
+            }
+        }
+    }
+    const bool preparing = anchor_ == CellCoordinate{rounded.x, rounded.y};
+    if (preparing) {
+        if (!terrain.isMeadow() || glm::dot(travel, travel) < 1e-8f) return false;
+        // Predict the next grid crossing along the current direction of travel.
+        const glm::vec2 within = center / kAnchorSize - glm::vec2(rounded);
+        const auto crossing = [](float position, float velocity) {
+            if (velocity == 0) return std::numeric_limits<float>::infinity();
+            return ((velocity > 0 ? 1.f : 0.f) - position) / velocity;
+        };
+        const int axis = crossing(within.x, direction.x) < crossing(within.y, direction.y) ? 0 : 1;
+        rounded[axis] += travel[axis] > 0 ? 1 : -1;
+    }
     const CellCoordinate anchor{rounded.x, rounded.y};
-    if (anchor_ == anchor) return false;
-
-    const glm::vec2 origin = (glm::vec2(rounded) + 0.5f) * kAnchorSize;
-    ++generation_;
-    instances_.clear();
-    ranges_.clear();
     if (terrain.grassTileCount() == 0) {
+        if (preparing) return false;
+        instances_.clear();
+        ranges_.clear();
+        pending_.anchor.reset();
         for (auto& cache : cells_) cache.clear();
         anchor_ = anchor;
         return true;
     }
-
+    if (preparing && pending_.anchor == anchor && pending_.ready) return false;
+    if (pending_.anchor != anchor) {
+        ++generation_;
+        pending_.nextCell = 0;
+        pending_.nextRow = 0;
+        pending_.partial = {};
+        pending_.ready = false;
+        pending_.anchor.reset();
+        if (preparing) {
+            pending_.anchor = anchor;
+            pending_.instances.clear();
+            pending_.ranges.clear();
+            if (pending_.instances.capacity() < instances_.size())
+                pending_.instances.reserve(instances_.size() + instances_.size() / 4);
+        } else {
+            instances_.clear();
+            ranges_.clear();
+        }
+    }
+    auto& instances = pending_.anchor ? pending_.instances : instances_;
+    auto& ranges = pending_.anchor ? pending_.ranges : ranges_;
+    const auto initialSize = instances.size();
+    const glm::vec2 origin = (glm::vec2(rounded) + 0.5f) * kAnchorSize;
+    std::size_t cursor = 0;
+    bool generated = false;
     for (std::size_t layer = 0; layer < cells_.size(); ++layer) {
         const auto lod = kGrassLods[layer];
-        if (!kGrassCrossCardsEnabled && lod == GrassLod::CrossCard) continue;
+        if constexpr (!kGrassCrossCardsEnabled) {
+            if (lod == GrassLod::CrossCard) continue;
+        }
         if (lod == GrassLod::TerrainDetail) {
             if (!terrainDetails_ || terrainDetails_->empty()) continue;
         } else if (!isGrassVegetation(lod) && terrainDetails_) {
@@ -681,25 +739,57 @@ bool GrassCoverage::update(const TerrainScene& terrain, glm::vec2 center) {
             for (int x = first.x; x <= last.x; ++x) {
                 const glm::vec2 minimum = glm::vec2(x, z) * span;
                 if (!intersectsDisk(origin, minimum, minimum + span, far)) continue;
+                if (cursor++ < pending_.nextCell) continue;
+                // Spread new root generation and copying cached cells across
+                // frames. Never defer visible work on a turn or teleport.
+                if (preparing && (generated || instances.size() - initialSize >= 32768)) {
+                    pending_.nextCell = cursor - 1;
+                    return false;
+                }
                 const CellCoordinate coordinate{x, z};
                 auto it = cache.find(coordinate);
                 if (it == cache.end()) {
-                    it = cache.emplace(coordinate, buildCell(terrain, lod, coordinate)).first;
+                    const int rows = lodSettings.samplesPerSide;
+                    const int end = preparing && lod == GrassLod::NearMesh
+                        ? std::min(rows, pending_.nextRow + 5) : rows;
+                    appendCellRows(terrain, lod, coordinate, pending_.partial, pending_.nextRow, end);
+                    if (end < rows) {
+                        pending_.nextCell = cursor - 1;
+                        pending_.nextRow = end;
+                        return false;
+                    }
+                    it = cache.emplace(coordinate, std::move(pending_.partial)).first;
+                    pending_.partial = {};
+                    pending_.nextRow = 0;
+                    generated = true;
                 }
                 auto& cell = it->second;
                 cell.lastUse = generation_;
                 if (cell.instances.empty()) continue;
-                ranges_.push_back({
-                    lod, static_cast<std::uint32_t>(instances_.size()),
+                ranges.push_back({
+                    lod, static_cast<std::uint32_t>(instances.size()),
                     static_cast<std::uint32_t>(cell.instances.size()), cell.minimum, cell.maximum
                 });
-                instances_.insert(instances_.end(), cell.instances.begin(), cell.instances.end());
+                instances.insert(instances.end(), cell.instances.begin(), cell.instances.end());
             }
         }
+    }
+    if (preparing) {
+        pending_.nextCell = cursor;
+        pending_.ready = true;
+        return false;
+    }
+    if (pending_.anchor) {
+        instances_.swap(pending_.instances);
+        ranges_.swap(pending_.ranges);
+        pending_.anchor.reset();
+    }
+    for (auto& cache : cells_) {
         std::erase_if(cache, [this](const auto& item) {
             return item.second.lastUse != generation_;
         });
     }
+    activeGeneration_ = generation_;
     anchor_ = anchor;
     return true;
 }

@@ -30,9 +30,87 @@ Meadow Meadow::read(const std::filesystem::path& file) {
 
 float Meadow::trailOffset(vec2 p) const {
     float z = -p.y;
-    return p.x - (3.8f * std::sin(z * 0.151f) - 1.45f * std::sin(z * 0.286f)
-                  + 4.4f * std::sin(z * 0.078f) * glm::smoothstep(14.0f, 42.0f, std::abs(z)));
+    const float bends = 2.55f * std::sin(z * 0.146f) - 1.18f * std::sin(z * 0.312f)
+        + 3.5f * std::sin(z * 0.078f) * glm::smoothstep(19.0f, 46.0f, std::abs(z));
+    return p.x - glm::mix(0.24f * std::sin(z * 0.42f), bends, glm::smoothstep(5.0f, 17.0f, std::abs(z)));
 }
+
+float Meadow::trailEdge(vec2 p) const {
+    // The approach widens into a meeting of paths. Sample the same boundary for
+    // the terrain mesh, grass map and scenery; the shader adds sub-grid wear.
+    const float approach = 1 - glm::smoothstep(5.0f, 15.0f, std::abs(p.y - 6.0f));
+    const float halfWidth = trailWidth * (0.50f + 0.40f * approach + 0.055f * std::sin(0.47f * p.y));
+    float edge = std::abs(trailOffset(p)) - halfWidth;
+    const float clearing = glm::length(vec2(0.60f * p.x, p.y + 2.05f - 0.09f * p.x)) - 3.55f;
+    const float crossPath = std::abs(p.y + 1.6f + 2.6f * std::sin(0.22f * p.x))
+        - trailWidth * 0.46f + std::max(0.0f, std::abs(p.x + 3) - 16);
+    edge = std::min({edge, clearing, crossPath});
+    return edge + 0.22f * std::sin(p.y * 1.08f + 0.73f * p.x) + 0.17f * std::sin(p.x * 1.7f - p.y * 0.47f);
+}
+
+namespace {
+// A bluff is an outcrop in the heightfield, so the top, its tree roots and
+// the wall share the rendered grid and collision surface. Shear turns the
+// bedding planes independently on adjacent blocks.
+struct Bluff {
+    vec2 center, halfSize;
+    float top, shear;
+};
+
+constexpr Bluff bluffs[] = {
+    // North: a detached pillar, the two faces flanking the waterfall, and
+    // lower shoulders coming forward to meet the foothills.
+    {{  19,-123}, {3.6f, 6}, 38,  0.12f},
+    {{  35,-136}, { 9, 11}, 46,  0.13f},
+    {{  43,-133}, { 7, 10}, 43, -0.32f},
+    {{  50,-130}, { 7,  9}, 40, -0.18f},
+    {{  56,-123}, { 8,  7}, 34,  0.35f},
+    {{  28,-117}, { 5,  4}, 22, -0.20f},
+    // Across the saddle and under the western clouds.
+    {{ -12,-170}, { 9,  7}, 25, -0.07f},
+    {{ -24,-161}, { 7,  9}, 23,  0.28f},
+    {{-121,-127}, {15, 11}, 47,  0.27f},
+    {{-103,-132}, {11,  9}, 41,  0.38f},
+    {{ -91,-126}, { 7,  5}, 33, -0.26f},
+    {{-133,-114}, { 8,  8}, 35,  0.10f},
+    // Break the skyline around the other sides of the valley, leaving
+    // passes between groups instead of an unbroken circular wall.
+    {{-137, -21}, { 8, 13}, 42, -0.18f},
+    {{-130,  -8}, { 7,  8}, 34,  0.29f},
+    {{-125,  63}, {13, 17}, 40,  0.21f},
+    {{-114,  81}, { 8, 11}, 36, -0.16f},
+    {{ -55, 143}, { 9, 12}, 34,  0.09f},
+    {{ -38, 149}, {12,  9}, 44, -0.26f},
+    {{  29, 129}, {13, 10}, 39,  0.28f},
+    {{  38, 117}, { 6,  8}, 33, -0.12f},
+    {{ 129,  48}, {11, 17}, 43, -0.39f},
+    {{ 138,  30}, { 8, 12}, 38, -0.04f},
+    {{ 137,   7}, { 6,  6}, 31,  0.19f},
+    {{ 127, -49}, {10, 13}, 36, -0.27f},
+    {{ 135, -64}, {14, 12}, 43,  0.13f},
+    {{ 114,-119}, {13, 11}, 35,  0.30f},
+};
+
+float outcropHeight(vec2 p, float ground) {
+    float h = ground;
+    for (const auto& block : bluffs) {
+        const vec2 d = p - block.center;
+        if (std::abs(d.x) > 22 || std::abs(d.y) > 22) continue;
+        const vec2 side = glm::abs(d + vec2(d.y, -d.x) * block.shear) - block.halfSize;
+        // Bevel the corners and chip the front into broad flutes. Keep the
+        // actual wall several samples thick, even on a diagonal grid edge.
+        const float bevel = 0.54f * std::min(block.halfSize.x, block.halfSize.y);
+        float rim = std::max({side.x, side.y, (side.x + side.y + bevel) * 0.7071f});
+        if (rim > 3) continue;
+        rim += 0.62f * std::sin(p.x * 0.53f + p.y * 0.39f)
+             + 0.37f * std::sin(p.x * 0.87f - p.y * 0.76f);
+        const float cap = block.top - 0.09f * rim
+            + 0.57f * std::sin(p.x * 0.45f + p.y * 0.21f) + 0.18f * std::sin(p.y + p.x);
+        h = std::max(h, glm::mix(cap, ground, glm::smoothstep(-1.75f, 1.95f, rim)));
+    }
+    return h;
+}
+} // namespace
 
 float Meadow::height(vec2 p) const {
     const float r = glm::length(p);
@@ -49,36 +127,39 @@ float Meadow::height(vec2 p) const {
     const auto crest = [](float offset, float width) {
         return 1.0f - glm::smoothstep(0.0f, width, std::abs(offset));
     };
-    const float shoulder = crest(r - 57 - 9 * std::sin(4*a), 25) *
-        (0.31f + 0.14f * std::sin(9*a - 1) + 0.086f * std::sin(15*a));
-    const float ridge = crest(r - 92 + 12 * std::sin(5*a), 38) *
-        (8 + 3 * std::sin(7*a - 1.9f) + 2 * std::cos(14*a + 0.8f));
-    const float horizon = glm::smoothstep(122.0f, 179.0f, r) *
-        (24 + 6 * std::sin(6*a - 1) + 3 * std::cos(18*a) + 1.2f * std::cos(32*a)
+    const float shoulder = crest(r - 58 - 10 * std::sin(4*a), 25) *
+        (0.25f + 0.12f * std::sin(9*a - 1) + 0.086f * std::sin(15*a)) * (0.25f + 0.75f * valley);
+    // A low spur running across the valley overlaps the next ridge. Keeping
+    // the two summits apart avoids a single steep, grassless cone.
+    const float spur = crest(p.y + 55 - 0.24f * p.x, 21) * crest(p.x - 14 + 0.19f * (p.y + 55), 15);
+    const float foothills = floor + hillHeight * (shoulder + 0.41f * spur)
+        + hills * (1 - glm::smoothstep(43.0f, 89.0f, r));
+    if (r < 48) return foothills;
+
+    // Each range dips at a slightly different point along the trail. A low
+    // saddle keeps the blue rear range visible between the nearer green hills.
+    const float gap = glm::smoothstep(0.03f, 0.31f, std::abs(a + 0.035f));
+    const float ridge = crest(r - 96 + 6 * std::sin(5*a) + 1.7f * std::sin(14*a), 30) *
+        (6 + 1.9f * std::sin(6*a - 1.9f) + 1.1f * std::cos(10*a + 0.8f) + 0.30f * std::sin(27*a));
+    const float divide = crest(r - 136 - 9 * std::sin(8*a) + 4 * std::cos(15*a), 39) *
+        (13 + 5 * std::sin(4*a + 0.8f) + 3 * std::sin(11*a) + 0.91f * std::cos(43*a));
+    const float horizon = glm::smoothstep(139.0f, 184.0f, r) *
+        (25 + 6 * std::sin(6*a - 1) + 3 * std::cos(18*a) + 1.2f * std::cos(32*a)
               + 0.53f * std::sin(78*a) + 0.33f * std::sin(165*a));
-    // A group of overlapping sandstone shelves. Quantised ledge heights
-    // and a warped lip give the skyline broken, flat-topped silhouettes.
-    const float lip = r + 5 * std::sin(24*a) + 1.7f * std::sin(53*a) + 0.62f * std::sin(167*a);
-    const float shelf = 0.47f + 0.31f * std::cos(5*a - 1.17f) + 0.19f * std::sin(13*a - 1.39f);
-    const float lower = glm::smoothstep(108.0f, 114.0f, lip) * glm::smoothstep(0.50f, 0.53f, shelf);
-    const float flank = lip + 3 * std::sin(37*a) + 0.62f * std::sin(79*a + r * 0.76f);
-    const float upper = 0.58f * glm::smoothstep(114.0f, 118.0f, flank)
-        + 0.42f * glm::smoothstep(118.0f, 121.0f, flank + 1.6f * std::sin(59*a));
-    const float steps = 14 * glm::smoothstep(0.58f, 0.598f, shelf)
-        + 8 * glm::smoothstep(0.72f, 0.75f, shelf) + 5 * glm::smoothstep(0.84f, 0.86f, shelf);
-    const float crag = (lower * 9 + upper * (steps + 1.3f * std::sin(34*a) + 0.6f * std::sin(93*a)))
-        * (1 - glm::smoothstep(140.0f, 160.0f, r));
-    return floor + hillHeight * shoulder + hills * (1 - glm::smoothstep(57.0f, 103.0f, r))
-        + ridge + std::max(crag, horizon);
+    const float ground = foothills + ridge * (0.38f + 0.62f * gap)
+        + std::max(divide, horizon) * (0.24f + 0.76f * gap);
+    return r > 100 && r < 202 ? outcropHeight(p, ground) : ground;
 }
 
 glm::u8vec4 Meadow::grass(vec2 p) const {
     const float warmth = 0.5f + 0.25f * std::sin(0.28f * p.x + p.y * 0.33f)
         + 0.25f * std::cos(0.51f * p.y - 0.21f * p.x);
-    const float d = std::abs(trailOffset(p)) - trailWidth * 0.5f;
-    const float density = glm::mix(glm::smoothstep(-0.1f, 1.25f, d), 1.0f,
+    const float d = trailEdge(p);
+    const float density = glm::mix(glm::smoothstep(-0.12f, 1.15f, d), 1.0f,
                                    glm::smoothstep(52.0f, 88.0f, std::abs(p.y)));
-    return glm::u8vec4((131 + warmth * 60) * density, 17 + warmth * 17, 52 + warmth * 9, 9 + 6 * (1 - warmth));
+    const float patch = 0.5f + 0.25f * std::sin(p.x * 0.7f + p.y * 0.43f)
+        + 0.25f * std::cos(0.18f * p.y - 0.34f * p.x);
+    return glm::u8vec4((82 + patch * 78 + warmth * 18) * density, 26 + warmth * 11, 57, 14 + 5 * (1 - warmth));
 }
 
 std::vector<std::uint8_t> Meadow::bladeMask() const {
@@ -120,6 +201,9 @@ constexpr float tau = 6.2831853f;
 constexpr vec3 up{0, 1, 0};
 vec3 radial(float angle) { return {std::cos(angle), 0, std::sin(angle)}; }
 
+// Keep existing prototype IDs stable: each one also selects a random stream.
+enum Kind { Oak, Lime, Gold, Birch, Shrub, Stone, Slate, White, Coral, Blue, Butterfly, Swept, Pine, Swallow, Count };
+
 // Fixed conversion keeps the random stream identical across C++ standard libraries.
 struct Dice {
     std::mt19937 bits;
@@ -128,39 +212,65 @@ struct Dice {
     }
 };
 
-// Keep air between the blades. Red stores premultiplied pigment so filtered
-// edges retain their colour. The centre is opaque for branches in the shadow pass.
+// A spray is a cluster of folded leaves on small twigs. Use a grid with an
+// odd side count so (0.5, 0.5) lies on a leaf for the opaque branch caster.
+constexpr int sprayGrid = 3;
 EmbeddedTextureData leafSpray() {
-    constexpr int size = 256, count = 72;
+    constexpr int cell = 160, size = cell * sprayGrid;
     EmbeddedTextureData image{{}, size, size, false, false};
     image.data.resize(size * size * 4);
     Dice rng{std::mt19937{4281}};
-    for (int i = 0; i < count; ++i) {
-        const float a = i * 2.399963f;
-        const vec2 radialDir{std::cos(a), std::sin(a)};
-        const float reach = 0.356f + 0.036f * std::sin(3*a) + 0.022f * std::cos(5*a);
-        const vec2 center = radialDir * (reach * std::pow(float(i) / count, 0.62f));
-        const float turn = a + rng(-1.45f, 1.45f);
-        const vec2 axis{std::cos(turn), std::sin(turn)};
-        const float halfLength = rng(0.042f, 0.082f);
-        const float halfWidth = halfLength * rng(0.45f, 0.63f);
-        const float curl = rng(-0.27f, 0.27f);
-        const float tint = rng(0.51f, 0.83f);
-        const auto lo = glm::max(glm::ivec2(0), glm::ivec2((center + 0.5f - halfLength) * float(size)));
-        const auto hi = glm::min(glm::ivec2(size - 1), glm::ivec2((center + 0.5f + halfLength) * float(size)));
-        for (int y = lo.y; y <= hi.y; ++y) {
-            for (int x = lo.x; x <= hi.x; ++x) {
-                const vec2 d = (vec2(x, y) + 0.5f) / float(size) - 0.5f - center;
-                const float u = glm::dot(d, axis) / halfLength;
-                const float v = glm::dot(d, vec2(-axis.y, axis.x)) / halfWidth - curl * u*u;
-                const float outline = (1 - u*u) * (1 - 0.23f*u);
-                if (std::abs(v) > outline) continue;
-                const float fold = v > 0 ? 0.034f : -0.034f;
-                const float vein = 0.07f * (1 - glm::smoothstep(0.0f, 0.13f, std::abs(v)));
-                auto* pixel = &image.data[(y * size + x) * 4];
-                pixel[0] = static_cast<std::uint8_t>(255 * (tint + 0.06f * u + fold + vein));
-                pixel[3] = 255;
+    const auto direction = [](float a) { return vec2(std::cos(a), std::sin(a)); };
+    for (int tile = 0; tile < sprayGrid * sprayGrid; ++tile) {
+        const glm::ivec2 origin = glm::ivec2(tile % sprayGrid, tile / sprayGrid) * cell;
+        const bool needles = tile >= sprayGrid * (sprayGrid - 1);
+        // Store luminance and warmth premultiplied for the filtered cutout edges.
+        const auto leaf = [&](vec2 center, float turn, float length, float tone) {
+            const vec2 axis = direction(turn);
+            const float halfWidth = length * (needles ? rng(0.13f, 0.24f) : rng(0.42f, 0.65f));
+            const float curl = rng(-0.26f, 0.26f);
+            const auto warmth = static_cast<std::uint8_t>(rng(0, 255));
+            const auto lo = glm::max(glm::ivec2(0), glm::ivec2((center + 0.5f - length) * float(cell)));
+            const auto hi = glm::min(glm::ivec2(cell - 1), glm::ivec2((center + 0.5f + length) * float(cell)));
+            for (int y = lo.y; y <= hi.y; ++y) {
+                for (int x = lo.x; x <= hi.x; ++x) {
+                    const vec2 d = (vec2(x, y) + 0.5f) / float(cell) - 0.5f - center;
+                    const float u = glm::dot(d, axis) / length;
+                    const float v = glm::dot(d, vec2(-axis.y, axis.x)) / halfWidth - curl * u*u;
+                    if (std::abs(v) > (1 - u*u) * (1 - 0.26f*u)) continue;
+                    const float fold = v > 0 ? 0.062f : -0.062f;
+                    auto* pixel = &image.data[((y + origin.y) * size + x + origin.x) * 4];
+                    pixel[0] = static_cast<std::uint8_t>(255 * (tone + 0.048f * u + fold));
+                    pixel[1] = warmth;
+                    pixel[3] = 255;
+                }
             }
+        };
+        const float hang = rng(0, tau);
+        // Pairs at the rim give the silhouette projecting tips and sky gaps.
+        for (int i = 0; i < 19; ++i) {
+            const float a = tau * (i + rng(-0.27f, 0.27f)) / 19;
+            const vec2 axis = direction(a);
+            const float reach = rng(0.327f, 0.414f);
+            leaf(axis * reach, a, needles ? 0.068f : 0.055f, rng(0.50f, 0.72f));
+            for (int j = 1; j <= 6; ++j) {
+                const float turn = a + (j % 2 ? 1 : -1) * rng(0.53f, 1.12f);
+                const vec2 anchor = axis * (reach - 0.029f - 0.023f*j);
+                const float length = needles ? rng(0.043f, 0.059f) : rng(0.033f, 0.046f);
+                leaf(anchor + direction(turn) * length, turn, length, rng(0.38f, 0.65f));
+            }
+        }
+        // Most leaves hang in the same direction. Overlap them from the tips
+        // inward, varying the perimeter and patch density between cells.
+        const int count = (needles ? 271 : 206) + 22 * (tile % 3);
+        for (int i = count - 1; i >= 0; --i) {
+            const float a = i * 2.399963f + hang;
+            const float reach = 0.312f + 0.038f * std::sin(a*3 + hang) + 0.021f * std::cos(5*a);
+            const vec2 center = direction(a) * (reach * std::sqrt(float(i) / count));
+            const float turn = needles ? a + rng(-0.30f, 0.30f)
+                                       : hang + 0.72f * std::sin(a - hang) + rng(-1.1f, 1.1f);
+            const float length = needles ? rng(0.052f, 0.075f) : rng(0.037f, 0.053f);
+            leaf(center, turn, length, rng(0.34f, 0.66f));
         }
     }
     return image;
@@ -170,9 +280,10 @@ struct Sculpt {
     Dice random;
     MeshData mesh;
     struct Lobe {
-        vec3 center;
-        float radius;
-        MeshIndexRange sprays;
+        vec3 center, size, tint;
+        int samples;
+        float canopyWeight;
+        bool needles;
     };
     std::vector<Lobe> lobes;
     std::uint32_t solidIndices = 0;
@@ -202,119 +313,254 @@ struct Sculpt {
         }
     }
 
-    // Recess the solid core behind the leaves. Each spray carries a single
-    // centre and shading normal, independent of its orientation on screen.
-    void crown(vec3 center, vec3 size, vec3 tint, int sprays, float canopyWeight = 0.21f) {
-        const float scale = size.x;
+    struct Ring {
+        vec3 p;
+        float radius;
+    };
+
+    // Transport the cross section along the whole limb. Adjacent segments
+    // share a ring even at the crook, so the bark has no exposed cut ends.
+    template<std::size_t N>
+    void wood(const Ring (&line)[N], unsigned sides, vec3 bark, bool trunk = false) {
+        vec3 side = std::abs(glm::normalize(line[1].p - line[0].p).x) > 0.85f ? up : vec3(1,0,0);
         const float phase = random(0, tau);
-        const auto shell = [&](vec3 n) {
-            const float bulge = 0.91f + 0.084f * std::sin(phase + 6*n.x + 4*n.z)
-                + 0.055f * std::cos(n.z*7 - n.y*5) + 0.035f * std::sin(11*n.x - 5*n.y);
-            return center + n * size * bulge;
-        };
-        const auto facing = [&](vec3 n) {
-            const vec3 offset = center - up * (center.y > 2 ? 5.35f : 0.35f);
-            return glm::normalize(n / size * scale + offset * canopyWeight);
-        };
-        const vec2 wind{0.026f * scale, 0.006f};
-        // Repeat the fine leaf pattern on the opaque underlayer. Use an
-        // integral number of repeats around the equator to close the seam.
-        const float repeats = std::round(6.0f + 7.0f * scale);
-        for (int j = 0; j <= 7; ++j) {
-            const float lat = tau * (j / 14.0f - 0.25f);
-            for (int i = 0; i <= 14; ++i) {
-                vec3 n = radial(tau * i / 14) * std::cos(lat) + up * std::sin(lat);
-                auto id = point(glm::mix(center, shell(n), 0.94f), facing(n), tint * 0.87f, 0.6f, wind);
-                mesh.vertices[id].terrainMapping.z = i * repeats / 14;
-                mesh.vertices[id].terrainMapping.w = j * repeats / 14;
-                if (j && i) quad(id - 16, id - 15, id, id - 1);
+        for (std::size_t j = 0; j < N; ++j) {
+            const auto& a = line[j ? j - 1 : 0];
+            const auto& b = line[j + 1 < N ? j + 1 : j];
+            const vec3 axis = glm::normalize(b.p - a.p);
+            side = glm::normalize(side - axis * glm::dot(axis, side));
+            const vec3 across = glm::cross(axis, side);
+            const float taper = (a.radius - b.radius) / glm::length(b.p - a.p);
+            const vec3 p = line[j].p;
+            const float root = trunk ? 1.0f - glm::smoothstep(0.0f, 0.93f, p.y) : 0.0f;
+            const float shade = 1.0f - 0.41f * glm::smoothstep(2.9f, 5.3f, p.y);
+            const vec3 pigment = glm::mix(bark, vec3(0.13f,0.155f,0.049f), root * 0.53f) * shade;
+            const auto first = static_cast<unsigned>(mesh.vertices.size());
+            for (unsigned k = 0; k < sides; ++k) {
+                const float t = tau * k / sides;
+                const float ridge = 0.72f * std::sin(5*t + phase) + 0.28f * std::cos(3*t - phase);
+                const vec3 n = std::cos(t) * side + std::sin(t) * across;
+                const float r = line[j].radius * (1 + ridge * (0.046f + 0.26f * root));
+                point(p + r*n, n + axis * (taper + 0.24f * root), pigment * (0.97f + 0.15f * ridge));
+                if (j) {
+                    unsigned u = first + k, v = first + (k + 1) % sides;
+                    quad(u - sides, v - sides, v, u);
+                }
             }
         }
-        const auto first = static_cast<unsigned>(mesh.indices.size());
-        for (int i = 0; i < sprays; ++i) {
-            const float y = 2 * (i + 0.5f) / sprays - 1;
-            const vec3 n = radial(i * 2.399963f + phase) * std::sqrt(1 - y*y) + up * y;
-            const float tilt = random(0, tau);
-            const vec2 axis{std::cos(tilt), std::sin(tilt)};
-            const vec3 root = shell(n) + n * random(-0.044f, 0.105f) * scale;
-            const float radius = (0.40f + 0.75f * scale) * random(0.134f, 0.196f);
-            const vec2 sway = wind + vec2(0, random(0.004f, 0.016f));
-            const vec3 paint = tint * random(0.94f, 1.06f);
-            for (vec2 uv : {vec2(0,0), vec2(1,0), vec2(1,1), vec2(0,1)}) {
-                const vec2 corner = axis * (2*uv.x - 1) + vec2(-axis.y, axis.x) * (2*uv.y - 1);
-                point(root, facing(n), paint, 1, sway);
-                mesh.vertices.back().terrainMapping = glm::vec4(uv, corner * radius);
-            }
-            const auto id = static_cast<unsigned>(mesh.vertices.size()) - 4;
-            quad(id, id + 1, id + 2, id + 3);
-        }
-        lobes.push_back({center, scale, {first, static_cast<unsigned>(mesh.indices.size()) - first}});
     }
 
-    // Bake soft occlusion between neighbouring lobes once per prototype.
-    // The outward-facing half of an isolated lobe is unaffected.
+    // Collect the whole canopy first. Occlusion and overlap depend on all
+    // neighbouring lobes, including those on branches created later.
+    void crown(vec3 center, vec3 size, vec3 tint, int sprays, float canopyWeight = 0.21f,
+               bool needles = false) {
+        lobes.push_back({center, size, tint, sprays, canopyWeight, needles});
+    }
+
+    // Project the upward ray through each ellipsoid. Its chord controls the
+    // sky fill. Direct light still follows the sun and the shadow atlas.
+    float skyAccess(vec3 p, const Lobe& own) const {
+        float thickness = 0;
+        for (const auto& other : lobes) {
+            const vec3 d = (p - other.center) / other.size;
+            if (&other != &own && glm::dot(d,d) < 0.54f) return 0; // buried
+            const float h2 = 0.86f - d.x*d.x - d.z*d.z;
+            if (h2 <= 0) continue;
+            const float h = std::sqrt(h2);
+            thickness += glm::clamp(h - d.y, 0.0f, 2*h) * other.size.y;
+        }
+        return 0.52f + 0.48f * std::exp(-0.42f * thickness);
+    }
+
     void shadeFoliage() {
-        for (std::size_t i = 0; i < mesh.vertices.size();) {
-            const auto& v = mesh.vertices[i];
-            if (v.color.a <= 0) {
-                ++i;
-                continue;
+        struct Spray {
+            vec3 root, normal, pigment;
+            vec2 axis, uv, wind;
+        };
+        std::vector<Spray> sprays;
+        for (const auto& lobe : lobes) {
+            const auto& [center, size, tint, samples, weight, needles] = lobe;
+            const bool bush = center.y < 2;
+            const int count = samples;
+            const float phase = random(0, tau);
+            const float width = bush ? 0.238f : std::min(0.59f, 0.22f + 0.215f * size.x);
+            const vec3 middle = up * (bush ? 0.35f : 5.35f);
+            for (int i = 0; i < count; ++i) {
+                const float y = 2 * (i + random(0.12f, 0.88f)) / count - 1;
+                const float az = i * 2.399963f + phase + random(-0.14f, 0.14f);
+                const vec3 n = radial(az) * std::sqrt(1 - y*y) + up * y;
+                const float bulge = 1 + 0.078f * std::cos(6*n.x + 4*n.z + phase)
+                    + 0.064f * std::sin(8*n.z - 5*n.y);
+                // A deeper layer fills the centre without a solid sphere.
+                // Smaller, sparse outliers keep the outer contour irregular.
+                const bool inner = i % 5 == 0;
+                const bool tip = !inner && random() < 0.19f;
+                const float reach = inner ? random(0.48f, 0.72f) :
+                    tip ? random(1.04f, 1.24f) : random(0.74f, 1.01f);
+                vec3 p = center + n * size * (bulge * reach);
+                if (needles) {
+                    // Taper each tier at the top. The sprays farther out
+                    // along a pine bough droop past the ones near the trunk.
+                    const vec3 outward = vec3(n.x, 0, n.z);
+                    p -= outward * (size.x * 0.32f * y);
+                    const float slope = glm::dot(outward, center) / std::max(glm::length(vec2(center.x,center.z)), 0.01f);
+                    p.y -= size.x * (0.43f * slope + (tip ? 0.24f : 0.02f));
+                }
+                if (bush && p.y < 0.07f) continue;
+                const float open = skyAccess(p, lobe);
+                if (open == 0) continue;
+
+                // Blend the lobe normal with the broader tree silhouette. A
+                // scaled bias keeps even tall, narrow profiles rounded.
+                const vec3 offset = p - middle;
+                vec3 normal = glm::normalize(n / size) +
+                    offset * (std::min(0.72f, 1.95f * weight) / std::max(1.0f, glm::length(offset)));
+                if (needles) {
+                    normal = 0.47f * normal + glm::normalize(vec3(p.x, 0.5f, p.z));
+                }
+                const float angle = random(0, tau);
+                const float radius = width * (inner ? 1.12f : tip ? 0.57f : random(0.73f, 1.10f));
+                const vec2 axis = vec2(std::cos(angle), std::sin(angle)) * radius;
+                constexpr int broadleaf = sprayGrid * (sprayGrid - 1);
+                const int tile = needles ? broadleaf + int(random.bits() % sprayGrid)
+                                         : int(random.bits() % broadleaf);
+                const vec2 uv(tile % sprayGrid, tile / sprayGrid);
+                const vec2 wind{0.024f * size.x, random(0.009f, 0.027f)};
+                sprays.push_back({p, normal, tint * (open * random(0.93f, 1.07f)), axis, uv, wind});
             }
-            float occlusion = 0;
-            for (const auto& lobe : lobes) {
-                const vec3 d = lobe.center - v.position;
-                const float facing = glm::dot(d, v.normal);
-                if (facing <= 0) continue;
-                const float r2 = lobe.radius * lobe.radius;
-                const float dist2 = glm::dot(d,d);
-                occlusion += facing * r2 / (std::sqrt(dist2) * (dist2 + r2));
+        }
+
+        // Each lower LOD retains a subset of the same anchors. Enlarge those
+        // cards so distant foliage keeps its volume instead of becoming gauze.
+        const auto woodIndices = static_cast<unsigned>(mesh.indices.size());
+        for (int level = 0; level < 3; ++level) {
+            const auto first = static_cast<unsigned>(mesh.indices.size());
+            if (level) {
+                for (unsigned i = 0; i < woodIndices; ++i) {
+                    const auto index = mesh.indices[i];
+                    mesh.indices.push_back(index);
+                }
             }
-            const float open = 0.40f + 0.60f * std::exp(-1.5f * occlusion);
-            const glm::vec4 pigment(vec3(v.color) * open, v.color.a);
-            // One occlusion sample suffices for the four corners of a spray.
-            const unsigned count = v.color.a > 0.8f ? 4 : 1;
-            for (unsigned j = 0; j < count; ++j) mesh.vertices[i++].color = pigment;
+            const int stride = level == 0 ? 1 : level == 1 ? 3 : 9;
+            const float gain = level == 0 ? 1.0f : level == 1 ? 1.43f : 2.03f;
+            for (std::size_t i = 0; i < sprays.size(); i += stride) {
+                const auto& s = sprays[i];
+                const vec2 across = s.axis * gain;
+                const vec2 along(-across.y, across.x);
+                const auto id = static_cast<unsigned>(mesh.vertices.size());
+                for (vec2 uv : {vec2(0,0), vec2(1,0), vec2(1,1), vec2(0,1)}) {
+                    const vec2 corner = across * (2*uv.x - 1) + along * (2*uv.y - 1);
+                    point(s.root, s.normal, s.pigment, 1, s.wind);
+                    mesh.vertices.back().terrainMapping = glm::vec4((s.uv + uv) / float(sprayGrid), corner);
+                }
+                quad(id, id + 1, id + 2, id + 3);
+            }
+            const auto end = static_cast<unsigned>(mesh.indices.size());
+            if (level == 0) part.indexCount = end;
+            else part.lowerLods[level - 1] = {first, end - first};
         }
     }
 
-    void tree(vec3 tint, bool slender) {
-        const vec3 bark{0.31f, 0.175f, 0.102f};
-        vec3 fork = radial(random(0, tau)) * 0.32f + up * 2.45f;
-        branch(-up * 0.56f, fork + up * 0.03f, 0.45f, 0.286f, bark, 12);
-        branch(fork - up * 0.09f, up * 6.6f, 0.277f, 0.08f, bark);
+    struct TreeProfile {
+        Kind kind;
+        vec3 tint, bark;
+        float girth, forkHeight;
+        vec3 heart;
+    };
+
+    void tree(const TreeProfile& tree) {
+        const auto& [kind, tint, bark, girth, forkHeight, heart] = tree;
+        // Keep the silhouette independent of how many cards each lobe samples.
+        Dice growth{std::mt19937(random.bits())};
+        const vec3 bend = radial(growth(0, tau)) * (kind == Pine ? 0.035f : 0.093f);
+        const vec3 fork = vec3(heart.x * 0.45f, forkHeight, heart.z * 0.45f);
+        const vec3 waist = fork * 0.52f + bend;
+        const vec3 neck = glm::mix(fork, heart, 0.46f);
+        wood({{-up * 0.54f, girth * 1.67f}, {vec3(0), girth * 1.54f},
+              {waist * 0.27f, girth * 1.13f}, {waist * 0.61f, girth},
+              {waist, girth * 0.92f}, {fork, girth * 0.76f},
+              {neck, girth * 0.44f}, {heart, girth * 0.07f}}, 15, bark, true);
         solidIndices = static_cast<unsigned>(mesh.indices.size());
-        for (int i = 0; i < 7; ++i) {
-            vec3 end = radial(i * tau / 7) * random(0.65f, 1.18f) - up * 0.24f;
-            branch(up * 0.63f, end, 0.27f, 0.06f, bark);
-        }
-        const auto phase = random(0, tau);
-        std::array<vec3, 5> lowerTwigs;
-        for (int i = 0; i < 11; ++i) {
-            float t = i * 0.1f;
-            vec3 dir = radial(phase + 2.4f * i);
-            vec3 center = dir * ((slender ? 1.32f : 2.53f) * (1 - t * t) * random(0.87f, 1.37f))
-                + up * (4.03f + (slender ? 4.20f : 2.69f) * t + random(-0.52f, 0.52f));
-            vec3 base = glm::mix(fork, up * 6.6f, t * 0.72f);
-            vec3 elbow = glm::mix(base, center, 0.46f) + up * 0.13f;
-            vec3 axis = glm::normalize(elbow - base);
-            branch(base, elbow + axis * 0.02f, 0.122f, 0.082f, bark);
-            branch(elbow - axis * 0.015f, center, 0.081f, 0.038f, bark);
-            vec3 side = glm::cross(dir, up);
-            vec3 sprig = elbow + side * 0.39f + up * 0.43f;
-            branch(elbow, sprig, 0.062f, 0.04f, bark, 5);
-            branch(sprig, center + side * 0.67f, 0.042f, 0.009f, bark, 5);
-            float r = random(1.37f, 1.93f) * (slender ? 0.73f : 1.0f);
-            if (i < 5) {
-                lowerTwigs[i] = center + (dir * 0.40f + side * (i % 2 ? 0.58f : -0.58f) - up * 0.57f) * r;
-                branch(sprig, lowerTwigs[i], 0.044f, 0.009f, bark, 5);
+
+        // Allocate sprays by exposed area. Small, irregular tufts share the
+        // lighting direction of the larger crown they grow from.
+        const auto mass = [&](vec3 p, float r, float h, float weight = 0.21f) {
+            const float tone = growth(0.92f, 1.05f) * (0.90f + 0.19f * glm::smoothstep(4.0f, 7.1f, p.y));
+            const int cards = static_cast<int>(24 + 43 * r * (r + h));
+            crown(p, {r, h, r * growth(0.91f, 1.06f)}, tint * tone, cards, weight, kind == Pine);
+        };
+
+        if (kind == Pine) {
+            // Stagger drooping boughs around a continuous tapered leader.
+            for (int j = 0; j < 5; ++j) {
+                const float width = 1.04f - j * 0.15f, y = 3.08f + 1.22f * j;
+                mass(up * y, width * 1.26f, 1.35f, 0.12f);
+                const int count = 5 - j / 2;
+                for (int i = 0; i < count; ++i) {
+                    const auto d = radial(j * 1.53f + (i + growth(-0.15f, 0.15f)) * tau / count);
+                    const auto tip = up * (y - growth(0.12f, 0.87f)) + d * width * growth(0.76f, 1.34f);
+                    const auto base = up * (y + 0.09f);
+                    wood({{base, 0.081f * width}, {glm::mix(base, tip, 0.53f) + 0.12f * up, 0.047f * width},
+                          {tip, 0.008f}}, 5, bark);
+                    mass(tip, width * 0.71f, 0.34f + width * 0.19f, 0.11f);
+                }
             }
-            crown(center, vec3(r, r * (slender ? 1.14f : 0.84f), r * 0.95f),
-                  tint * (0.81f + 0.32f * t), 588);
+            mass(heart, 0.36f, 1.04f, 0.08f);
+            return;
         }
-        for (auto tip : lowerTwigs) {
-            const float size = random(0.57f, 0.93f) * (slender ? 0.8f : 1.0f);
-            // Let the lower twigs inherit more of the canopy's light direction.
-            crown(tip, vec3(1.1f, 0.85f, 1.0f) * size, tint * 0.83f, 164, 0.49f);
+
+        // Each scaffold branches from the lower trunk or the central leader
+        // and ends inside the tuft it supports, with a fork at the elbow.
+        const auto limb = [&](vec3 p, float r, float h, vec3 d) {
+            const bool low = p.y < heart.y;
+            const auto start = low ? glm::mix(waist, fork, growth(0.31f, 0.84f))
+                                   : glm::mix(fork, heart, growth(0.23f, 0.66f));
+            const auto across = glm::cross(up, d);
+            const auto elbow = glm::mix(start, p, 0.59f) + across * growth(-0.29f, 0.29f) - up * 0.32f;
+            const float thick = girth * (low ? growth(0.31f, 0.46f) : 0.29f);
+            wood({{start, thick}, {glm::mix(start, elbow, 0.38f), thick * 0.94f},
+                  {elbow, thick * 0.64f}, {glm::mix(elbow, p, 0.58f) + d * 0.08f, thick * 0.39f},
+                  {p, 0.012f}}, 7, bark);
+            const float sign = growth() > 0.5f ? 1.0f : -1.0f;
+            const vec3 tuft = p + (d * 0.46f + across * sign * 0.62f) * r + up * (h * growth(-0.28f, 0.62f));
+            if (low && kind != Birch) {
+                const auto joint = glm::mix(elbow, tuft, 0.48f) - 0.12f * up;
+                wood({{elbow, thick * 0.39f}, {joint, thick * 0.23f}, {tuft, 0.009f}}, 5, bark);
+            }
+            mass(p, r, h);
+            if (kind != Birch) mass(tuft, 0.52f * r, 0.62f * h, 0.36f);
+        };
+        const auto tier = [&](int count, float y, float reach, float r, float h, float turn) {
+            for (int i = 0; i < count; ++i) {
+                const auto d = radial(turn + (i + growth(-0.11f, 0.11f)) * tau / count);
+                const auto center = vec3(heart.x, y + growth(-0.24f, 0.21f), heart.z);
+                const auto p = center + d * reach * growth(0.91f, 1.09f);
+                const float k = growth(0.93f, 1.06f);
+                limb(p, r * k, h * k, d);
+            }
+        };
+
+        if (kind == Birch) {
+            mass(heart, 0.88f, 1.41f);
+            tier(3, 4.65f, 1.13f, 0.87f, 0.64f, 0.25f);
+            tier(3, 6.10f, 0.89f, 0.78f, 0.76f, 1.07f);
+            tier(2, 7.37f, 0.59f, 0.71f, 0.78f, 0.49f);
+            mass({0.17f, 8.21f, -0.15f}, 0.67f, 0.89f);
+        } else if (kind == Gold) {
+            mass(heart, 1.47f, 1.91f);
+            tier(4, 4.15f, 1.06f, 1.14f, 0.96f, 0.21f);
+            tier(4, 5.65f, 0.94f, 1.08f, 1.10f, 0.94f);
+            tier(3, 6.98f, 0.59f, 0.89f, 0.93f, 0.12f);
+            mass({-0.11f, 7.83f, 0.19f}, 0.72f, 0.92f);
+        } else {
+            const bool high = kind == Lime;
+            mass(heart, 1.94f, 1.59f);
+            tier(high ? 5 : 6, high ? 5.27f : 5.03f, high ? 2.04f : 2.32f, 1.53f, 1.06f, 0.33f);
+            tier(3, heart.y + 0.90f, 1.46f, 1.44f, 1.12f, 1.06f);
+            mass(heart + vec3(-0.35f, 1.46f, 0.24f), 1.39f, 1.03f);
+            if (high || kind == Swept) {
+                limb({high ? 3.15f : 3.96f, 4.72f, -0.72f}, 1.24f, 0.87f, {1,0,0});
+            }
         }
     }
 
@@ -385,18 +631,44 @@ struct Sculpt {
             vec3 base = radial(i * 2.4f) * std::sqrt(i * 0.045f);
             vec3 axis = radial(i * 3.7f) * random(0.12f, 0.70f);
             vec3 head = base + up * random(0.36f, 0.72f) + axis * 0.21f;
-            const float radius = random(0.025f, 0.049f);
-            branch(base - up * 0.18f, head, 0.008f, 0.005f, {0.13f, 0.34f, 0.053f}, 3);
+            const float radius = random(0.021f, 0.041f);
+            branch(base - up * 0.18f, head, 0.006f, 0.003f, {0.17f, 0.37f, 0.063f}, 3);
+            const vec3 face = glm::normalize(up + axis);
+            const vec3 petal = color * random(0.79f, 1.07f);
             for (int j = 0; j < 6; ++j) {
                 vec3 dir = radial(j * tau / 6 + i);
-                vec3 mid = head + dir * radius + up * radius * (0.24f - glm::dot(axis,dir));
-                vec3 side = glm::cross(up, dir) * radius * 0.58f;
-                unsigned id = point(head, up, {1.8f, 0.73f, 0.05f});
-                point(mid + side, up, color);
-                point(mid + dir * radius * 0.58f + up * radius * 0.34f, up, color);
-                point(mid - side, up, color);
+                const vec3 along = glm::normalize(dir - face * glm::dot(dir, face));
+                vec3 mid = head + along * radius + face * (radius * 0.30f);
+                vec3 side = glm::cross(face, along) * radius * 0.51f;
+                const vec3 normal = glm::normalize(face - along * 0.39f);
+                unsigned id = point(head, face, {1.3f, 0.55f, 0.07f});
+                point(mid + side, normal, petal);
+                point(mid + (along * 0.48f + face * 0.39f) * radius, normal, petal);
+                point(mid - side, normal, petal);
                 quad(id, id + 1, id + 2, id + 3);
             }
+        }
+    }
+
+    // Local +Z is forward. The wrist and pointed wingtip can move at
+    // different angles while the body and split tail stay rigid.
+    void swallow() {
+        const auto feather = [&](float x, float y, float z) {
+            return point({x,y,z}, up, {0.056f, 0.082f, 0.128f}, 0, {-2, 0});
+        };
+        const auto nose = feather(0, 0, 0.33f);
+        const auto back = feather(0, 0.09f, 0);
+        const auto belly = feather(0, -0.10f, 0);
+        const auto tail = feather(0, 0, -0.27f);
+        for (float s : {-1.0f,1.0f}) {
+            const auto joint = feather(s * 0.098f, 0, 0);
+            const auto wrist = feather(s * 0.33f, 0.055f, 0.16f);
+            const auto trailing = feather(s * 0.30f, 0.055f, -0.113f);
+            const auto tip = feather(s * 0.71f, 0.01f, -0.22f);
+            const auto fork = feather(s * 0.15f, 0.04f, -0.53f);
+            mesh.indices.insert(mesh.indices.end(), {
+                nose, joint, back, nose, joint, belly, back, joint, tail, belly, joint, tail,
+                joint, wrist, trailing, joint, trailing, tail, wrist, tip, trailing, joint, tail, fork});
         }
     }
 
@@ -422,32 +694,11 @@ struct Sculpt {
         mat.shaderConfiguration.shader(ShaderStage::Vertex) = "shader_meadow.vert";
         mat.shaderConfiguration.shader(ShaderStage::Fragment) = "shader_meadow.frag";
         if (!part.indexCount) part.indexCount = static_cast<unsigned>(mesh.indices.size());
-        // Retain the connected volumes at every distance; thin out the leaf sprays.
         if (!lobes.empty()) {
             shadeFoliage();
             static const auto spray = leafSpray();
             mat.embeddedTexture = spray;
-            mat.alphaCutoff = 0.38f;
-            for (int level = 0; level < 2; ++level) {
-                auto& range = part.lowerLods[level];
-                range.firstIndex = static_cast<unsigned>(mesh.indices.size());
-                const auto copy = [&](unsigned first, unsigned end) {
-                    for (auto i = first; i < end; ++i) {
-                        const auto index = mesh.indices[i];
-                        mesh.indices.push_back(index);
-                    }
-                };
-                unsigned cursor = 0;
-                for (const auto& lobe : lobes) {
-                    const auto& leaves = lobe.sprays;
-                    copy(cursor, leaves.firstIndex);
-                    cursor = leaves.firstIndex + leaves.indexCount;
-                    const auto stride = level == 0 ? 3u : 12u;
-                    for (unsigned i = leaves.firstIndex; i < cursor; i += 6 * stride) copy(i, i + 6);
-                }
-                copy(cursor, part.indexCount);
-                range.indexCount = static_cast<unsigned>(mesh.indices.size()) - range.firstIndex;
-            }
+            mat.alphaCutoff = 0.42f;
         }
         mesh.parts.push_back(part);
         auto& bounds = mesh.hierarchy;
@@ -465,19 +716,35 @@ struct Sculpt {
 } // namespace
 
 std::vector<Meadow::Model> Meadow::populate(const TerrainScene& terrain) const {
-    enum Kind { Oak, Lime, Gold, Birch, Shrub, Stone, Slate, White, Coral, Blue, Butterfly, Count };
     std::vector<Model> models(Count);
-    for (int i = 0; i < Count; ++i) {
+    Sculpt flock{Dice{std::mt19937(seed + Swallow)}, {}, {}};
+    flock.swallow();
+    models[Swallow].mesh = flock.finish("Meadow / swallows");
+    // Include the orbit, bank and full wing stroke in frustum tests.
+    auto& flight = models[Swallow].mesh.hierarchy;
+    flight.boundsMinimum = vec3(-17, 15, -12);
+    flight.boundsMaximum = vec3(17, 27, 12);
+    constexpr Sculpt::TreeProfile trees[] = {
+        // Leaf tint, bark, trunk radius, fork height, heart of the crown.
+        {Oak,   {0.135f,0.355f,0.065f}, {0.30f,0.18f,0.125f}, 0.40f, 2.68f, { 0.12f,5.63f, 0.08f}},
+        {Lime,  {0.180f,0.405f,0.073f}, {0.28f,0.17f,0.116f}, 0.39f, 2.93f, {-0.26f,6.14f, 0.13f}},
+        {Gold,  {0.810f,0.486f,0.047f}, {0.36f,0.27f,0.215f}, 0.29f, 2.48f, { 0.04f,5.32f,-0.06f}},
+        {Birch, {0.220f,0.398f,0.055f}, {0.55f,0.50f,0.345f}, 0.17f, 3.36f, { 0.15f,6.11f, 0.05f}},
+        {Swept, {0.048f,0.211f,0.052f}, {0.26f,0.17f,0.118f}, 0.40f, 2.61f, { 0.82f,5.51f,-0.08f}},
+        {Pine,  {0.042f,0.196f,0.110f}, {0.29f,0.13f,0.083f}, 0.30f, 3.14f, { 0.00f,9.07f, 0.00f}}
+    };
+    for (const auto& tree : trees) {
+        Sculpt shape{Dice{std::mt19937(seed + tree.kind)}, {}, {}};
+        shape.tree(tree);
+        models[tree.kind].mesh = shape.finish("Meadow / canopy");
+        models[tree.kind].solidIndices = shape.solidIndices;
+    }
+    for (int i = Shrub; i <= Butterfly; ++i) {
         Sculpt shape{Dice{std::mt19937(seed + i)}, {}, {}};
-        if (i <= Birch) {
-            constexpr vec3 colors[] = {{0.195f,0.385f,0.071f}, {0.29f,0.51f,0.093f},
-                {0.87f,0.525f,0.073f}, {0.092f,0.31f,0.104f}};
-            shape.tree(colors[i], i == Birch);
-            models[i].mesh = shape.finish("Meadow / canopy");
-        } else if (i == Shrub) {
+        if (i == Shrub) {
             for (int j = 0; j < 4; ++j) {
                 shape.crown(radial(j * 2.4f) * 0.44f + up * (0.57f - 0.09f * j),
-                            {0.78f, 0.66f, 0.68f}, {0.19f, 0.39f, 0.039f}, 440);
+                            {0.78f, 0.66f, 0.68f}, {0.112f, 0.238f, 0.041f}, 122);
             }
             models[i].mesh = shape.finish("Meadow / shrub");
         } else if (i <= Slate) {
@@ -487,7 +754,7 @@ std::vector<Meadow::Model> Meadow::populate(const TerrainScene& terrain) const {
             shape.butterfly();
             models[i].mesh = shape.finish("Meadow / butterflies");
         } else {
-            constexpr vec3 petals[] = {{1.48f,1.42f,1.1f}, {1.55f,0.19f,0.14f}, {0.29f,0.32f,1.54f}};
+            constexpr vec3 petals[] = {{1.14f,1.09f,0.91f}, {1.35f,0.29f,0.064f}, {0.21f,0.35f,1.10f}};
             shape.flowers(petals[i - White]);
             models[i].mesh = shape.finish("Meadow / flowers");
         }
@@ -495,11 +762,11 @@ std::vector<Meadow::Model> Meadow::populate(const TerrainScene& terrain) const {
     }
 
     Dice dice{std::mt19937(seed)};
-    auto place = [&](int kind, vec2 p, float size) {
+    auto place = [&](Kind kind, vec2 p, float size, float heading = -1.0f) {
         auto y = terrain.renderedHeightAtWorld(p);
         if (!y) return;
         auto m = glm::translate(glm::mat4(1), vec3(p.x, *y, p.y));
-        m = glm::rotate(m, dice(0, tau), up);
+        m = glm::rotate(m, heading < 0 ? dice(0, tau) : heading, up);
         vec3 stretch(1);
         if (kind == Stone || kind == Slate) stretch = {1.07f, kind == Stone ? 1.07f : 0.91f, 0.93f};
         models[kind].instances.push_back(glm::scale(m, stretch * size));
@@ -508,21 +775,40 @@ std::vector<Meadow::Model> Meadow::populate(const TerrainScene& terrain) const {
         return std::abs(height(p + vec2(1,0)) - height(p - vec2(1,0))) <= maxRise &&
                std::abs(height(p + vec2(0,1)) - height(p - vec2(0,1))) <= maxRise;
     };
-    // Frame the bend in the path with a golden tree and a taller green canopy.
-    place(Oak, {-8.6f, -11}, 0.94f);
-    place(Gold, {10.8f, -19.5f}, 0.96f);
-    place(Lime, {-16, -21}, 0.82f);
-    place(Birch, {17, -12}, 1.17f);
-    place(Birch, {16, -26}, 0.79f);
-    place(Oak, {-18, 5}, 1.18f);
-    place(Gold, {12, 14}, 1.15f);
-    place(Lime, {-1, 23}, 1.20f);
-    place(Stone, {-3.7f, -6.2f}, 1.35f);
-    place(Slate, {-2.6f, -5.8f}, 0.59f);
-    place(Shrub, {-4.7f, -6.9f}, 1.1f);
-    place(Slate, {6.16f, -9.7f}, 1.47f);
-    place(Stone, {5.02f, -8.8f}, 0.61f);
-    place(Shrub, {7.4f, -10.1f}, 1.68f);
+    // Stagger the two framing trees. Turn the long limb out of the gap
+    // between the gold tree, the smaller lime and the waterfall.
+    place(Oak, {-8.6f, -11}, 0.93f, 0.54f);
+    place(Swept, {12.2f, -12.8f}, 1.04f, 0.24f);
+    place(Gold, {-4.5f, -21.6f}, 0.81f, 2.84f);
+    place(Lime, {4.1f, -23.8f}, 0.78f, 1.92f);
+    place(Pine, {11.7f, -26.8f}, 0.72f);
+    place(Swept, {-21, -17}, 0.95f);
+    place(Birch, {-18, -12}, 0.84f);
+    place(Oak, {22, -19}, 1.13f);
+    place(Birch, {18, -15}, 0.94f);
+    place(Pine, {-17, 8}, 0.98f);
+    place(Oak, {15, 5}, 1.04f);
+    place(Gold, {9, 17}, 0.91f);
+    place(Lime, {-6, 22}, 1.10f);
+    place(Stone, {-3.7f, -6.2f}, 0.86f);
+    place(Slate, {-3.1f, -5.9f}, 0.33f);
+    place(Shrub, {-4.7f, -6.9f}, 0.87f);
+    place(Slate, {-8.2f, -4.35f}, 1.06f);
+    place(Stone, {-7.25f, -4.46f}, 0.52f);
+    place(Slate, {7.45f, -9.7f}, 1.21f);
+    place(Stone, {6.25f, -8.8f}, 0.61f);
+    place(Shrub, {8.4f, -10.1f}, 1.13f);
+    place(Shrub, {5.45f, -8.3f}, 0.81f);
+    place(Shrub, {7.64f, -7.75f}, 0.59f);
+
+    // A broken belt of low growth catches the shadows underneath the grove.
+    for (vec2 base : {vec2(-14,-7), vec2(-9,-15), vec2(-3.0f,-17), vec2(9,-14), vec2(16,-7)}) {
+        for (int i = 0; i < 8; ++i) {
+            vec2 p = base + vec2(dice(-2.45f, 2.45f), dice(-1.6f, 1.6f));
+            if (trailEdge(p) < 1.4f) continue;
+            place(i == 0 ? Slate : Shrub, p, dice(0.49f,1.03f));
+        }
+    }
 
     // Give the trail an open sightline to the distant escarpment.
     for (int i = 0; i < groves; ++i) {
@@ -531,48 +817,77 @@ std::vector<Meadow::Model> Meadow::populate(const TerrainScene& terrain) const {
         for (int j = 0; j < 7; ++j) {
             vec2 p = center + vec2{dice(-11, 11), dice(-11, 11)};
             if (std::abs(trailOffset(p)) < 7 || glm::length(p) < 26) continue;
-            if (p.y < 0 && std::abs(p.x) < -p.y * 0.43f) continue;
+            if (p.y < 0 && p.x > 0.16f * p.y && p.x < -p.y * 0.42f) continue;
             if (height(p) > 24 || !levelGround(p, 1.15f)) continue;
             float v = dice();
-            place(v < 0.06f ? Gold : v < 0.37f ? Birch : v < 0.60f ? Lime : Oak, p, dice(0.63f,1.5f));
+            const Kind species = v < 0.05f ? Gold : v < 0.19f ? Birch : v < 0.39f ? Pine :
+                                 v < 0.58f ? Lime : v < 0.77f ? Swept : Oak;
+            place(species, p, dice(0.55f, 1.14f));
         }
     }
-    place(Lime, {-12.8f, -32.5f}, 0.91f);
-    place(Birch, {-15.8f, -34}, 0.82f);
-    place(Gold, {-7.5f, -47}, 0.69f);
-    place(Oak, {23, -40}, 1.09f);
+    place(Lime, {-13.8f, -32.5f}, 0.87f);
+    place(Birch, {-11.8f, -34}, 0.82f);
+    place(Gold, {-4.2f, -47}, 0.76f);
+    place(Birch, {-3.7f, -56}, 0.56f);
+    place(Lime, {-20,-40}, 1.03f);
+    place(Oak, {-25,-31}, 1.07f);
+    place(Swept, {-16,-27}, 0.79f);
+    place(Slate, {-8.7f,-19}, 1.6f);
+    place(Stone, {15.0f,-22.5f}, 1.79f);
+    place(Slate, {14.5f,-21.0f}, 1.13f);
+    place(Pine, {19, -39}, 0.76f);
+    place(Oak, {23, -40}, 1.02f);
     dice.bits.seed(seed + 12);
     for (int i = 0; i < 78; ++i) {
         vec2 p{dice(-51, 51), dice(-51, 51)};
-        if (std::abs(trailOffset(p)) < 4.4f) continue;
+        if (trailEdge(p) < 3.1f || glm::length(p) < 14.5f) continue;
         float r = dice(0.52f, 2.23f);
-        if (std::abs(p.x) < 3.2f && p.y < 0 && p.y > -20) p.x -= 9;
         if (!levelGround(p, 0.95f)) continue;
         place(i % 2 ? Stone : Slate, p, r);
         place(Shrub, p + vec2(r * 0.91f, r * 0.54f), dice(0.64f, 1.65f));
         place(Stone, p - vec2(r, 0), r * 0.49f);
     }
-    // Search outwards from the valley for a level shelf. A tree rooted deep
-    // on the plateau would be hidden by the lip when viewed from below.
+    // Small stands on the skyline. Start on the valley side of each block
+    // and move inwards to the first shelf high enough for that particular cap.
     dice.bits.seed(seed + 17);
-    for (int i = 0; i < 140; ++i) {
-        const float a = (i + dice(-0.42f, 0.42f)) * tau / 140;
-        const vec2 direction{std::sin(a), -std::cos(a)};
-        for (float r = 110; r <= 132; r += 1) {
-            const vec2 p = direction * r;
-            if (height(p) < 29 || !levelGround(p, 0.9f)) continue;
-            const auto species = dice() < 0.27f ? Birch : Oak;
-            place(species, p, dice(0.22f, 0.46f));
-            const vec2 offset = vec2(-direction.y, direction.x) * dice(1.3f, 2.5f);
-            if (levelGround(p + offset, 0.95f)) place(Lime, p + offset, dice(0.18f, 0.36f));
-            break;
+    for (const auto& bluff : bluffs) {
+        const vec2 outward = glm::normalize(bluff.center);
+        const vec2 along{-outward.y, outward.x};
+        const float breadth = glm::length(along * bluff.halfSize);
+        const float depth = glm::length(outward * bluff.halfSize);
+        if (bluff.top < 24) continue;
+        for (float x = -0.76f * breadth; x < 0.76f * breadth; x += dice(4.1f, 7.7f)) {
+            const int stand = 1 + static_cast<int>(dice(0, 3));
+            for (int i = 0; i < stand; ++i) {
+                const vec2 base = bluff.center + along * (x + i * 1.31f);
+                for (float t = depth; t > -1; t -= 1.0f) {
+                    const vec2 p = base - outward * t;
+                    if (std::abs(height(p) - bluff.top) > 1.3f || !levelGround(p, 0.94f)) continue;
+                    const float tree = dice();
+                    place(tree < 0.22f ? Pine : tree < 0.56f ? Lime : Oak, p, dice(0.16f, 0.31f));
+                    break;
+                }
+            }
         }
     }
     dice.bits.seed(seed + 26);
-    for (int i = 0; i < 155; ++i) {
+    for (int i = 0; i < 195; ++i) {
         float z = dice(-35, 31);
         float x = -trailOffset({0,z}) + (i % 2 ? 1 : -1) * (trailWidth * 0.5f + dice(0.75f, 7.5f));
-        place(i % 5 < 3 ? White : i % 5 == 3 ? Coral : Blue, {x,z}, dice(0.78f, 1.28f));
+        if (trailEdge({x,z}) < 0.72f) continue;
+        place(i % 5 < 3 ? White : i % 5 == 3 ? Coral : Blue, {x,z}, dice(0.72f, 1.11f));
+    }
+    // Low drifts of mixed wildflowers, following the actual grass height.
+    for (vec2 center : {vec2(-3.6f, 3.1f), vec2(-4.8f, 2.5f), vec2(3.8f, 2.7f), vec2(5.4f, 0.8f),
+                        vec2(-8.6f,-6.2f), vec2(5.6f,-5.5f), vec2(11.0f,-6.5f)}) {
+        for (int j = 0; j < 16; ++j) {
+            const auto dir = radial(j * 2.4f);
+            const vec2 p = center + vec2(dir.x * 1.45f, dir.z) * dice(0.18f, 1.34f);
+            if (trailEdge(p) < 0.43f) continue;
+            const float canopy = terrain.grassAtWorld(p).value().height;
+            const Kind species = j % 4 == 0 ? White : j % 5 == 0 ? Blue : Coral;
+            place(species, p, (0.44f + canopy * 1.12f) * dice(0.87f, 1.09f));
+        }
     }
     for (int i = 0; i < 65; ++i) {
         float z = dice(-22, 19);
@@ -582,6 +897,10 @@ std::vector<Meadow::Model> Meadow::populate(const TerrainScene& terrain) const {
         float z = dice(-20, 13);
         const float x = -trailOffset({0,z}) + dice(-5, 5);
         place(Butterfly, {x, z}, dice(0.84f, 1.18f));
+    }
+    for (int i = 0; i < 7; ++i) {
+        const vec2 orbit{4.0f + i * 2.15f, -58.0f + dice(-5, 5)};
+        place(Swallow, orbit, dice(0.86f, 1.05f), 0.0f);
     }
     return models;
 }

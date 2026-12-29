@@ -2,6 +2,7 @@
 #include "ShaderInterface.hpp"
 #include "../HdrComposition.hpp"
 #include "vulkcore/Render/RenderExtract.hpp"
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 
@@ -14,7 +15,7 @@ void VulkanRenderer::collectRetiredMeshes() {
     });
 }
 
-void VulkanRenderer::uploadVertexSlot(std::size_t slot, std::span<const Vertex> vertices) {
+void VulkanRenderer::uploadVertexSlot(std::size_t slot, std::span<const Vertex> vertices, bool cacheStatic) {
     const Vertex emptyVertex{};
     const Vertex* vertexData = vertices.empty()
         ? &emptyVertex
@@ -30,10 +31,24 @@ void VulkanRenderer::uploadVertexSlot(std::size_t slot, std::span<const Vertex> 
     vertexBuffer = std::make_unique<Buffer>(
         *frames.context_,
         bufferSize,
-        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
     );
     vertexBuffer->upload(vertexData, bufferSize);
+    // The meadow animates on the GPU. All frames and light views can fetch
+    // its immutable mesh from a single device-local copy instead of over PCIe.
+    if (cacheStatic && slot == 0 && !vertices.empty()) {
+        auto& resident = uploads.candidate.residentVertices;
+        try {
+            resident = std::make_unique<Buffer>(*frames.context_, bufferSize,
+                VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        } catch (const std::runtime_error& error) {
+            std::cerr << "Using host vertex buffers: " << error.what() << '\n';
+            return;
+        }
+        frames.context_->copyBuffer(vertexBuffer->handle(), resident->handle(), bufferSize);
+    }
 }
 
 void VulkanRenderer::commitMesh(std::span<const std::uint32_t> indices) {
@@ -68,10 +83,12 @@ void VulkanRenderer::commitMesh(std::span<const std::uint32_t> indices) {
     if (uploads.indexBuffer_ && frames.submissions.last() > frames.submissions.completed()) {
         uploads.retired.reserve(uploads.retired.size() + 1);
         uploads.retired.push_back({frames.submissions.last(),
-            {std::move(uploads.vertexBuffers_), std::move(uploads.indexBuffer_)}});
+            {std::move(uploads.vertexBuffers_), std::move(uploads.indexBuffer_), std::move(uploads.residentVertices)}});
     }
     uploads.vertexBuffers_ = std::move(candidate.vertices);
     uploads.indexBuffer_ = std::move(candidate.indices);
+    uploads.residentVertices = std::move(candidate.residentVertices);
+    uploads.verticesPatched = false;
 }
 
 void VulkanRenderer::uploadGrass(const RenderPacket& packet) {
@@ -80,6 +97,7 @@ void VulkanRenderer::uploadGrass(const RenderPacket& packet) {
     if (instances.empty()) {
         frame.totalInstances = 0;
         frame.pendingUploadBytes = 0;
+        frame.predictedCount = 0;
         frame.lodSpans = {};
         frame.lodSpansContiguous = false;
         frame.stagedRevision = packet.grassRevision;
@@ -104,7 +122,22 @@ void VulkanRenderer::uploadGrass(const RenderPacket& packet) {
         frames.context_->copyBuffer(indexStaging.handle(), uploads.grassIndexBuffer_->handle(), indexBytes);
     }
 
-    if (frame.stagedRevision == packet.grassRevision) return;
+    if (frame.stagedRevision == packet.grassRevision) {
+        // This slot's fence is complete. Its staging memory is idle while
+        // rendering from the device copy, so prepare a bounded prefix there.
+        if (frame.pendingUploadBytes || !frame.staging || packet.pendingGrass.empty()) return;
+        if (frame.predictedGeneration != packet.pendingGrassGeneration) {
+            frame.predictedGeneration = packet.pendingGrassGeneration;
+            frame.predictedCount = 0;
+        }
+        const auto pending = packet.pendingGrass;
+        if (pending.size_bytes() > frame.staging->size() || frame.predictedCount >= pending.size()) return;
+        const auto chunk = pending.subspan(frame.predictedCount,
+            std::min<std::size_t>(65536, pending.size() - frame.predictedCount));
+        frame.staging->upload(chunk.data(), chunk.size_bytes(), frame.predictedCount * sizeof(GrassInstance));
+        frame.predictedCount += chunk.size();
+        return;
+    }
 
     const VkDeviceSize size = sizeof(GrassInstance) * instances.size();
     const VkDeviceSize allocSize = size + size / 4;
@@ -139,8 +172,15 @@ void VulkanRenderer::uploadGrass(const RenderPacket& packet) {
         frame.staging = std::make_unique<Buffer>(
             *frames.context_, allocSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, hostMemory
         );
+        frame.predictedCount = 0;
     }
-    frame.staging->upload(instances.data(), size);
+    // A turn, missed revision or scene reload invalidates speculative work.
+    // Complete any missing tail before publishing exactly the original stream.
+    const bool matches = frame.stagedRevision + 1 == packet.grassRevision &&
+        frame.predictedGeneration == packet.grassGeneration && frame.predictedCount <= instances.size();
+    const auto tail = instances.subspan(matches ? frame.predictedCount : 0);
+    if (!tail.empty()) frame.staging->upload(tail.data(), tail.size_bytes(), size - tail.size_bytes());
+    frame.predictedCount = 0;
 
     bool descriptorsDirty = false;
     if (!frame.source || frame.source->size() < size) {
@@ -229,8 +269,12 @@ void VulkanRenderer::uploadFrame(const RenderPacket& packet) {
     }
     for (const auto& patch : packet.patches) {
         Buffer* buffer = nullptr;
-        if (patch.target == VertexTarget::Scene) buffer = uploads.vertexBuffers_.at(frames.currentFrame_).get();
-        else if (packet.preview) buffer = hooks.preview->vertices[frames.currentFrame_].get();
+        if (patch.target == VertexTarget::Scene) {
+            // Retain the shared copy until retirement for in-flight frames.
+            // Skeletal animation continues to update independent frame slots.
+            uploads.verticesPatched = true;
+            buffer = uploads.vertexBuffers_.at(frames.currentFrame_).get();
+        } else if (packet.preview) buffer = hooks.preview->vertices[frames.currentFrame_].get();
         if (!buffer) throw std::logic_error("Missing vertex patch target");
         buffer->upload(patch.vertices.data(), patch.vertices.size_bytes(), patch.firstVertex * sizeof(Vertex));
     }

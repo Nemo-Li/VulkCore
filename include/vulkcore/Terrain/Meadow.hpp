@@ -16,6 +16,7 @@ struct Meadow {
 
     static Meadow read(const std::filesystem::path& file);
     float trailOffset(glm::vec2 p) const;
+    float trailEdge(glm::vec2 p) const; // negative inside the paths and clearing
     float height(glm::vec2 p) const;
     glm::u8vec4 grass(glm::vec2 p) const; // height, sRGB
     static constexpr std::uint32_t maskSize = 96;

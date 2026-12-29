@@ -85,6 +85,14 @@ AtmosphereSample distanceFogAt(vec3 direction, float distance, bool terrainFallb
         float surfaceHeight = daylightWorldPosition(ubo.cameraPosition.xyz).y + direction.y * distance;
         float lowland = 1.0 - smoothstep(ranges.z, ranges.w, surfaceHeight);
         float heightFade = smoothstep(ranges.x, mix(ranges.x, ranges.y, 0.4), distance);
+        // In the meadow, warm low air catches the light between successive
+        // stands of trees. Keep the tops of the distant bluffs crisp.
+        if (ubo.terrainStyle.x > 0.5) {
+            float nearHaze = smoothstep(ranges.x, mix(ranges.x, ranges.y, 0.21), distance);
+            float ground = 1.0 - smoothstep(ranges.z, mix(ranges.z,ranges.w,0.36), surfaceHeight);
+            heightFade = mix(heightFade, nearHaze, ground * 0.46);
+            distanceOpacity *= 0.76 + 0.24 * lowland;
+        }
         float heightOpacity = lowland * heightFade * ubo.environmentFogHeightColor.a;
         float distanceTransmission = 1.0 - distanceOpacity;
         // Distant air veils the lowland tint as well as the lit surface.

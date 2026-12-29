@@ -57,8 +57,11 @@ void VulkanRenderer::recordShadowAtlas(VkCommandBuffer commandBuffer,
                 const auto y = (i / 2) * targets.sunShadowTileSize_;
                 const float tile = static_cast<float>(targets.sunShadowTileSize_);
                 const VkViewport shadowViewport{static_cast<float>(x), static_cast<float>(y), tile, tile, 0.0f, 1.0f};
-                const VkRect2D shadowScissor{{static_cast<std::int32_t>(x), static_cast<std::int32_t>(y)},
-                                            {targets.sunShadowTileSize_, targets.sunShadowTileSize_}};
+                const auto uv = targets.shadowReceivers[i].uvBounds();
+                const auto lo = glm::ivec2(glm::floor(glm::vec2(uv) * tile));
+                const auto hi = glm::ivec2(glm::ceil(glm::vec2(uv.z, uv.w) * tile));
+                const VkRect2D shadowScissor{{static_cast<std::int32_t>(x) + lo.x, static_cast<std::int32_t>(y) + lo.y},
+                                            {static_cast<std::uint32_t>(hi.x - lo.x), static_cast<std::uint32_t>(hi.y - lo.y)}};
                 vkCmdSetViewport(commandBuffer, 0, 1, &shadowViewport);
                 vkCmdSetScissor(commandBuffer, 0, 1, &shadowScissor);
                 draw(i);

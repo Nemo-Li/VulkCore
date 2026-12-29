@@ -41,6 +41,14 @@ float skyCloudSunTransmission(vec3 scenePosition) {
     vec3 world = daylightWorldPosition(scenePosition);
     if (world.y >= kCumulusBottomHeight) return 1.0;
     vec2 hit = world.xz + ubo.sunLightDirection.xz * ((kCumulusBottomHeight - world.y) / sunHeight);
+    if (ubo.terrainStyle.x > 0.5) {
+        // Smaller, slower patches of shadow break up the rolling slopes.
+        // Keep the same projection on the trees and the ground below.
+        vec2 shadeUv = (hit - vec2(0.84, 0.33) * ubo.daylight.y) / 158.0;
+        vec4 bank = textureLod(skyCloudFields, shadeUv, 1.0);
+        float cover = smoothstep(0.49, 0.63, bank.r * 0.66 + bank.a * 0.34);
+        return 1.0 - 0.47 * cover * smoothstep(0.05, 0.24, sunHeight);
+    }
     const vec2 shadowPeriod = vec2(440.0, 440.0);
     const vec2 shadowWind = vec2(9.0, 4.0);
     const vec2 shadowOffset = vec2(0.19, 0.34);

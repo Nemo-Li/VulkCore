@@ -30,7 +30,15 @@ void main() {
     vec3 diskLight = sunlight * vec3(1.0, 0.97, 0.86) * sunVisibility;
 
     vec3 color;
-    if (ubo.daylight.w > 0.5) {
+    if (ubo.terrainStyle.x > 0.5 && ubo.daylight.w < 0.5 && sun.y > 0.0) {
+        // 草原只调整晴空底色，云层与其他场景共用同一套体积云渲染。
+        float h = max(0.0, ray.y);
+        vec3 sky = mix(vec3(0.061,0.188,0.46), vec3(0.144,0.46,0.86), exp(-2.9 * h));
+        sky = mix(sky, vec3(0.70,0.90,1.0), exp(-6.8 * h));
+        sky += vec3(0.56,0.45,0.31) * pow(max(sunCosine, 0.0), 7.0);
+        float day = smoothstep(0.0, 0.32, sun.y) * clamp(0.55 * ubo.sunLightDirection.w, 0.0, 1.0);
+        color = sky * day + diskLight * 2.8 * disk;
+    } else if (ubo.daylight.w > 0.5) {
         // 显式指定的旧场景贴图保留原有纬向渐变和合成方式。
         float latitude = acos(clamp(ray.y, -1.0, 1.0)) / PI;
         vec3 palette = texture(skyboxTexture, vec2(0.5, latitude)).rgb;

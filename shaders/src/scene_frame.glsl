@@ -28,7 +28,8 @@ layout(set = 0, binding = VULKCORE_SCENE_FRAME_BINDING) uniform UniformBufferObj
     vec4 environmentFogRanges; // 起止距离、低处雾底部高度、顶部高度，结束距离为零时禁用。
     vec4 environmentFogColor; // 线性 RGB，距离雾最大权重。
     vec4 environmentFogHeightColor; // 线性 RGB，高度雾最大权重。
-    vec4 reservedCloudPuffs[30];
+    vec4 terrainStyle; // x 表示程序化草原，切换天空时保持地表风格。
+    vec4 reservedCloudPuffs[29];
     mat4 sunShadowMatrices[3];
     vec4 sunShadowParams; // xy 视空间分界，z 单级分辨率，w 启用标记。
     vec4 sunShadowBias;

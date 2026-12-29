@@ -248,6 +248,7 @@ public:
     );
 
     const TerrainSceneHeader& header() const { return header_; }
+    bool isMeadow() const { return meadow_; }
     const std::vector<TerrainMaterialInfo>& materialInfos() const { return materialInfos_; }
     const std::vector<TerrainChunk>& chunks() const { return chunks_; }
     const glm::vec3& boundsMinimum() const { return boundsMinimum_; }
@@ -287,6 +288,7 @@ private:
     const TerrainTile* renderedTileAtWorld(glm::vec2 position) const;
 
     TerrainSceneHeader header_;
+    bool meadow_ = false;
     std::vector<TerrainMaterialInfo> materialInfos_;
     std::vector<TerrainChunk> chunks_;
     std::vector<std::vector<TerrainMaterialSample>> materialTiles_;

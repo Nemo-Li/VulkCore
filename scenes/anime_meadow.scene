@@ -1,24 +1,24 @@
 # VulkCore scene
 terrain_resource "../assets/anime_meadow"
 skybox 1 ""
-grass_settings 0.66 ""
+grass_settings 0.76 ""
 terrain_details 1
 grass_growth 8 27 3.2
-grass_blade_width 0.026 0.049
+grass_blade_width 0.023 0.046
 player_present 1
 player_click_to_move 0
-player_move_speed_multiplier 0.82
+player_move_speed_multiplier 1.64
 player_camera_follow_distance 0.85
-player_camera_height 2.05
-player_spawn_position 0 10 0
+player_camera_height 3.65
+player_spawn_position 0 10 9.5
 node_render 3791650816 0
-hdr_composition 5 0.94 0.28 0.085 0.72 0.97 1 0 0 0 1
+hdr_composition 5 0.85 0.35 0.115 0.75 0.96 1 0 0 0 1
 distance_fog 30 260 0.72 0.64 0.84 0.96 0.35 0.68 0.92
-environment_fog 15 193 0.62 0.33 0.58 0.84 9 29 0.16 0.52 0.76 0.87
+environment_fog 5 191 0.67 0.33 0.59 0.76 11 30 0.20 0.55 0.77 0.87
 floating_mist 0.12
 sun_present 0
 ambient_color 0.58 0.80 1
 ambient_intensity 0.94
-sun_light_direction -0.67 0.64 0.38
+sun_light_direction -0.60 0.70 0.38
 sun_light_color 1 0.94 0.76
-sun_light_intensity 2.20
+sun_light_intensity 2.08

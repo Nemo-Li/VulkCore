@@ -110,6 +110,8 @@ void Application::initWindow(int width, int height, bool hidden) {
 
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_VISIBLE, hidden ? GLFW_FALSE : GLFW_TRUE);
+    // Window decorations can shrink a desktop-sized offscreen capture on Windows.
+    if (hidden) glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
 #ifdef GLFW_COCOA_RETINA_FRAMEBUFFER
     if (hidden) glfwWindowHint(GLFW_COCOA_RETINA_FRAMEBUFFER, GLFW_FALSE);
 #endif

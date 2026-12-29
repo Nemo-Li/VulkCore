@@ -1581,7 +1581,8 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 if (prepared.meadow && !stopping()) {
                     const auto& meadow = *prepared.meadow;
                     for (auto& vertex : prepared.terrainMesh.vertices) {
-                        vertex.texCoord = {meadow.trailOffset({vertex.position.x, vertex.position.z}), meadow.trailWidth};
+                        const glm::vec2 point{vertex.position.x, vertex.position.z};
+                        vertex.texCoord = {meadow.trailEdge(point), meadow.trailOffset(point)};
                     }
                     prepared.scenery = meadow.populate(*prepared.terrain);
                 } else if (!stopping()) {

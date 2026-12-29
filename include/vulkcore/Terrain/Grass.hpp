@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -133,6 +134,14 @@ public:
 
     const std::vector<GrassInstance>& instances() const { return instances_; }
     const std::vector<GrassDrawRange>& ranges() const { return ranges_; }
+    // Prefixes of a prediction are immutable until its generation changes.
+    // A generation becomes active only when its anchor is actually reached.
+    std::uint64_t activeGeneration() const { return activeGeneration_; }
+    std::uint64_t pendingGeneration() const { return pending_.anchor ? generation_ : 0; }
+    std::span<const GrassInstance> pendingInstances() const {
+        if (!pending_.anchor) return {};
+        return pending_.instances;
+    }
 
 private:
     struct Cell {
@@ -145,7 +154,8 @@ private:
     };
     using CellCoordinate = std::pair<int, int>;
 
-    Cell buildCell(const TerrainScene& terrain, GrassLod lod, CellCoordinate coordinate) const;
+    void appendCellRows(const TerrainScene& terrain, GrassLod lod, CellCoordinate coordinate,
+                        Cell& cell, int beginRow, int endRow) const;
     void scatterTerrainDetails(const TerrainScene& terrain, CellCoordinate coordinate, Cell& cell) const;
 
     void invalidate();
@@ -157,7 +167,20 @@ private:
     std::array<glm::vec3, 256> detailMaterials_{}; // Exposed rock or snow, beach sand, and stony ground.
     std::map<CellCoordinate, std::vector<TerrainDetailTree>> detailTrees_;
     std::optional<CellCoordinate> anchor_;
+    // An unpublished stream for the next meadow anchor. A prediction may
+    // finish early, be abandoned, or be completed synchronously on arrival.
+    struct PendingCoverage {
+        std::optional<CellCoordinate> anchor;
+        std::size_t nextCell = 0;
+        Cell partial;
+        int nextRow = 0;
+        bool ready = false;
+        std::vector<GrassInstance> instances;
+        std::vector<GrassDrawRange> ranges;
+    } pending_;
+    glm::vec2 lastCenter_{0};
     std::uint64_t generation_ = 0;
+    std::uint64_t activeGeneration_ = 0;
     std::array<std::map<CellCoordinate, Cell>, kGrassLods.size()> cells_;
     std::vector<GrassInstance> instances_;
     std::vector<GrassDrawRange> ranges_;

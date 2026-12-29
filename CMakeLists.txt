@@ -639,6 +639,11 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     target_link_libraries(vulkcore_render_sample PRIVATE vulkcore_render_vk vulkcore_terrain vulkcore_support ${VULKCORE_GLFW_TARGET})
     add_dependencies(vulkcore_render_sample VulkCoreShaders)
 
+    add_executable(vulkcore_shadow_receivers tests/ShadowReceiverSmoke.cpp)
+    target_include_directories(vulkcore_shadow_receivers PRIVATE include)
+    target_link_libraries(vulkcore_shadow_receivers PRIVATE ${VULKCORE_GLM_TARGET})
+    add_test(NAME vulkcore_shadow_receivers COMMAND vulkcore_shadow_receivers)
+
     add_executable(vulkcore_frame_protocol tests/FrameProtocol.cpp)
     target_link_libraries(vulkcore_frame_protocol PRIVATE vulkcore_render_data)
     add_test(NAME vulkcore_frame_protocol COMMAND vulkcore_frame_protocol)

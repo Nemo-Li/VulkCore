@@ -995,6 +995,7 @@ std::unique_ptr<TerrainScene> TerrainScene::generateMeadow(
     constexpr int side = 4;
     constexpr float span = 96.0f;
     auto scene = std::unique_ptr<TerrainScene>(new TerrainScene());
+    scene->meadow_ = true;
     scene->header_ = {span * kTerrainGridSize / kTerrainWorldExtentMultiplier, 96.0f,
                       1.0f, side * side};
     scene->boundsMinimum_ = glm::vec3(std::numeric_limits<float>::max());
