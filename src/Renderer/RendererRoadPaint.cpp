@@ -20,12 +20,7 @@ bool Renderer::terrainEditorActive() const {
 }
 
 void Renderer::updateRoadIndex() {
-    const bool useRoadLayout =
-#ifndef VULKCORE_OHOS
-        terrainScene_ && terrainScene_->hasRoadMesh();
-#else
-        false;
-#endif
+    const bool useRoadLayout = terrainScene_ && terrainScene_->hasRoadLayout();
     const auto revision = useRoadLayout
         ? (0x8000000000000000ull + terrainScene_->roadRevision())
         : session_.roadPaint_.revision();

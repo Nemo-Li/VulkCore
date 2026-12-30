@@ -245,7 +245,7 @@ bool DesktopEditor::drawGameEditor() {
             };
             tool("Locate Player", SceneEditTool::LocatePlayer);
             tool("Place SBFRES Models", SceneEditTool::PlaceModels);
-            if (!backend_.terrainScene_->hasRoadMesh()) tool("Road Brush", SceneEditTool::RoadBrush);
+            if (!backend_.terrainScene_->hasRoadLayout()) tool("Road Brush", SceneEditTool::RoadBrush);
             tool("Select / Transform", SceneEditTool::SelectTransform);
             ImGui::EndMenu();
         }

@@ -28,7 +28,7 @@ bool insideTerrainViewport(const glm::vec4& viewport, ImVec2 point) {
 } // namespace
 
 bool DesktopEditor::paintRoad(glm::vec2 point, bool continuing) {
-    if (!backend_.terrainEditorActive() || backend_.terrainScene_->hasRoadMesh() || backend_.sceneLoad_ ||
+    if (!backend_.terrainEditorActive() || backend_.terrainScene_->hasRoadLayout() || backend_.sceneLoad_ ||
         sceneEditTool_ != SceneEditTool::RoadBrush || session_.pending() != SceneChange::None) return false;
     return session_.paintRoad(roadBrushSurface_, roadBrushRadius_, point, continuing);
 }
@@ -179,7 +179,7 @@ void DesktopEditor::updateTerrainEditorTool(const glm::mat4& clipFromScene, bool
         return;
     }
 
-    if (backend_.terrainScene_->hasRoadMesh()) return;
+    if (backend_.terrainScene_->hasRoadLayout()) return;
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         roadBrushDragging_ = overScene;
         roadStrokeHasPoint_ = false;

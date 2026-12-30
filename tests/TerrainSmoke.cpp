@@ -416,6 +416,31 @@ Rails:
     require(rejected, "an invalid road layout must report the source file");
 }
 
+void checkGameTrails() {
+    using namespace VulkCore;
+    const std::filesystem::path assets(VULKCORE_TERRAIN_TEST_ASSETS);
+    const auto root = assets / "terrain";
+    auto terrain = TerrainScene::load(root / "MainField.tscb", root, root / "terrain_water");
+    terrain->setRoadLayout(loadTerrainRoadLayout(assets / "road_layouts/game.yml"));
+    require(terrain->hasRoadLayout() && !terrain->hasRoadMesh() && terrain->buildRoadGpuIndex().at(0) > 0,
+        "painted trails need a GPU distance index without a raised mesh");
+    require(terrain->roadContains({-180, 420}), "the game spawn must be on the meadow trail");
+    std::map<std::pair<float, float>, int> junctions;
+    for (const auto& path : terrain->roadPaths()) {
+        for (const auto& p : path.points) {
+            const auto height = terrain->renderedHeightAtWorld(p);
+            const auto water = terrain->waterHeightAtWorld(p);
+            require(height && (!water || *water < *height), "trail centreline outside dry terrain");
+            ++junctions[{p.x, p.y}];
+        }
+    }
+    require(std::ranges::count_if(junctions, [](const auto& entry) { return entry.second > 1; }) >= 3,
+        "trails must meet at shared junctions");
+    terrain->setRoadLayout({});
+    require(!terrain->hasRoadLayout() && !terrain->roadContains({-180, 420}) &&
+        terrain->buildRoadGpuIndex().at(0) == 0, "clearing trails must invalidate CPU and GPU coverage");
+}
+
 void checkFieldDetails(VulkCore::TerrainScene& terrain) {
     using namespace VulkCore;
     MeadowDetails field;
@@ -598,6 +623,10 @@ void checkGrassCoverage() {
     require(cardsInCell == 40 * 40, "every root in a fully covered LOD1 cell must have one billboard");
     const auto roadMesh = scene->buildRoadMesh({TerrainRoadPath{4.0f, {{90, 96}, {110, 96}}}});
     require(!roadMesh.indices.empty(), "grass fixture road must generate");
+    const auto roadIndex = scene->buildRoadGpuIndex();
+    scene->setRoadLayout(scene->roadPaths());
+    require(scene->hasRoadLayout() && !scene->hasRoadMesh() && scene->buildRoadGpuIndex() == roadIndex,
+        "painted trails must preserve the centreline index while dropping mesh geometry");
     checkFieldDetails(*scene);
     GrassCoverage grassBesideRoad;
     grassBesideRoad.update(*scene, {96.0f, 96.0f});
@@ -614,6 +643,16 @@ void checkGrassCoverage() {
     require(grassBesideRoad.instances().size() < grass.instances().size() &&
         flowersOnRoad == 0 && grassOnRoad < grassBesideRoad.instances().size() / 4,
         "road must strongly thin grass into sparse tufts and exclude flowers from its core");
+    grassBesideRoad.setMeadowShading(true);
+    grassBesideRoad.update(*scene, {96.0f, 96.0f});
+    for (const auto& range : grassBesideRoad.ranges()) {
+        if (!isGrassVegetation(range.lod)) continue;
+        for (std::uint32_t i = 0; i < range.instanceCount; ++i) {
+            const auto& root = grassBesideRoad.instances()[range.firstInstance + i].rootHeight;
+            require(scene->roadInfoAtWorld({root.x, root.z}).edgeDistance >= -0.12f,
+                "painted trail centre must stay free of grass");
+        }
+    }
     using Habitat = TerrainDetailHabitat;
     GrassCoverage terrainDetails;
     terrainDetails.setTerrainDetails({
@@ -946,6 +985,7 @@ int main() {
         checkGrassCoverage();
         checkRoadMesh();
         checkRoadLayout();
+        checkGameTrails();
         checkFrustum();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

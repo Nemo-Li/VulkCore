@@ -268,6 +268,10 @@ public:
     TerrainMacroAlbedo bakeMacroAlbedo(const TerrainMaterialLayers& layers,
         const std::array<glm::vec4, 256>& palette, const std::atomic<bool>* cancelled = nullptr) const;
     TerrainGrassSurface bakeGrassSurface(const std::atomic<bool>* cancelled = nullptr) const;
+    // Meadow trails are painted on the terrain itself. Only the legacy
+    // surface needs the additional raised triangle strip.
+    void setRoadLayout(std::vector<TerrainRoadPath> paths, const std::atomic<bool>* cancelled = nullptr);
+    bool hasRoadLayout() const { return !roadSegments_.empty(); }
     TerrainMeshData buildRoadMesh(
         std::vector<TerrainRoadPath> paths, const std::atomic<bool>* cancelled = nullptr);
     bool hasRoadMesh() const { return !roadCells_.empty(); }

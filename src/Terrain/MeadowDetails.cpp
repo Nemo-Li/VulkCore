@@ -277,7 +277,7 @@ void MeadowDetails::scatter(const TerrainScene& terrain, Key key, Tile& tile, bo
     }
     // A road can cut across any part of the field. Replant small patches along
     // its actual shoulder, leaving intermittent bare verges and the track clear.
-    if (terrain.hasRoadMesh()) {
+    if (terrain.hasRoadLayout()) {
         for (int i = 0; i < 20 * 20; ++i) {
             const auto roll = seed + 104729u * (i + 1);
             if (randomUnit(roll) > 0.62f) continue;

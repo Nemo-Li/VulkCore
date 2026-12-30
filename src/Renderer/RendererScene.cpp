@@ -254,6 +254,7 @@ void Renderer::initializeEmptyScene() {
     }
     session_.simulation_ = {};
     session_.simulation_.patrolRandom.seed(std::random_device{}());
+    destroyMiniMap();
     terrainScene_.reset();
     gpu_.usesRoadMesh = false;
     grassCoverage_ = {};
@@ -1538,6 +1539,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         TerrainMeshData terrainMesh;
         TerrainMeshData waterMesh;
         TerrainMeshData roadMesh;
+        DecodedTexturePixels miniMap;
         std::optional<TerrainMaterialImages> terrainMaterials;
         std::optional<TerrainWaterImages> waterTextures;
         std::string waterTextureError;
@@ -1552,7 +1554,9 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     const auto* cancelled = incremental ? &sceneLoadCancelled_ : nullptr;
     const auto inlineRoadPathCount = source.savedRoadPaths.size();
     auto prepare = [terrainPath = source.terrainPath, roadLayoutPath = source.roadLayoutPath,
-                    waterPath = source.waterPath, terrainDetails = source.terrainDetails, models = std::move(modelsToPrepare),
+                    waterPath = source.waterPath, terrainDetails = source.terrainDetails,
+                    paintTrails = source.terrainMeadowShading, player = source.sceneHasPlayer,
+                    models = std::move(modelsToPrepare),
                     paths = std::move(source.savedRoadPaths), &preparationProgress, cancelled]() mutable {
         const auto stopping = [cancelled] {
             return cancelled && cancelled->load(std::memory_order_relaxed);
@@ -1594,10 +1598,17 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                         prepared.roadLayoutError = roadError.what();
                     }
                 }
-                prepared.roadMesh = prepared.terrain->buildRoadMesh(std::move(paths), cancelled);
+                if (paintTrails && !prepared.meadow) {
+                    prepared.terrain->setRoadLayout(std::move(paths), cancelled);
+                } else {
+                    prepared.roadMesh = prepared.terrain->buildRoadMesh(std::move(paths), cancelled);
+                }
                 if (!stopping() && !roadLayoutPath.empty() && prepared.roadLayoutError.empty() &&
-                    !prepared.terrain->hasRoadMesh()) {
+                    !prepared.terrain->hasRoadLayout()) {
                     prepared.roadLayoutError = "no road surface overlaps the loaded terrain";
+                }
+                if (player && !prepared.meadow && !stopping()) {
+                    prepared.miniMap = bakeMiniMap(*prepared.terrain, cancelled);
                 }
                 if (prepared.meadow && !stopping()) {
                     prepared.scenery = prepared.meadow->populate(*prepared.terrain);
@@ -1781,17 +1792,23 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 appendWaterToScene(assets.waterMesh);
                 assets.waterMesh = {};
                 terrainScene_ = std::move(assets.terrain);
-                gpu_.usesRoadMesh = terrainScene_->hasRoadMesh();
-                if (!terrainScene_->hasRoadMesh()) {
+                if (!assets.miniMap.rgba.empty()) {
+                    miniMapTexture_ = std::make_unique<Texture>(*gpu_.frames.context_, assets.miniMap, false,
+                        TextureColorSpace::Srgb, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                        VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+                    miniMapZoom_ = terrainScene_->hasRoadLayout() ? 3.0f : 1.0f;
+                }
+                gpu_.usesRoadMesh = terrainScene_->hasRoadLayout();
+                if (!terrainScene_->hasRoadLayout()) {
                     session_.roadPaint_ = std::move(source.savedRoadPaint);
                     ochreDirtRatio_ = source.savedOchreDirtRatio;
                 }
                 terrainResourcePath_ = source.terrainPath;
                 roadLayoutPath_ = source.roadLayoutPath;
                 inlineRoadPathCount_ = inlineRoadPathCount;
-                if (terrainScene_->hasRoadMesh()) {
-                    std::cerr << "Loaded " << terrainScene_->roadPaths().size() << " road centerlines, "
-                              << assets.roadMesh.indices.size() / 3 << " road triangles\n";
+                if (terrainScene_->hasRoadLayout()) {
+                    std::cerr << "Loaded " << terrainScene_->roadPaths().size() << " road centerlines"
+                              << (terrainMeadowShading_ ? " painted on terrain" : "") << '\n';
                 }
                 waterResourcePath_ = source.waterPath;
                 if (source.sceneHasPlayer) {
@@ -2453,7 +2470,7 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
     for (const auto& batch : session_.placementBatches_) snapshot.placements.push_back(batch.layout);
     if (terrainScene_) {
         snapshot.hasTerrain = true;
-        snapshot.hasRoadMesh = terrainScene_->hasRoadMesh();
+        snapshot.hasRoadMesh = terrainScene_->hasRoadLayout();
         resources.terrainDetails = terrainDetailsEnabled_;
         resources.terrainMeadowShading = terrainMeadowShading_;
         resources.grassHeightScale = grassHeightScale_;

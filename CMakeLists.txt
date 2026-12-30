@@ -122,7 +122,7 @@ foreach(SHADER_SOURCE IN LISTS VULKCORE_SHADER_SOURCES)
     list(APPEND VULKCORE_SHADER_BINARIES "${SHADER_BINARY}")
 endforeach()
 
-# The mobile terrain shader omits the road buffer and fragment queries.
+# Mobile uses the road index for painted trails and omits the desktop material blend.
 set(OHOS_TERRAIN_SOURCE "${VULKCORE_SHADER_SOURCE_DIR}/shader_terrain.frag")
 set(OHOS_TERRAIN_BINARY "${VULKCORE_SHADER_BINARY_DIR}/ohos/shader_terrain.frag.spv")
 add_custom_command(
@@ -745,6 +745,7 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     target_include_directories(vulkcore_terrain_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(vulkcore_terrain_smoke PRIVATE vulkcore_terrain)
     target_compile_definitions(vulkcore_terrain_smoke PRIVATE
+        VULKCORE_TERRAIN_TEST_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets"
         VULKCORE_MEADOW_TEST_RECIPE="${CMAKE_CURRENT_SOURCE_DIR}/assets/anime_meadow/meadow.yml")
     add_test(NAME vulkcore_terrain_smoke COMMAND vulkcore_terrain_smoke)
 endif()

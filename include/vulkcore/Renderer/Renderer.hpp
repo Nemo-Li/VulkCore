@@ -149,6 +149,8 @@ private:
     void buildSceneLoadingFrame();
     std::optional<glm::vec3> terrainHitAtMouse(const glm::mat4& clipFromScene) const;
     std::optional<glm::vec3> terrainHitAtScreen(const glm::mat4& clipFromScene, glm::vec2 screen) const;
+    static DecodedTexturePixels bakeMiniMap(const TerrainScene& terrain, const std::atomic<bool>* cancelled);
+    void destroyMiniMap();
     bool drawMiniMap(const glm::vec2& viewportOrigin, const glm::vec2& viewportSize);
     bool canIssuePlayerMove() const;
     void issuePlayerMove(const glm::vec3& destination);
@@ -407,6 +409,9 @@ private:
     bool toolUiVisible_ = true;
     bool fullscreen_ = false;
     bool miniMapVisible_ = true;
+    float miniMapZoom_ = 3.0f;
+    std::unique_ptr<Texture> miniMapTexture_;
+    VkDescriptorSet miniMapDescriptor_ = VK_NULL_HANDLE;
     bool screenshotFromToolbar_ = false;
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
     bool effectEditorSelected_ = false;

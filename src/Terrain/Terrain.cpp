@@ -1665,7 +1665,7 @@ float roadLayoutHalfWidth(float baseHalfWidth, glm::vec2 closest, glm::vec2 outw
 }
 } // namespace
 
-TerrainMeshData TerrainScene::buildRoadMesh(
+void TerrainScene::setRoadLayout(
     std::vector<TerrainRoadPath> paths, const std::atomic<bool>* cancelled
 ) {
     roadPaths_ = std::move(paths);
@@ -1673,14 +1673,6 @@ TerrainMeshData TerrainScene::buildRoadMesh(
     roadSegmentCells_.clear();
     roadCells_.clear();
     ++roadRevision_;
-    TerrainMeshData mesh;
-    const auto indexTriangle = [&](const RoadTriangle& triangle) {
-        const auto [minX, minZ] = roadCell(glm::min(glm::min(triangle[0], triangle[1]), triangle[2]));
-        const auto [maxX, maxZ] = roadCell(glm::max(glm::max(triangle[0], triangle[1]), triangle[2]));
-        for (int z = minZ; z <= maxZ; ++z) {
-            for (int x = minX; x <= maxX; ++x) roadCells_[{x, z}].push_back(triangle);
-        }
-    };
     const auto indexSegment = [&](std::uint32_t segIndex, glm::vec2 a, glm::vec2 b, float halfWidth) {
         const glm::vec2 pad(halfWidth * kRoadLayoutMaxWidthScale + kRoadLayoutVergePadding);
         const auto [minX, minZ] = roadSegmentCell(glm::min(a, b) - pad);
@@ -1690,6 +1682,12 @@ TerrainMeshData TerrainScene::buildRoadMesh(
         }
     };
     for (std::uint32_t pathId = 0; pathId < roadPaths_.size(); ++pathId) {
+        if (loadCancelled(cancelled)) {
+            roadPaths_.clear();
+            roadSegments_.clear();
+            roadSegmentCells_.clear();
+            return;
+        }
         const auto& path = roadPaths_[pathId];
         if (path.points.size() < 2) continue;
         const float halfWidth = path.width * 0.5f;
@@ -1697,10 +1695,31 @@ TerrainMeshData TerrainScene::buildRoadMesh(
             const glm::vec2 a = path.points[i - 1];
             const glm::vec2 b = path.points[i];
             if (glm::dot(b - a, b - a) <= 1e-6f) continue;
+            const auto pad = glm::vec2(halfWidth * kRoadLayoutMaxWidthScale);
+            if (glm::any(glm::lessThan(glm::max(a, b) + pad, glm::vec2(boundsMinimum_.x, boundsMinimum_.z))) ||
+                glm::any(glm::greaterThan(glm::min(a, b) - pad, glm::vec2(boundsMaximum_.x, boundsMaximum_.z)))) continue;
             const auto segIndex = static_cast<std::uint32_t>(roadSegments_.size());
             roadSegments_.push_back({a, b, halfWidth, pathId});
             indexSegment(segIndex, a, b, halfWidth);
         }
+    }
+}
+
+TerrainMeshData TerrainScene::buildRoadMesh(
+    std::vector<TerrainRoadPath> paths, const std::atomic<bool>* cancelled
+) {
+    setRoadLayout(std::move(paths), cancelled);
+    TerrainMeshData mesh;
+    const auto indexTriangle = [&](const RoadTriangle& triangle) {
+        const auto [minX, minZ] = roadCell(glm::min(glm::min(triangle[0], triangle[1]), triangle[2]));
+        const auto [maxX, maxZ] = roadCell(glm::max(glm::max(triangle[0], triangle[1]), triangle[2]));
+        for (int z = minZ; z <= maxZ; ++z) {
+            for (int x = minX; x <= maxX; ++x) roadCells_[{x, z}].push_back(triangle);
+        }
+    };
+    for (const auto& path : roadPaths_) {
+        if (path.points.size() < 2) continue;
+        const float halfWidth = path.width * 0.5f;
         const int columns = std::max(2, static_cast<int>(std::ceil(path.width / kTerrainRoadSampleSpacing)));
         const std::size_t last = path.points.size() - 1;
         const bool closed = last > 2 && path.points.front() == path.points.back();

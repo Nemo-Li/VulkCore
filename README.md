@@ -375,13 +375,15 @@ macOS 编辑器顶部的 `Effects` 标签支持粒子、网格、拖尾、灯光
 
 #### 坐标路网
 
-`scenes/game.scene` 通过 `terrain_road_layout "../assets/road_layouts/game.yml"` 引用道路布局。该记录接受相对于场景的 YAML 文件路径，也可引用包含多个 YAML 分区的目录。加载器读取 `Rails` 中 `UnitConfigName` 为 `NavigationMeshRoad` 的条目，用 `RailPoints[].Translate` 的 X、Z 作为世界坐标，从地形采样 Y 生成黄土路面，并在路面范围内避让草叶。
+`scenes/game.scene` 通过 `terrain_road_layout "../assets/road_layouts/game.yml"` 引用道路布局。该记录接受相对于场景的 YAML 文件路径，也可引用包含多个 YAML 分区的目录。加载器读取 `Rails` 中 `UnitConfigName` 为 `NavigationMeshRoad` 的条目，用 `RailPoints[].Translate` 的 X、Z 作为世界坐标。相邻道路用相同的坐标连接路口。
+
+`game` 使用按当前地形和水域布置的贝塞尔曲线。主路穿过出生点，沿平原和山脚展开，支路连接湖岸与高地。开启 `terrain_meadow_shading` 后，着色器将到道路边缘的距离转换成草甸覆盖值，复用 `anime_meadow` 的沙土、车辙、碎石和草缘绘制逻辑。道路直接绘制在地形上。草叶、花丛、岩石和树林按同一套路网避让。
 
 `Width` 单位为米，默认 4.8 m。`RailType` 可用 `Linear` 或 `Bezier`，后者的 `ControlPoints` 是相对于当前点的入向、出向偏移。缺少控制点时，该段仍可沿节点连线铺设。`IsClosed: true` 会接通首尾。编辑布局后重新打开场景即可看到变化。
 
 #### 地形道路笔刷
 
-打开包含地形且未铺设道路网格的场景后按 `F5` 进入编辑模式，从 **Edit Tool** 选择 **Road Brush**。在右侧面板选择黄土路（`Ochre dirt`）、碎石、石板或橡皮擦，并设置以米为单位的笔刷半径。黄土路的半径沿笔画连续变化，幅度在设定半径的 ±22% 内。`View` 可切换透视和正交俯视，两种视角共用同一份道路数据。
+打开包含地形且未指定坐标路网的场景后按 `F5` 进入编辑模式，从 **Edit Tool** 选择 **Road Brush**。在右侧面板选择黄土路（`Ochre dirt`）、碎石、石板或橡皮擦，并设置以米为单位的笔刷半径。黄土路的半径沿笔画连续变化，幅度在设定半径的 ±22% 内。`View` 可切换透视和正交俯视，两种视角共用同一份道路数据。
 
 在视口内按住左键拖动绘制，按住右键拖动环绕相机，用 `WASD` 平移，滚轮缩放。选择黄土路时，`Ochre dirt mix` 可实时调整场景内所有黄土路的路心占比（默认 80%），路肩保留更多原地表。点击 `Save` 将道路及占比写入当前 `.scene` 文件。需要移动物体时，从 `Edit Tool` 切换到 `Select / Transform`。
 
@@ -404,7 +406,7 @@ Player 移动。未设置该字段时继续显示程序化胶囊，也可以在 
 - `game.scene` 中按 `Q` 播放全身施法动作 `Spell1C`，龙卷风沿施法时的朝向飞行并击飞敌人。敌人腾空时按 `R` 追击最近的空中目标，播放 `Spell4`，收招后镜头恢复。
 - `game.scene` 中的 5 只提莫（`assets/models/local/teemo/teemo.glb`）在玩家出生点周围 5–14 米随机出现。它们从当前位置选择新路线，首次在 5–25 秒内各自放下 `teemo_mushroom.glb` 蘑菇，之后每隔 120 秒放一次。未触发的蘑菇保留 10 分钟；蘑菇模型通过场景的 `mushroom_model_resource` 指定。
 - 踩中蘑菇会引爆孢子，使移动速度降低 40%，持续 3 秒。连续触发会刷新持续时间，跳过蘑菇可以避开。减速期间角色脚下有绿色光环。
-- 游戏视口右下角默认显示小地图，按 `M` 显示或隐藏。地图按地形边界和高度绘制。
+- 游戏视口右下角默认显示小地图，按 `M` 显示或隐藏。地图显示地形起伏和水域。带坐标路网的场景会跟随玩家，金色粗线表示主路，浅色细线表示支路。将鼠标移到地图上滚动滚轮可以缩放，缩到最小时可查看全图。
 - 动态刚体位置/速度同步到 Player 渲染节点和相机目标
 - Player Inspector 中的落地状态与实时速度信息
 

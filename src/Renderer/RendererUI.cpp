@@ -77,6 +77,7 @@ void Renderer::shutdownImGui() {
 #ifdef VULKCORE_DESKTOP_EDITOR
     editor_.destroyViewerTexture();
 #endif
+    destroyMiniMap();
     ImGui_ImplVulkan_Shutdown();
     shutdownWindowImGui();
     ImGui::DestroyContext();
@@ -164,6 +165,53 @@ void Renderer::updateCameraOrbit(bool viewportHovered) {
     if (effectCamera_ && !playerController_.active() && !transitionSettings_.enabled) session_.changed();
 }
 
+// Sample once on the scene preparation thread. Hill shading and shorelines
+// remain continuous across tile boundaries at every map zoom.
+DecodedTexturePixels Renderer::bakeMiniMap(const TerrainScene& terrain, const std::atomic<bool>* cancelled) {
+    constexpr int size = 512;
+    const auto lo = terrain.boundsMinimum(), hi = terrain.boundsMaximum();
+    const glm::vec2 step((hi.x - lo.x) / size, (hi.z - lo.z) / size);
+    const float range = std::max(hi.y - lo.y, 1.0f);
+    DecodedTexturePixels map;
+    map.width = map.height = size;
+    map.rgba.resize(size * size * 4, 255);
+    std::array<float, size> north{};
+    for (int y = 0; y < size; ++y) {
+        if (cancelled && cancelled->load(std::memory_order_relaxed)) return {};
+        float west = 0;
+        for (int x = 0; x < size; ++x) {
+            const auto world = glm::vec2(lo.x, lo.z) + (glm::vec2(x, y) + 0.5f) * step;
+            const auto height = terrain.renderedHeightAtWorld(world);
+            const float h = height.value_or(lo.y);
+            glm::vec3 color(19, 35, 39);
+            if (height) {
+                const auto water = terrain.waterHeightAtWorld(world);
+                if (water && *water >= h) {
+                    color = glm::mix(glm::vec3(58, 144, 163), glm::vec3(26, 77, 109),
+                        glm::smoothstep(0.0f, 16.0f, *water - h));
+                } else {
+                    const float elevation = (h - lo.y) / range;
+                    const float slope = (x ? (h - west) / step.x : 0) + (y ? (h - north[x]) / step.y : 0);
+                    color = glm::mix(glm::vec3(35, 65, 59), glm::vec3(101, 131, 80),
+                        glm::smoothstep(0.0f, 0.32f, elevation));
+                    color = glm::mix(color, glm::vec3(170, 163, 131), glm::smoothstep(0.32f, 0.92f, elevation));
+                    color *= 1.0f + 0.25f * std::clamp(slope, -1.0f, 1.0f);
+                }
+            }
+            north[x] = west = h;
+            const auto index = 4 * (y * size + x);
+            for (int c = 0; c < 3; ++c) map.rgba[index + c] = static_cast<std::uint8_t>(color[c]);
+        }
+    }
+    return map;
+}
+
+void Renderer::destroyMiniMap() {
+    if (miniMapDescriptor_) ImGui_ImplVulkan_RemoveTexture(miniMapDescriptor_);
+    miniMapDescriptor_ = VK_NULL_HANDLE;
+    miniMapTexture_.reset();
+}
+
 bool Renderer::drawMiniMap(const glm::vec2& viewportOrigin, const glm::vec2& viewportSize) {
     if (!miniMapVisible_ || !terrainScene_ || !physicsWorld_ || !playerController_.active() ||
         !fixedFrameOutput_.empty()) {
@@ -186,7 +234,9 @@ bool Renderer::drawMiniMap(const glm::vec2& viewportOrigin, const glm::vec2& vie
     const float maxWidth = viewportSize.x - 2.0f * (margin + padding.x);
     const float maxHeight = viewportSize.y - 2.0f * (margin + padding.y) - lineHeight;
     const bool showCoordinates = std::min(maxWidth, maxHeight - lineHeight) >= 128.0f;
-    const float canvasSide = std::min({196.0f, maxWidth, maxHeight - (showCoordinates ? lineHeight : 0.0f)});
+    const bool hasRoads = terrainScene_->hasRoadLayout();
+    const float canvasSide = std::min({hasRoads ? 222.0f : 196.0f,
+        maxWidth, maxHeight - (showCoordinates ? lineHeight : 0.0f)});
     if (canvasSide < 64.0f) return false;
 
     const ImVec2 windowSize(canvasSide + 2.0f * padding.x,
@@ -221,43 +271,78 @@ bool Renderer::drawMiniMap(const glm::vec2& viewportOrigin, const glm::vec2& vie
     const bool mapHovered = ImGui::IsItemHovered();
     const bool mapClicked = ImGui::IsItemClicked(clickToMove ? ImGuiMouseButton_Right : ImGuiMouseButton_Left);
 
-    const float scale = canvasSide / std::max(worldWidth, worldDepth);
-    const ImVec2 mapSize(worldWidth * scale, worldDepth * scale);
+    const auto& position = playerController_.position();
+    const glm::vec2 worldMin(worldMinimum.x, worldMinimum.z);
+    const glm::vec2 extent(worldWidth, worldDepth);
+    if (mapHovered && hasRoads) {
+        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+        miniMapZoom_ = std::clamp(miniMapZoom_ * std::exp(0.20f * ImGui::GetIO().MouseWheel), 1.0f, 12.0f);
+    }
+    // The background, paths, markers and inverse click projection share this view.
+    const float zoom = hasRoads ? miniMapZoom_ : 1.0f;
+    const float scale = canvasSide * zoom / std::max(worldWidth, worldDepth);
+    const glm::vec2 viewSize = extent / zoom;
+    const glm::vec2 viewMin = worldMin + glm::clamp(glm::vec2(position.x, position.z) - worldMin - viewSize * 0.5f,
+        glm::vec2(0), extent - viewSize);
+    const ImVec2 mapSize(viewSize.x * scale, viewSize.y * scale);
     const ImVec2 mapMinimum(canvasMinimum.x + (canvasSide - mapSize.x) * 0.5f,
         canvasMinimum.y + (canvasSide - mapSize.y) * 0.5f);
     const ImVec2 mapMaximum(mapMinimum.x + mapSize.x, mapMinimum.y + mapSize.y);
     const auto worldToMap = [&](float x, float z) {
-        return ImVec2(mapMinimum.x + (x - worldMinimum.x) * scale,
-            mapMinimum.y + (z - worldMinimum.z) * scale);
+        return ImVec2(mapMinimum.x + (x - viewMin.x) * scale,
+            mapMinimum.y + (z - viewMin.y) * scale);
     };
 
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     drawList->AddRectFilled(canvasMinimum,
         ImVec2(canvasMinimum.x + canvasSide, canvasMinimum.y + canvasSide), IM_COL32(10, 18, 18, 255), 5.0f);
     drawList->PushClipRect(mapMinimum, mapMaximum, true);
-    const float heightRange = std::max(worldMaximum.y - worldMinimum.y, 0.0001f);
-    constexpr glm::vec3 lowColor(0.10f, 0.27f, 0.13f);
-    constexpr glm::vec3 middleColor(0.33f, 0.52f, 0.19f);
-    constexpr glm::vec3 highColor(0.52f, 0.50f, 0.38f);
-    if (terrainScene_->isMeadow()) {
+    if (miniMapTexture_) {
+        if (!miniMapDescriptor_) {
+            miniMapDescriptor_ = ImGui_ImplVulkan_AddTexture(miniMapTexture_->imageView(),
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+        const auto uv = (viewMin - worldMin) / extent;
+        drawList->AddImage((ImTextureID)miniMapDescriptor_, mapMinimum, mapMaximum,
+            {uv.x, uv.y}, {uv.x + 1.0f / zoom, uv.y + 1.0f / zoom});
+    } else if (terrainScene_->isMeadow()) {
         drawList->AddCircleFilled(worldToMap(0, 0), mapSize.x * 0.5f, IM_COL32(84, 133, 48, 255));
     }
-    for (const TerrainChunk& chunk : terrainScene_->chunks()) {
-        for (const TerrainTile& tile : chunk.tiles()) {
-            const auto& minimum = tile.boundsMinimum();
-            const auto& maximum = tile.boundsMaximum();
-            const auto start = worldToMap(minimum.x, minimum.z);
-            const auto end = worldToMap(maximum.x, maximum.z);
-            const float height = std::clamp(((minimum.y + maximum.y) * 0.5f - worldMinimum.y) / heightRange,
-                0.0f, 1.0f);
-            const glm::vec3 color = height < 0.58f ? glm::mix(lowColor, middleColor, height / 0.58f)
-                : glm::mix(middleColor, highColor, (height - 0.58f) / 0.42f);
-            drawList->AddRectFilled(start, end, ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, 1.0f)));
-            drawList->AddRect(start, end, IM_COL32(220, 238, 191, 24));
+
+    // Draw the dark borders first to leave junctions open. At overview
+    // scale hundreds of curve samples can project onto a single pixel.
+    std::vector<ImVec2> points;
+    for (bool outline : {true, false}) {
+        for (const auto& path : terrainScene_->roadPaths()) {
+            if (path.points.size() < 2) continue;
+            const bool mainRoad = path.width >= 3.2f;
+            const float width = (mainRoad ? 2.35f : 1.45f) * std::clamp(std::sqrt(zoom / 3.0f), 0.70f, 1.5f);
+            const ImU32 ink = outline ? IM_COL32(12, 10, 6, 232) :
+                mainRoad ? IM_COL32(255, 158, 42, 255) : IM_COL32(245, 218, 151, 255);
+            const auto flush = [&] {
+                if (points.size() > 1) {
+                    drawList->AddPolyline(points.data(), static_cast<int>(points.size()), ink,
+                        width + (outline ? 1.45f : 0.0f));
+                }
+                points.clear();
+            };
+            auto prev = worldToMap(path.points.front().x, path.points.front().y);
+            for (std::size_t i = 1; i < path.points.size(); ++i) {
+                const auto v = worldToMap(path.points[i].x, path.points[i].y);
+                if (std::max(v.x, prev.x) < mapMinimum.x - 4 || std::min(v.x, prev.x) > mapMaximum.x + 4 ||
+                    std::max(v.y, prev.y) < mapMinimum.y - 4 || std::min(v.y, prev.y) > mapMaximum.y + 4) {
+                    if (!points.empty()) flush();
+                } else {
+                    if (points.empty()) points.push_back(prev);
+                    const float dx = v.x - points.back().x, dy = v.y - points.back().y;
+                    if (i + 1 == path.points.size() || dx * dx + dy * dy >= 1.0f) points.push_back(v);
+                }
+                prev = v;
+            }
+            flush();
         }
     }
 
-    const auto& position = playerController_.position();
     const auto marker = worldToMap(position.x, position.z);
     const float yaw = playerController_.facingYawRadians();
     const ImVec2 facing(std::sin(yaw), std::cos(yaw));
@@ -266,21 +351,35 @@ bool Renderer::drawMiniMap(const glm::vec2& viewportOrigin, const glm::vec2& vie
         const auto& target = playerMoveMarker_->position;
         drawList->AddCircleFilled(worldToMap(target.x, target.z), 3.0f, IM_COL32(111, 250, 245, 220));
     }
-    drawList->AddCircle(marker, 7.0f, IM_COL32(30, 42, 28, 255), 20, 2.0f);
+    drawList->AddCircleFilled(marker, 9.0f, IM_COL32(3, 12, 17, 251));
+    drawList->AddCircle(marker, 9.0f, IM_COL32(255, 245, 192, 255), 24, 1.25f);
     drawList->AddTriangleFilled(
-        ImVec2(marker.x + facing.x * 10.0f, marker.y + facing.y * 10.0f),
+        ImVec2(marker.x + facing.x * 7.5f, marker.y + facing.y * 7.5f),
         ImVec2(marker.x - facing.x * 4.0f + right.x * 5.0f, marker.y - facing.y * 4.0f + right.y * 5.0f),
         ImVec2(marker.x - facing.x * 4.0f - right.x * 5.0f, marker.y - facing.y * 4.0f - right.y * 5.0f),
         IM_COL32(255, 238, 102, 255));
-    drawList->AddText(ImVec2(mapMinimum.x + 5.0f, mapMinimum.y + 4.0f), IM_COL32(240, 244, 225, 210), "N");
+    drawList->AddCircleFilled({mapMinimum.x + 14, mapMinimum.y + 15}, 10, IM_COL32(4, 12, 11, 210));
+    drawList->AddText({mapMinimum.x + 10, mapMinimum.y + 8}, IM_COL32(255, 248, 221, 255), "N");
     drawList->PopClipRect();
+    if (hasRoads && canvasSide >= 196.0f) {
+        // Fit a whole number of metres in the right side of the map header.
+        const float metres = scale < 0.065f ? 1000 : scale < 0.13f ? 500 : scale < 0.30f ? 200 : 100;
+        const float x = mapMaximum.x, y = canvasMinimum.y - lineHeight * 0.65f;
+        const float left = x - scale * metres;
+        const ImU32 ink = IM_COL32(237, 224, 164, 255);
+        drawList->AddLine({left, y}, {x, y}, ink);
+        for (float end : {left, x}) drawList->AddLine({end, y - 3}, {end, y + 3}, ink);
+        const char* label = metres == 1000 ? "1 km" : metres == 500 ? "500 m" : metres == 200 ? "200 m" : "100 m";
+        const ImVec2 size = ImGui::CalcTextSize(label);
+        drawList->AddText({left - size.x - 6, y - size.y * 0.5f}, ink, label);
+    }
     drawList->AddRect(mapMinimum, mapMaximum, IM_COL32(223, 238, 205, 185), 3.0f, 0, 1.4f);
 
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     if (mapHovered && mouse.x >= mapMinimum.x && mouse.x < mapMaximum.x &&
         mouse.y >= mapMinimum.y && mouse.y < mapMaximum.y) {
-        const glm::vec2 destination(worldMinimum.x + (mouse.x - mapMinimum.x) / scale,
-            worldMinimum.z + (mouse.y - mapMinimum.y) / scale);
+        const glm::vec2 destination(viewMin.x + (mouse.x - mapMinimum.x) / scale,
+            viewMin.y + (mouse.y - mapMinimum.y) / scale);
         if (const auto height = terrainScene_->renderedHeightAtWorld(destination)) {
             if (clickToMove) {
                 if (canIssuePlayerMove()) {

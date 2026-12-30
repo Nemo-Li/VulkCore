@@ -86,9 +86,19 @@ struct RoadGrassTransition {
     bool nearRoad = false;
 };
 
-RoadGrassTransition evaluateRoadGrassTransition(const TerrainScene& terrain, glm::vec2 point) {
+RoadGrassTransition evaluateRoadGrassTransition(const TerrainScene& terrain, glm::vec2 point, bool meadow = false) {
     const TerrainRoadInfo info = terrain.roadInfoAtWorld(point);
-    if (!info.valid || info.normalized > 2.2f) return {};
+    if (!info.valid) return {};
+    if (meadow) {
+        // Inverse of Meadow::trailEdge, also used by paintedLand. Keep the
+        // worn strip clear and bring blades back gradually on either side.
+        if (info.edgeDistance >= 1.35f) return {};
+        const float cover = 0.5f - info.edgeDistance / std::min(3.0f, 2.0f * info.halfWidth);
+        const float height = 1.0f - glm::smoothstep(0.42f, 0.55f, cover);
+        return {glm::smoothstep(-0.12f, 0.65f, info.edgeDistance), height,
+            1.0f - glm::smoothstep(0.0f, 1.35f, info.edgeDistance), true};
+    }
+    if (info.normalized > 2.2f) return {};
     const float broad = smoothNoise2D(point * 0.24f + glm::vec2(3.7f, -5.2f), 0x6F1A4B31u) * 0.65f +
         smoothNoise2D(point * 0.62f + glm::vec2(-8.1f, 4.9f), 0x2C7E914Du) * 0.35f;
     const float clump = smoothNoise2D(point * 1.45f + glm::vec2(16.7f, -4.9f), 0x9B41D207u);
@@ -315,7 +325,7 @@ void GrassCoverage::appendCell(
                     const auto info = terrain.roadInfoAtWorld(point);
                     if (info.valid && info.normalized < 1.25f) continue;
                 } else {
-                    pointRoad = evaluateRoadGrassTransition(terrain, point);
+                    pointRoad = evaluateRoadGrassTransition(terrain, point, meadowShading_);
                     if (pointRoad.nearRoad && hash01(seed + 13u) > pointRoad.density) continue;
                 }
             }
@@ -359,7 +369,7 @@ void GrassCoverage::appendCell(
                     const glm::vec2 offset = glm::vec2(std::cos(angle), std::sin(angle)) * radius;
                     const glm::vec2 bladePoint = point + offset;
                     if (!coverMask_.contains(bladePoint)) continue;
-                    const RoadGrassTransition bladeRoad = evaluateRoadGrassTransition(terrain, bladePoint);
+                    const RoadGrassTransition bladeRoad = evaluateRoadGrassTransition(terrain, bladePoint, meadowShading_);
                     if (bladeRoad.nearRoad && hash01(bladeSeed + 13u) > bladeRoad.density) continue;
                     const auto bladeMap = terrain.grassAtWorld(bladePoint);
                     if (!bladeMap || bladeMap->height <= 0.0f) continue;
@@ -642,7 +652,7 @@ void GrassCoverage::scatterTerrainDetails(
 
     // Scatter random pebbles and occasional larger flat stones along dirt roads.
     const auto& stoneLayers = layers(Habitat::Gravel);
-    if (terrain.hasRoadMesh() && !stoneLayers.empty()) {
+    if (terrain.hasRoadLayout() && !stoneLayers.empty()) {
         constexpr int roadSamples = 10;
         const float roadSpacing = kDetailSettings.cellSize / roadSamples;
         for (int z = 0; z < roadSamples; ++z) {

@@ -7,16 +7,6 @@ layout(set = 0, binding = 4) uniform sampler2D strokes;
 layout(set = 0, binding = 8) uniform sampler2D rockFace;
 #include "meadow_rock.glsl"
 
-vec3 meadowTrail(vec2 p, float offset, float soil, float pixel, vec3 source) {
-    float detail = detailWeight(0.18, pixel);
-    float dab = fieldNoise(p * vec2(0.66, 1.24));
-    float fleck = fieldNoise(p * vec2(3.0, 5.0) + 11.0);
-    float grain = (fieldNoise(p * 9.0) - 0.5) * detailWeight(0.10, pixel);
-    vec3 earth = mix(vec3(0.68, 0.49, 0.22), vec3(0.84, 0.70, 0.36), smoothstep(0.30, 0.72, dab));
-    earth = mix(earth, source * 1.8, 0.18);
-    return sandPaint(earth, p, offset, soil, soil, fleck, grain, detail, pixel);
-}
-
 vec3 meadowTurf(vec2 p, vec3 tint, float verge, float d, float pixel) {
     float near = descending(63.0, 25.0, d);
     float dab = fieldNoise(p * vec2(0.85, 1.90));
@@ -93,7 +83,7 @@ vec3 meadowCliff(vec3 p, vec3 face, vec3 dx, vec3 dy, vec3 source,
 }
 
 vec3 paintedLand(vec3 p, vec3 n, vec3 dx, vec3 dy, float d, vec3 albedo, float rock,
-                 vec4 grass, float roadClear, float verge, float visibility, vec3 lamp) {
+                 vec4 grass, float roadClear, vec4 trail, float visibility, vec3 lamp) {
     float facing = dot(n, uSun);
     float light = smoothstep(0.03, 0.61, facing) * visibility;
     // Preserve native colours on snow, beaches and other uncovered biomes.
@@ -105,10 +95,13 @@ vec3 paintedLand(vec3 p, vec3 n, vec3 dx, vec3 dy, float d, vec3 albedo, float r
         vec3 stone = meadowCliff(p, n, dx, dy, albedo, d, visibility, grass.a);
         ground = mix(ground, stone, cliff);
     }
+    // Match Meadow::trailEdge: the red cover channel changes by one over
+    // three metres. Keep the centre solid even on narrow footpaths.
+    float trailMix = trail.w * (1.0 - smoothstep(0.35, 1.35, trail.y));
     float lawn = grass.a * roadClear * (1.0 - cliff);
-    if (lawn > 0.001) {
+    if (lawn > 0.001 && trailMix < 1.0) {
         float pixel = max(length(dx.xz), length(dy.xz)) * 0.5;
-        vec3 turf = meadowTurf(p.xz, grass.rgb / grass.a, verge, d, pixel);
+        vec3 turf = meadowTurf(p.xz, grass.rgb / grass.a, 0.0, d, pixel);
         // The distant meadow breaks into broad sunlit slopes and darker woods.
         float woods = 0.55 * fieldNoise(p.xz * 0.022 + p.y * 0.03)
                     + 0.30 * fieldNoise(p.xz * 0.089 + 5.0)
@@ -118,5 +111,13 @@ vec3 paintedLand(vec3 p, vec3 n, vec3 dx, vec3 dy, float d, vec3 albedo, float r
         ground = mix(ground, pastureLight(turf, light), lawn);
         ground *= 1.0 - 0.38 * cliff * lawn;
     }
-    return ground + lamp * mix(albedo, vec3(0.28, 0.53, 0.08), lawn);
+    ground += lamp * mix(albedo, vec3(0.28, 0.53, 0.08), lawn);
+    if (trailMix > 0.0) {
+        float cover = clamp(0.5 - trail.y / min(3.0, 2.0 * trail.z), 0.0, 1.0);
+        float tone = pastureTone(p.xz, grass.rgb / max(0.001, grass.a));
+        vec3 paint = meadowGroundPaint(p.xz, vec2(cover, tone), trail.x * trail.z,
+            descending(60.0, 25.0, d), 0.5 * max(length(dx.xz), length(dy.xz)));
+        ground = mix(ground, pastureLight(paint, light) + lamp * paint, trailMix);
+    }
+    return ground;
 }

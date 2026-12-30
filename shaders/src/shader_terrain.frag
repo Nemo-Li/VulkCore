@@ -8,9 +8,7 @@
 #include "terrain_rock.glsl"
 #include "meadow_shading.glsl"
 #include "terrain_meadow.glsl"
-#ifndef VULKCORE_OHOS
 #include "terrain_road_weights.glsl"
-#endif
 
 layout(location = 0) in vec2 fragMapUv;
 layout(location = 1) in vec3 fragNormal;
@@ -134,9 +132,12 @@ void main() {
     float layoutRoadVergeMask = 0.0;
     float layoutRoadCanopyClear = 1.0;
     vec3 layoutRoadTint = vec3(1.0);
+    vec4 roadSample = vec4(0.0);
+#ifndef VULKCORE_LEGACY_ROAD_BRUSH
+    if (!mobileTerrain || paintedTerrain()) roadSample = terrainRoadLayoutSample(fragTerrainPosition.xz);
+#endif
 #if !defined(VULKCORE_OHOS) && !defined(VULKCORE_LEGACY_ROAD_BRUSH)
-    vec4 roadSample = terrainRoadLayoutSample(fragTerrainPosition.xz);
-    if (roadSample.w > 0.5 && roadSample.x < 2.25) {
+    if (!paintedTerrain() && roadSample.w > 0.5 && roadSample.x < 2.25) {
         vec2 roadXZ = fragTerrainPosition.xz;
         float rNorm = roadSample.x;
         float broadBreak = roadFbm(roadXZ * 0.22 + vec2(3.7, -5.2));
@@ -232,9 +233,6 @@ void main() {
         // Preserve steep cliff rock where a road crosses rock outcrops.
         float roadRockKeep = 1.0 - smoothstep(0.45, 0.88, rock);
         float finalRoadBlend = layoutRoadDirtMask * roadRockKeep;
-        if (paintedTerrain()) {
-            roadSurface = meadowTrail(roadXZ, rNorm * roadSample.z, layoutRoadDirtMask, footprint * 0.5, roadSurface) / 1.75;
-        }
         albedo = mix(albedo, roadSurface, finalRoadBlend);
         // Dusty olive-ochre ground tint on the grassy verge transitioning out of the road.
         layoutRoadTint = mix(vec3(1.0), vec3(1.12, 0.92, 0.58), layoutRoadVergeMask * 0.62);
@@ -276,7 +274,7 @@ void main() {
         layoutRoadCanopyClear = 1.0 - clamp(dot(roads, vec3(material.metallic, 1.0, 1.0)), 0.0, 1.0);
 #endif
         vec3 paint = paintedLand(fragTerrainPosition, normal, dx, dy, worldDistance, albedo, rock, grass,
-            layoutRoadCanopyClear, layoutRoadVergeMask, visibility, effectPointLighting(fragWorldPosition, normal));
+            layoutRoadCanopyClear, roadSample, visibility, effectPointLighting(fragWorldPosition, normal));
         paint *= mix(vec3(1.0), vec3(0.70, 0.78, 0.86), contactShadow);
         outColor = vec4(applySceneFog(paint * material.baseColor.rgb, sceneFogAt(fragWorldPosition, true)), material.opacity);
         return;
