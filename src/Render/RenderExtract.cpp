@@ -154,7 +154,10 @@ RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& 
             const DrawItem item{part.indexRange(0), part.materialIndex, detailNode, transform, std::nullopt,
                 range.bounds, true, streamed ? range.streamed : part.instances, streamed};
             if (!packet.clipFromScene || !isOutsideVulkanFrustum(*packet.clipFromScene * transform,
-                    range.bounds.minimum, range.bounds.maximum)) storage.opaque.push_back(item);
+                    range.bounds.minimum, range.bounds.maximum)) {
+                auto& queue = isTransparentMaterial(world.materials[part.materialIndex]) ? storage.transparent : storage.opaque;
+                queue.push_back(item);
+            }
             if (world.shadows && part.castsShadow) storage.casters.push_back(item);
         }
     }

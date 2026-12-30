@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "field_space.glsl"
+#include "scene_fog.glsl"
 #include "sun_shadow.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2D uLife;
@@ -37,5 +38,6 @@ void main() {
     if (abs(vPalette - 3.0) < 0.5) {
         color = color * 0.72 + vec3(0.10, 0.66, 0.68) * glow * glow * vPulse * 0.85;
     }
-    outColor = vec4(fieldHaze(color, vWorld), 1.0);
+    vec3 scene = (ubo.model * vec4(vWorld, 1.0)).xyz;
+    outColor = vec4(paintedTerrain() ? applySceneFog(color, sceneFogAt(scene, true)) : fieldHaze(color, vWorld), 1.0);
 }

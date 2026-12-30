@@ -5,7 +5,10 @@
 
 layout(location = 0) in vec3 position;
 layout(location = 7) in vec4 aSpot; // normalized position in the patch, seed
-layout(location = 8) in vec2 aParticle; // kind, size
+layout(location = 8) in vec4 aParticle; // kind, size, optional height of crown
+layout(location = 9) in vec4 aTree; // tree root and crown radius, zero for wind patch
+
+layout(location = 11) in vec4 aCrownTint;
 
 layout(location = 0) out vec2 vUv;
 layout(location = 1) out vec3 vWorld;
@@ -50,7 +53,20 @@ void main() {
     float rim = descending(0.5, 0.40, max(abs(patchOffset.x), abs(patchOffset.y)))
               * smoothstep(0.0, 0.10, level) * descending(1.0, 0.86, level);
     float altitude = pollen ? level * 0.42 : seedling ? level * 0.60 : level;
-    center.y = elevation(center.xz) + 0.30 + altitude * height + sin(curl) * amplitude * 0.8;
+    bool fromTree = paintedTerrain() && aTree.w > 0.0;
+    if (fromTree) {
+        // Start inside this crown and fade before reaching the ground.
+        float age = fract(time / (6.0 + 4.0 * variation) + seed);
+        vec2 branch = vec2(cos(phase), sin(phase)) * aTree.w * (0.36 + 0.52 * variation);
+        center.xz = aTree.xz + branch + wind.xz * age * (2.0 + 2.5 * variation)
+                  + vec2(sin(curl), cos(curl * 1.1)) * 0.55;
+        center.y = mix(aTree.y + aParticle.z, driftHeight(center.xz), age) + 0.22 * sin(curl);
+        rim = smoothstep(0.0, 0.08, age) * descending(1.0, 0.84, age)
+            * descending(31.0, 22.0, distance(eye.xz, aTree.xz));
+    } else {
+        float ground = paintedTerrain() ? driftHeight(center.xz) : elevation(center.xz);
+        center.y = ground + 0.30 + altitude * height + sin(curl) * amplitude * 0.8;
+    }
     float away = distance(eye, center);
     float visibility = rim * smoothstep(0.9, 2.4, away);
     if (visibility < 0.01) {
@@ -66,9 +82,11 @@ void main() {
         float wink = pow(0.5 + 0.5 * sin(time * (1.3 + 1.6 * variation) + phase * 5.0), 6.0);
         float towardSun = pow(max(0.0, dot(normalize(center - eye), uSun)), 2.0);
         vLit = (0.26 + 1.15 * wink) * (0.75 + 1.1 * towardSun);
-        mat3 axes = transpose(mat3(view));
-        offset = (axes[0] * position.x + axes[1] * position.y) * size
-               * (0.7 + 0.8 * wink) * (1.0 + 0.05 * away);
+        mat3 axes = transpose(mat3(ubo.view));
+        float width = size * (0.7 + 0.8 * wink) * (1.0 + 0.05 * away);
+        // Keep the core from vanishing between pixels in the wide gameplay view.
+        if (paintedTerrain()) width = max(width, away * (0.006 + 0.004 * wink));
+        offset = (axes[0] * position.x + axes[1] * position.y) * width;
     } else if (seedling) {
         vec3 toEye = normalize(vec3(eye.x - center.x, 0.0, eye.z - center.z));
         vec3 side = vec3(toEye.z, 0.0, -toEye.x);
@@ -94,6 +112,7 @@ void main() {
     vShow = visibility;
     vTint = variation < 0.4 ? vec3(1.0)
           : variation < 0.7 ? vec3(1.0, 0.95, 0.80) : vec3(1.0, 0.90, 0.52);
+    if (kind < 1.5) vTint = fromTree ? aCrownTint.rgb : vec3(0.0);
     vWorld = center + offset;
     gl_Position = ubo.projection * view * vec4(vWorld, 1.0);
 }

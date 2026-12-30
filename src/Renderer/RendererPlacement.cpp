@@ -94,10 +94,20 @@ void Renderer::refreshPlacementInstances() {
         const glm::vec3 extent = model.bounds.maximum - model.bounds.minimum;
         const float radius = (model.meadowCrown ? model.meadowCrown->y :
             0.5f * std::max(extent.x, extent.z)) * scale;
-        if (terrainDetailsEnabled_) detailTrees.push_back({root, std::clamp(radius, 0.6f, 8.0f)});
+        const float height = (model.meadowCrown ? model.meadowCrown->x : extent.y * 0.68f) * scale;
+        if (terrainDetailsEnabled_) {
+            auto& tree = detailTrees.emplace_back(TerrainDetailTree{root, std::clamp(radius, 0.6f, 8.0f), height});
+            // Match falling leaves to the actual crown. The fifth vec4 in a
+            // meadow spray is its linear RGB tint and seed (field_foliage.vert).
+            if (model.meadowCrown) {
+                for (const auto& part : model.parts) {
+                    if (!part.instances.count) continue;
+                    tree.leafTint = glm::vec3(session_.document_.mesh.vertices.at(part.instances.first).boneWeights);
+                    break;
+                }
+            }
+        }
         if (terrainMeadowShading_ && radius > 0.5f) {
-            // Position the light volume in the upper canopy, using this tree's actual ground level.
-            const float height = (model.meadowCrown ? model.meadowCrown->x : extent.y * 0.68f) * scale;
             terrainCrowns_.emplace_back(root + glm::vec3(0, height, 0), model.meadowCrown ? radius : radius * 0.84f);
         }
     };

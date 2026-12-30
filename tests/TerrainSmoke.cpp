@@ -421,10 +421,14 @@ void checkFieldDetails(VulkCore::TerrainScene& terrain) {
     MeadowDetails field;
     const glm::vec2 spawn(96, 96);
     auto mesh = field.load(Meadow::readSettings(VULKCORE_MEADOW_TEST_RECIPE), spawn);
+    const TerrainDetailTree tree{{98, terrain.renderedHeightAtWorld({98, 96}).value(), 96}, 3, 6, {0.8f,0.4f,0.1f}};
+    field.setTrees({&tree, 1});
     require(field.update(terrain, spawn) && !field.update(terrain, spawn + glm::vec2(0.1f)),
         "field must cache the current camera anchor");
     std::size_t shrubs = 0, rocks = 0, flowers = 0, petals = 0;
     std::array<bool, 5> species{};
+    std::size_t flock = 0, pollen = 0, drift = 0, leaves = 0;
+    std::vector<const Vertex*> wings, trails;
     std::vector<bool> near(field.instances().size()), far(near.size());
     for (const auto& batch : field.ranges()) {
         const auto& part = mesh.parts.at(batch.part);
@@ -450,6 +454,25 @@ void checkFieldDetails(VulkCore::TerrainScene& terrain) {
             } else if (shader == "field_flowers.vert") {
                 near[index] = true;
                 ++petals;
+            } else if (shader == "field_wings.vert" || shader == "field_glints.vert") {
+                (shader == "field_wings.vert" ? wings : trails).push_back(&record);
+                require(!part.castsShadow, "butterfly should not cast scenery shadows");
+            } else if (shader == "field_birds.vert") {
+                require(!part.castsShadow && batch.streamed.count == 7 &&
+                    record.color == field.instances().at(batch.streamed.first).color &&
+                    record.color.y > batch.bounds.minimum.y, "broken bird formation");
+                ++flock;
+            } else if (shader == "field_drift.vert") {
+                require(!part.castsShadow && !mesh.materials.at(part.materialIndex).depthWrite,
+                    "drifting sprites must not occlude the scene");
+                if (record.color.w > 0) {
+                    require(record.color == glm::vec4(tree.root, tree.radius) && record.texCoord.x == tree.crownHeight &&
+                        glm::vec3(record.boneWeights) == tree.leafTint && record.normal.y < 1.5f, "falling leaf detached from tree");
+                    ++leaves;
+                } else {
+                    ++drift;
+                    if (record.normal.y > 3.5f) ++pollen;
+                }
             } else {
                 const glm::vec2 root(record.position);
                 require(shader == "field_discs.vert" && !terrain.roadContains(root) &&
@@ -464,7 +487,32 @@ void checkFieldDetails(VulkCore::TerrainScene& terrain) {
         std::all_of(species.begin(), species.end(), [](bool present) { return present; }),
         "missing field vegetation, stone groups or flower species");
     for (std::size_t i = 0; i < near.size(); ++i) require(!near[i] || far[i], "near and far flower roots differ");
+    require(!wings.empty() && !trails.empty() && flock > 0 && drift == 130 && pollen == 84 && leaves > 0,
+        "missing meadow life");
+    for (const auto* wing : wings) {
+        bool seated = false;
+        for (std::size_t i = 0; i < far.size(); ++i) {
+            if (!far[i]) continue;
+            const auto& flower = field.instances()[i];
+            if (std::memcmp(&wing->color, &flower, 2 * sizeof(glm::vec4)) == 0 &&
+                wing->position == glm::vec3(flower.color)) {
+                seated = true;
+                break;
+            }
+        }
+        require(seated, "butterfly must perch on the same streamed flower, including its ground sample");
+    }
+    for (const auto* trail : trails) {
+        require(std::any_of(wings.begin(), wings.end(), [&](const Vertex* wing) {
+            return std::memcmp(wing, trail, 4 * sizeof(glm::vec4)) == 0;
+        }), "glint without a matching butterfly flight");
+    }
+    const auto grid = field.driftSurface();
+    require(grid[0].z == 1.f / 8 && grid[10].w == terrain.renderedHeightAtWorld(glm::vec2(grid[0]) + 32.f),
+        "incorrect centre of the airborne particle height grid");
     const auto records = field.instances();
+    require(field.update(terrain, spawn + glm::vec2(8,0)) && field.driftSurface()[10].z == grid[10].w,
+        "airborne height samples must stay fixed across anchor boundaries");
     require(field.updateColliders(terrain, spawn) && !field.colliders().empty(), "missing solid boulders");
     require(field.update(terrain, {420, 960}) && field.instances().empty() && field.ranges().empty() &&
         !field.updateColliders(terrain, spawn) && !field.colliders().empty(), "camera must not evict player colliders");

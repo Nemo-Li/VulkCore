@@ -122,6 +122,16 @@ void extraction() {
     const auto field = RenderExtract::extract(world, storage, inputs);
     check(field.opaque.back().streamed && field.opaque.back().instances.first == 1 &&
         field.casters.back().streamed && field.casters.back().instances.count == 2, "field instance binding");
+    MeshPart drift{8, 6, 1};
+    drift.castsShadow = false;
+    mesh.materials[1].blendMode = MaterialData::BlendMode::AlphaBlend;
+    world.detailParts = {&drift,1};
+    storage.clear();
+    const auto air = RenderExtract::extract(world, storage, inputs);
+    check(air.transparent.size() == 2 && air.transparent.back().streamed &&
+        air.transparent.back().instances.count == 2 && !air.casters.back().streamed,
+        "transparent field instances must use the detail buffer and skip the shadow pass");
+    world.detailParts = {&rock,1};
     detail.streamed.count = 3;
     storage.clear();
     const auto invalid = RenderExtract::extract(world, storage, inputs);

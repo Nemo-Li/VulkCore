@@ -18,6 +18,20 @@ vec3 fieldHaze(vec3 color, vec3 p) { return inHaze(color, p + fieldOrigin); }
 float elevation(vec2 p) { return landHeight(p) - fieldOrigin.y; }
 
 #ifdef FIELD_VERTEX
+// 9 by 9 heights, packed after corner.xz and inverse grid spacing.
+float driftSample(ivec2 p) {
+    int index = 3 + p.x + p.y * 9;
+    return ubo.driftSurface[index / 4][index % 4];
+}
+float driftHeight(vec2 at) {
+    vec3 grid = ubo.driftSurface[0].xyz;
+    vec2 cell = clamp((at - grid.xy) * grid.z, 0.0, 8.0);
+    ivec2 p = min(ivec2(cell), ivec2(7));
+    vec2 f = cell - vec2(p);
+    return mix(mix(driftSample(p), driftSample(p + ivec2(1, 0)), f.x),
+               mix(driftSample(p + ivec2(0, 1)), driftSample(p + ivec2(1)), f.x), f.y);
+}
+
 mat4 fieldView() {
     mat4 model = ubo.model;
     model[3] += model[1] * fieldOffset().y;

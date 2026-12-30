@@ -30,7 +30,7 @@ layout(set = 0, binding = VULKCORE_SCENE_FRAME_BINDING) uniform UniformBufferObj
     vec4 environmentFogHeightColor; // 线性 RGB，高度雾最大权重。
     vec4 terrainStyle; // x 为 1 时是循环草原，-1 为手绘分块地形，0 为原材质。分块地形的 y 为草高倍率。
     vec4 meadowCrowns[8];
-    vec4 reservedCloudPuffs[21];
+    vec4 driftSurface[21]; // XZ origin, inverse spacing, then 9x9 heights
     mat4 sunShadowMatrices[3];
     vec4 sunShadowParams; // xy 视空间分界，z 单级分辨率，w 启用标记。
     vec4 sunShadowBias;

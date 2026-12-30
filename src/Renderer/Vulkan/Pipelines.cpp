@@ -325,7 +325,11 @@ VkPipeline VulkanRenderer::createMaterialGraphicsPipeline(
         VK_COLOR_COMPONENT_A_BIT;
     const bool enableBlend = isWaterShader || isTransparentMaterial(material);
     colorBlendAttachment.blendEnable = enableBlend ? VK_TRUE : VK_FALSE;
-    colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    // Drift combines premultiplied leaves with zero-alpha luminous pollen.
+    // Multiplying its output by alpha again would erase the pollen and glints.
+    const auto& fragment = configuration.shader(ShaderStage::Fragment);
+    const bool premultiplied = fragment == "field_drift.frag" || fragment == "field_glints.frag";
+    colorBlendAttachment.srcColorBlendFactor = premultiplied ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
     colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     if (material.blendMode == MaterialData::BlendMode::Additive) {
         colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;

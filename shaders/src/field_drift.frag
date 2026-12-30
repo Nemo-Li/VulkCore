@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "field_space.glsl"
+#include "scene_fog.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2D uLife;
 layout(location = 0) in vec2 vUv;
@@ -26,6 +27,10 @@ void main() {
     // The third atlas row holds leaves, petals and seeds.
     vec2 cell = vec2(floor(vKind + 0.5), 2.0);
     vec4 paint = texture(uLife, (cell + clamp(vUv, 0.004, 0.996)) * 0.25);
+    if (vKind < 1.5 && vTint.g > 0.0) {
+        // Keep the painted veins and use the hue of this tree's leaf sprays.
+        paint.rgb = vTint * (paint.g / max(vTint.r, vTint.g));
+    }
     if (abs(vKind - 2.0) < 0.5) paint.rgb *= vTint;
     float alpha = vKind > 2.5 ? paint.a * 0.9 * smoothstep(0.0, 0.5, vShow)
                               : smoothstep(0.25, 0.75, paint.a);
@@ -33,6 +38,8 @@ void main() {
 
     float through = pow(max(0.0, dot(normalize(vWorld - fieldEye()), uSun)), 2.0);
     vec3 color = sunlit(paint.rgb * (vKind > 1.5 ? 1.15 : 1.0), clamp(vLit, 0.0, 1.0));
-    color = fieldHaze(color + paint.rgb * through * 0.6, vWorld);
+    color += paint.rgb * through * 0.6;
+    vec3 scene = (ubo.model * vec4(vWorld, 1.0)).xyz;
+    color = paintedTerrain() ? applySceneFog(color, sceneFogAt(scene, true)) : fieldHaze(color, vWorld);
     outColor = vec4(color * alpha, alpha);
 }

@@ -5,15 +5,17 @@
 
 layout(location = 0) in vec3 position;
 layout(location = 7) in vec4 aBird; // forward, height, lateral offset, seed
+layout(location = 9) in vec4 aFlock; // world orbit and phase on tiled terrain
 layout(location = 0) out float vTip;
+layout(location = 1) out float vFade;
 
 void main() {
     // The flock circles above the far hills.
     float time = ubo.time.w;
-    float angle = time * 0.10 + 1.2;
-    vec3 flock = vec3(-8.0 + cos(angle) * 46.0,
-                      27.0 + 3.0 * sin(angle * 1.7),
-                     -96.0 + sin(angle) * 27.6);
+    vec4 orbit = paintedTerrain() ? aFlock : vec4(-8.0, 27.0, -96.0, 0.0);
+    float angle = time * 0.10 + 1.2 + orbit.w;
+    vec3 flock = orbit.xyz + vec3(cos(angle) * 46.0, 3.0 * sin(angle * 1.7), sin(angle) * 27.6);
+    vFade = paintedTerrain() ? descending(190.0, 135.0, distance(fieldEye(), flock)) : 1.0;
     vec3 forward = normalize(vec3(-sin(angle), 0.0, cos(angle) * 0.6));
     vec3 across = normalize(cross(forward, vec3(0.0, 1.0, 0.0)));
 

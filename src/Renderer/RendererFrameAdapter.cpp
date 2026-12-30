@@ -151,6 +151,7 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     if (meadowDetailModel_) {
         world.detailParts = forestModels_[*meadowDetailModel_].parts;
         world.detailRanges = meadowDetails_.ranges();
+        packet.camera.driftSurface = meadowDetails_.driftSurface();
         packet.detailInstances = meadowDetails_.instances();
         packet.detailRevision = meadowDetailRevision_;
     }

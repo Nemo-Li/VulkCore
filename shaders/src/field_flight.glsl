@@ -1,7 +1,7 @@
 // Shared by the butterfly mesh and the sparkles left behind it.
 #include "field_bloom.glsl"
 
-layout(location = 7) in vec4 aHome;      // center xz, height, seed
+layout(location = 7) in vec4 aHome;      // terrain sample (tiled) or local home, seed
 layout(location = 8) in vec4 aWay;       // radius, period, signed wing size, palette
 layout(location = 9) in vec4 aSeat;      // flower root
 layout(location = 10) in vec4 aSeatForm; // flower shape
@@ -9,7 +9,8 @@ layout(location = 10) in vec4 aSeatForm; // flower shape
 const float fullTurn = 6.2832;
 
 float fadeNearEye(vec3 point) {
-    return smoothstep(0.7, 1.9, distance(fieldEye(), point));
+    float d = distance(fieldEye(), point);
+    return smoothstep(0.7, 1.9, d) * (paintedTerrain() ? descending(36.0, 23.0, d) : 1.0);
 }
 
 vec2 rotatePath(vec2 p) {
@@ -61,7 +62,7 @@ Flight butterflyAt(float time) {
     vec3 base, cover;
     vec2 lean;
     float height;
-    bool grows = stand(aSeat, aSeatForm, base, lean, height, cover);
+    bool grows = stand(aSeat, aSeatForm, aHome.xyz, time, base, lean, height, cover);
     vec3 up = vec3(0.0, 1.0, 0.0);
     vec3 head = grows ? stemAt(base, lean, height, 1.0) : vec3(aSeat.x, 0.8, aSeat.y);
     vec3 face = grows ? faceAt(aSeat, aSeatForm, lean) : up;
@@ -77,6 +78,7 @@ Flight butterflyAt(float time) {
     vec2 separation = center.xz - walker().xz;
     float distanceToWalker = length(separation);
     float startled = descending(2.0, 0.4, distanceToWalker);
+    if (paintedTerrain()) startled *= ubo.playerPosition.w;
     center.xz += separation / max(distanceToWalker, 0.08) * 1.1 * startled;
     center.y += 0.25 * startled;
     perched *= 1.0 - smoothstep(0.0, 0.25, startled);
@@ -91,6 +93,10 @@ Flight butterflyAt(float time) {
               + 0.030 * sin(time * 5.3 + phase)) * flapping;
     center.xz += side * (0.060 * sin(time * 2.7 + phase)
                + 0.030 * sin(time * 4.9 + phase * 3.0)) * flapping;
+
+    // Follow the slope in flight. Keep the exact flower position at rest.
+    if (paintedTerrain() && perched < 1.0)
+        center.y += (driftHeight(center.xz) - driftHeight(aSeat.xy)) * (1.0 - perched);
 
     // Bank into turns, then orthogonalize the body axes.
     vec2 before = pathHeading(angle - 0.12);

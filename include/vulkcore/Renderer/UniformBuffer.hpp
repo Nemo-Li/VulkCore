@@ -44,7 +44,7 @@ struct UniformBufferObject {
     glm::vec4 terrainStyle{0.0f};
     bool paintedTerrain() const { return terrainStyle.x < -0.5f; }
     std::array<glm::vec4, 8> meadowCrowns{}; // world centre and radius, clearing-relative on the disc
-    std::array<glm::vec4, 21> reservedCloudPuffs{};
+    std::array<glm::vec4, 21> driftSurface{}; // XZ origin, inverse spacing and 9x9 ground heights
     std::array<glm::mat4, 3> sunShadowMatrices{}; // normalized scene to cascade clip space
     glm::vec4 sunShadowParams{0.0f}; // two view-depth splits, atlas tile size, enabled
     glm::vec4 sunShadowBias{0.0f}; // comparison bias in normalized light depth for each cascade

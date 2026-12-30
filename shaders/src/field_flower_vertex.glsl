@@ -121,16 +121,9 @@ void main() {
     vec3 base, cover;
     vec2 lean;
     float height;
-    if (paintedTerrain()) {
-        if (away > 48.0) return;
-        base = vec3(aRoot.x, aGround.x - 0.01, aRoot.y);
-        float growth = fieldNoise(base.xz * 0.33 + 12.0);
-        float turf = 1.36 * aGround.y * ubo.terrainStyle.y *
-            mix(0.55, 1.06, smoothstep(0.21, 0.69, growth)) * mix(0.35, 1.0, aGround.z);
-        height = (turf * (1.08 + 0.24 * fract(aRoot.z * 3.3)) + aForm.x) * descending(48.0, 35.0, away);
-        cover = vec3(0, growth, aGround.y);
-        lean = flowerLean(base.xz, aRoot.z, aForm, base.y);
-    } else if (!stand(aRoot, aForm, base, lean, height, cover)) return;
+    if (paintedTerrain() && away > 48.0) return;
+    if (!stand(aRoot, aForm, aGround.xyz, ubo.time.w, base, lean, height, cover)) return;
+    if (paintedTerrain()) height *= descending(48.0, 35.0, away);
     vec3 head = stemAt(base, lean, height, 1.0);
     float size = aForm.y * smoothstep(0.30, 0.95, distance(eye, head))
                * (1.0 + 0.55 * smoothstep(8.0, 34.0, away));

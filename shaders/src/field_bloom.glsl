@@ -1,6 +1,6 @@
-vec2 flowerLean(vec2 at, float seed, vec4 form, float ground) {
-    float roll = noise2(at * 0.085 - vec2(ubo.time.w * 0.62, ubo.time.w * 0.24)), gust = smoothstep(0.42, 0.86, roll);
-    vec2 lean = vec2(0.86, 0.34) * (0.08 + gust * 0.50) + vec2(sin(ubo.time.w * 2.3 + at.x * 1.3 + seed * 6.0), cos(ubo.time.w * 2.0 + at.y * 1.5 + seed * 5.0)) * (0.05 + 0.06 * gust);
+vec2 flowerLean(vec2 at, float seed, vec4 form, float ground, float time) {
+    float roll = noise2(at * 0.085 - vec2(time * 0.62, time * 0.24)), gust = smoothstep(0.42, 0.86, roll);
+    vec2 lean = vec2(0.86, 0.34) * (0.08 + gust * 0.50) + vec2(sin(time * 2.3 + at.x * 1.3 + seed * 6.0), cos(time * 2.0 + at.y * 1.5 + seed * 5.0)) * (0.05 + 0.06 * gust);
     vec3 player = paintedTerrain() ? daylightWorldPosition(ubo.playerPosition.xyz) : walker();
     if (paintedTerrain()) player.y -= ground;
     vec2 off = at - player.xz; float d = length(off);
@@ -13,16 +13,26 @@ vec2 flowerLean(vec2 at, float seed, vec4 form, float ground) {
 }
 
 /** False where no flower grows. `lean` is how far the head is pushed, per metre of stem. */
-bool stand(vec4 root, vec4 form, out vec3 base, out vec2 lean, out float high, out vec3 cov) {
+bool stand(vec4 root, vec4 form, vec3 ground, float time, out vec3 base, out vec2 lean, out float high, out vec3 cov) {
     vec2 at = root.xy; float seed = root.z;
     base = vec3(at.x, 0.0, at.y); lean = vec2(0.0); high = 0.0;
+    if (paintedTerrain()) {
+        base.y = ground.x - 0.01;
+        float growth = fieldNoise(at * 0.33 + 12.0);
+        float turf = 1.36 * ground.y * ubo.terrainStyle.y *
+            mix(0.55, 1.06, smoothstep(0.21, 0.69, growth)) * mix(0.35, 1.0, ground.z);
+        high = turf * (1.08 + 0.24 * fract(seed * 3.3)) + form.x;
+        cov = vec3(0, growth, ground.y);
+        lean = flowerLean(at, seed, form, base.y, time);
+        return true;
+    }
     cov = coverAt(at);
     float grows = descending(0.43, 0.37, cov.x + (fract(seed * 9.1) - 0.5) * 0.05);
     if (grows < 0.05) return false;
     float turf = 0.62 * (0.30 + 0.62 * cov.z) * descending(0.55, 0.34, cov.x);
     high = (turf * (1.08 + 0.24 * fract(seed * 3.3)) + form.x) * grows;
     base.y = elevation(at) - 0.01;
-    lean = flowerLean(at, seed, form, base.y);
+    lean = flowerLean(at, seed, form, base.y, time);
     return true;
 }
 /** A point on the stem: t is 0 at the root and 1 at the head. */

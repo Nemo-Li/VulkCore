@@ -127,8 +127,9 @@ public:
             const auto count = word();
             check(count && count <= 32);
             const std::string shader = std::string("field_") + layers[i].shader;
-            // The tiled scene only needs the two flower LODs and rock prototypes.
-            if (detailsOnly && shader != "field_rock" && shader != "field_flowers" && shader != "field_discs") {
+            // Reuse local prototypes, but keep the disc's sky, hills and mist out of the tiled scene.
+            if (detailsOnly && shader != "field_rock" && shader != "field_flowers" && shader != "field_discs" &&
+                shader != "field_wings" && shader != "field_birds" && shader != "field_glints" && shader != "field_drift") {
                 for (unsigned j = 0; j < count; ++j) readPart(nullptr, recipe, false);
                 continue;
             }

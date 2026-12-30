@@ -46,6 +46,8 @@ struct TerrainDetailVariant {
 struct TerrainDetailTree {
     glm::vec3 root;
     float radius;
+    float crownHeight = 0;
+    glm::vec3 leafTint{0};
 };
 
 #ifdef VULKCORE_OHOS
