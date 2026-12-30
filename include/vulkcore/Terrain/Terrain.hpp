@@ -123,6 +123,12 @@ struct TerrainChunkMesh {
     glm::vec3 boundsMaximum{0.0f};
 };
 
+// Local mesh part and its world transform. Multiple placements share one cooked mesh.
+struct TerrainProp {
+    std::size_t part;
+    glm::mat4 transform;
+};
+
 struct TerrainMeshData {
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;

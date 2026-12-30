@@ -257,6 +257,9 @@ void Renderer::initializeEmptyScene() {
     terrainScene_.reset();
     gpu_.usesRoadMesh = false;
     grassCoverage_ = {};
+    meadowDetails_ = {};
+    meadowDetailModel_.reset();
+    ++meadowDetailRevision_;
     terrainMeadowShading_ = false;
     terrainCrowns_.clear();
     ++grassRevision_;
@@ -725,6 +728,13 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) 
     if (!terrainScene_ || !playerController_.active()) {
         if (terrainScene_ && !session_.simulation_.gravity.empty()) physicsWorld_->simulate(deltaSeconds);
         return;
+    }
+    if (meadowDetailModel_) {
+        const auto p = playerController_.position();
+        if (meadowDetails_.updateColliders(*terrainScene_, {p.x, p.z})) {
+            physicsWorld_->updateTerrainProps(session_.document_.mesh,
+                forestModels_[*meadowDetailModel_].parts, meadowDetails_.colliders());
+        }
     }
     postProcessSplitView_ = false;
     const ImGuiIO& io = ImGui::GetIO();
@@ -1848,6 +1858,17 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
             forestSpecies_ = std::move(source.forestSpecies);
             buildForest(*terrainScene_);
         }
+        if (terrainScene_ && terrainMeadowShading_ && source.terrainDetails) {
+            const auto directory = (assetsDirectory_.empty() ? locateAssetsDirectory() : assetsDirectory_) / "anime_meadow";
+            try {
+                const auto spawn = source.playerSpawnPosition.value_or(glm::vec3(0));
+                auto mesh = meadowDetails_.load(Meadow::readSettings(directory / "meadow.yml"), {spawn.x, spawn.z});
+                meadowDetailModel_ = appendStaticModel(std::move(mesh));
+                grassCoverage_.setMeadowFlowers(true);
+            } catch (const std::exception& error) {
+                warnResource("Meadow details", directory, error.what());
+            }
+        }
         if (!source.mushroomModelPath.empty()) {
             std::error_code mushroomError;
             if (!std::filesystem::is_regular_file(source.mushroomModelPath, mushroomError)) {
@@ -1994,8 +2015,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         recalculateSceneBounds();
         if (terrainScene_) {
             if (playerController_.active()) updatePlayerCamera();
-            const glm::vec3 center = cameraPosition_ / modelScale_ + modelCenter_;
-            if (grassCoverage_.update(*terrainScene_, {center.x, center.z})) ++grassRevision_;
+            updateGrassCoverage();
         }
     };
     if (incremental) {

@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "field_space.glsl"
 #include "sun_shadow.glsl"
+#include "scene_fog.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2D strokes;
 layout(set = 0, binding = 3) uniform sampler2D rockFace;
@@ -11,6 +12,7 @@ layout(location = 1) in vec3 surface;
 layout(location = 2) in vec3 lamp;
 layout(location = 3) in vec3 profile; // height above terrain, stratum and total height
 layout(location = 4) in vec4 appearance; // wear, hollows, sky exposure and tone
+layout(location = 5) in float soilMask;
 layout(location = 0) out vec4 outColor;
 
 #define MEADOW_MESH_ROCK
@@ -45,7 +47,7 @@ void main() {
 
     // Tint the base with the local soil or grass. Scale the transition to pebble height.
     float foot = profile.x / clamp(height * 0.9, 0.06, 1.0);
-    float soil = smoothstep(0.42, 0.56, coverAt(world.xz).x);
+    float soil = paintedTerrain() ? soilMask : smoothstep(0.42, 0.56, coverAt(world.xz).x);
     vec3 ground = mix(vec3(0.330, 0.400, 0.150), vec3(0.560, 0.440, 0.230), soil);
     float contact = descending(0.34, 0.0, foot + broad * 0.3 + patchTone * 0.3);
     color = mix(color, ground, 0.60 * contact * smoothstep(0.05, 0.40, height));
@@ -68,7 +70,7 @@ void main() {
     color = mix(color, green, moss);
 
     // Use the geometric normal for shadow bias and the chiselled normal for lighting.
-    vec3 scene = (ubo.model * vec4(world + fieldOrigin, 1.0)).xyz;
+    vec3 scene = (ubo.model * vec4(world + fieldOffset(), 1.0)).xyz;
     float visibility = sunVisibility(scene, face);
     float facing = dot(n, uSun);
     float light = visibility * smoothstep(0.08, 0.28, facing + broad * 0.08 + fine * 0.06);
@@ -86,5 +88,5 @@ void main() {
     shade = mix(shade, shade * mix(0.80, 1.20, visibility) + bounce, descending(0.40, 0.10, height));
     float occlusion = mix(0.62, 1.0, smoothstep(-0.02, 0.24, foot + broad * 0.08));
     vec3 result = mix(shade, lit, light) * occlusion + color * lamp;
-    outColor = vec4(fieldHaze(result, world), 1.0);
+    outColor = vec4(paintedTerrain() ? applySceneFog(result, sceneFogAt(scene, true)) : fieldHaze(result, world), 1.0);
 }

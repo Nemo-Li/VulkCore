@@ -120,17 +120,21 @@ public:
         stream_.exceptions(std::ios::failbit | std::ios::badbit);
     }
 
-    void load(std::vector<Meadow::Model>& models, const Meadow& recipe) {
+    void load(std::vector<Meadow::Model>& models, const Meadow& recipe, bool detailsOnly = false) {
         check(word() == 0x31444c46 && word() == std::size(layers));
         for (unsigned i = 0; i < std::size(layers); ++i) {
             check(word() == i);
             const auto count = word();
             check(count && count <= 32);
-            auto& model = models.emplace_back();
-            model.instances.emplace_back(1.0f);
-            auto& mesh = model.mesh;
-            auto& material = mesh.materials.emplace_back();
             const std::string shader = std::string("field_") + layers[i].shader;
+            // The tiled scene only needs the two flower LODs and rock prototypes.
+            if (detailsOnly && shader != "field_rock" && shader != "field_flowers" && shader != "field_discs") {
+                for (unsigned j = 0; j < count; ++j) readPart(nullptr, recipe, false);
+                continue;
+            }
+            if (!detailsOnly || models.empty()) models.emplace_back().instances.emplace_back(1.0f);
+            auto& mesh = models.back().mesh;
+            auto& material = mesh.materials.emplace_back();
             material.name = "Meadow / " + shader.substr(6);
             material.shaderConfiguration.shader(ShaderStage::Vertex) = shader + ".vert";
             material.shaderConfiguration.shader(ShaderStage::Fragment) = shader + ".frag";
@@ -146,7 +150,7 @@ public:
                 material.texturePath = recipe.directory / "life.png";
             }
             for (unsigned j = 0; j < count; ++j) {
-                readPart(mesh, recipe, shader == "field_rock" || shader == "field_collar");
+                readPart(&mesh, recipe, shader == "field_rock" || shader == "field_collar");
             }
             // Animated layers wrap about the eye or move well beyond the small
             // prototype. Include their motion, not just the undeformed vertices.
@@ -173,8 +177,7 @@ private:
         return value;
     }
 
-    void readPart(MeshData& mesh, const Meadow& recipe, bool rock) {
-        auto& part = mesh.parts.emplace_back();
+    void readPart(MeshData* target, const Meadow& recipe, bool rock) {
         const auto vertices = word(), vertexWidth = word(), indices = word();
         const auto instances = word(), instanceWidth = word(), shadow = word();
         check(vertices && vertices <= 65535 && vertexWidth >= 3 && vertexWidth <= 12 &&
@@ -183,6 +186,15 @@ private:
               (instanceWidth || instances == 1) && (!rock || instanceWidth == 20) &&
               vertices + instances <= remaining_ && shadow <= 1);
         remaining_ -= vertices + instances;
+        if (!target) {
+            const auto bytes = (vertices * vertexWidth + instances * instanceWidth) * sizeof(float) +
+                indices * sizeof(std::uint16_t);
+            stream_.seekg(static_cast<std::streamoff>(bytes), std::ios::cur);
+            return;
+        }
+        auto& mesh = *target;
+        auto& part = mesh.parts.emplace_back();
+        part.materialIndex = static_cast<unsigned>(mesh.materials.size() - 1);
         const auto first = static_cast<unsigned>(mesh.vertices.size());
         part.firstIndex = static_cast<unsigned>(mesh.indices.size());
         part.indexCount = indices;
@@ -219,6 +231,12 @@ private:
     }
 };
 } // namespace
+
+MeshData Meadow::detailPrototypes() const {
+    std::vector<Model> models;
+    FieldReader(directory / "field.bin").load(models, *this, true);
+    return std::move(models.front().mesh);
+}
 
 std::vector<Meadow::Model> Meadow::populate(const TerrainScene& terrain) const {
     if (!terrain.isMeadow()) throw std::invalid_argument("Expected meadow terrain");

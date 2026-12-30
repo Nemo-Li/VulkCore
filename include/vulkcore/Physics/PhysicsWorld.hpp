@@ -3,12 +3,16 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 
 #include <glm/glm.hpp>
 
 namespace VulkCore {
 
 struct TerrainMeshData;
+struct MeshData;
+struct MeshPart;
+struct TerrainProp;
 
 // Owns the PhysX SDK objects used by the current scene. Rendering-facing
 // headers never expose PhysX types, which keeps the dependency behind a small
@@ -27,6 +31,8 @@ public:
     // Cooks each rendered terrain chunk into a static triangle-mesh collider.
     // Per-chunk AABBs and mesh BVHs keep broad/mid-phase rejection local.
     void setTerrain(const TerrainMeshData& mesh);
+    void updateTerrainProps(const MeshData& mesh, std::span<const MeshPart> parts,
+        std::span<const TerrainProp> instances);
 
     // Closest hit against the rendered terrain colliders along a unit direction.
     std::optional<glm::vec3> raycastTerrain(

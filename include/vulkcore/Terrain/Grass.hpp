@@ -155,6 +155,7 @@ public:
     bool update(const TerrainScene& terrain, glm::vec2 center);
     void setCoverMask(GrassCoverMask coverMask);
     void setMeadowShading(bool enabled);
+    void setMeadowFlowers(bool enabled) { meadowFlowers_ = enabled; invalidate(); }
     void setTerrainDetails(std::vector<TerrainDetailVariant> variants);
     void setDetailSurfaceMaterials(const std::array<glm::vec3, 256>& materials);
     void setDetailTrees(std::vector<TerrainDetailTree> trees);
@@ -181,6 +182,7 @@ private:
 
     GrassCoverMask coverMask_;
     bool meadowShading_ = false;
+    bool meadowFlowers_ = false;
     // Engaged with no variants when the scene opts in but its detail textures are unavailable.
     std::optional<std::vector<TerrainDetailVariant>> terrainDetails_;
     std::array<std::vector<std::size_t>, static_cast<std::size_t>(TerrainDetailHabitat::Count)> detailLayers_;

@@ -1,5 +1,6 @@
 #include "field_space.glsl"
 #include "sun_shadow.glsl"
+#include "scene_fog.glsl"
 #ifdef FLOWER_DISCS
 #include "meadow_flower_disc.glsl"
 #endif
@@ -58,5 +59,6 @@ void main() {
     float towardSun = max(0.0, dot(normalize(vWorld - fieldEye()), uSun));
     float through = pow(towardSun, 3.0) * visibility * step(0.5, vPart);
     vec3 color = sunlit(paint, light) + paint * vLamp + paint * through * 0.35;
-    outColor = vec4(fieldHaze(color, vWorld), 1.0);
+    vec3 scene = (ubo.model * vec4(vWorld, 1.0)).xyz;
+    outColor = vec4(paintedTerrain() ? applySceneFog(color, sceneFogAt(scene, true)) : fieldHaze(color, vWorld), 1.0);
 }

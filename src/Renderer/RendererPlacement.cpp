@@ -127,6 +127,7 @@ void Renderer::refreshPlacementInstances() {
             placementInstances_.push_back({*batch.modelIndex, transform});
         }
     }
+    if (meadowDetailModel_) meadowDetails_.setTrees(detailTrees);
     if (terrainDetailsEnabled_) grassCoverage_.setDetailTrees(std::move(detailTrees));
 }
 

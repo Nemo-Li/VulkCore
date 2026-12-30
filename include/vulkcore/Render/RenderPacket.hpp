@@ -40,6 +40,7 @@ struct DrawItem {
     std::optional<TerrainChunkBounds> bounds;
     bool tree = false;
     MeshInstanceRange instances{};
+    bool streamed = false; // Instance lane 1 uses the tiled detail buffer.
     float foliageWidth = 1.0f; // Compensate for fewer leaf sprays in a distant crown.
 };
 
@@ -78,6 +79,8 @@ struct RenderPacket {
     std::span<const GrassDrawRange> grassRanges;
     std::span<const GrassInstance> grassInstances;
     std::uint64_t grassRevision = 0;
+    std::span<const Vertex> detailInstances;
+    std::uint64_t detailRevision = 0;
     GrassGrowthSettings grassGrowth;
     float grassHeightScale = 1.0f;
     float ochreDirtRatio = 0;

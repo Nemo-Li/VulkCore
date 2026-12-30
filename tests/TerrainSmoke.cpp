@@ -1,5 +1,7 @@
 #include "vulkcore/Renderer/Frustum.hpp"
 #include "vulkcore/Terrain/Grass.hpp"
+#include "vulkcore/Terrain/MeadowDetails.hpp"
+#include <cstring>
 #include "vulkcore/Terrain/RoadLayout.hpp"
 #include "vulkcore/Terrain/Terrain.hpp"
 #include "vulkcore/Utils/SbfresLoader.hpp"
@@ -414,6 +416,63 @@ Rails:
     require(rejected, "an invalid road layout must report the source file");
 }
 
+void checkFieldDetails(VulkCore::TerrainScene& terrain) {
+    using namespace VulkCore;
+    MeadowDetails field;
+    const glm::vec2 spawn(96, 96);
+    auto mesh = field.load(Meadow::readSettings(VULKCORE_MEADOW_TEST_RECIPE), spawn);
+    require(field.update(terrain, spawn) && !field.update(terrain, spawn + glm::vec2(0.1f)),
+        "field must cache the current camera anchor");
+    std::size_t shrubs = 0, rocks = 0, flowers = 0, petals = 0;
+    std::array<bool, 5> species{};
+    std::vector<bool> near(field.instances().size()), far(near.size());
+    for (const auto& batch : field.ranges()) {
+        const auto& part = mesh.parts.at(batch.part);
+        const auto& shader = mesh.materials.at(part.materialIndex).shaderConfiguration.shader(ShaderStage::Vertex);
+        if (!batch.streamed.count) {
+            const glm::vec2 root(batch.transform[3].x, batch.transform[3].z);
+            require(!terrain.roadContains(root), "shrub on a road");
+            if (shader == "field_foliage.vert") {
+                require(part.instances.count && part.instances.first + part.instances.count <= mesh.vertices.size(),
+                    "invalid shrub sprays");
+                ++shrubs;
+            }
+            continue;
+        }
+        for (std::uint32_t i = 0; i < batch.streamed.count; ++i) {
+            const auto index = batch.streamed.first + i;
+            const auto& record = field.instances().at(index);
+            if (shader == "field_rock.vert") {
+                glm::mat4 pose;
+                std::memcpy(&pose, &record, sizeof(pose));
+                require(!terrain.roadContains({pose[3].x,pose[3].z}) && record.boneWeights.x > 0, "rock placement");
+                ++rocks;
+            } else if (shader == "field_flowers.vert") {
+                near[index] = true;
+                ++petals;
+            } else {
+                const glm::vec2 root(record.position);
+                require(shader == "field_discs.vert" && !terrain.roadContains(root) &&
+                    terrain.renderedHeightAtWorld(root) == record.color.x, "flower must use the rendered surface");
+                species.at(static_cast<std::size_t>(record.normal.x)) = true;
+                far[index] = true;
+                ++flowers;
+            }
+        }
+    }
+    require(shrubs > 50 && rocks > 40 && flowers > 1000 && petals > 100 && petals < flowers &&
+        std::all_of(species.begin(), species.end(), [](bool present) { return present; }),
+        "missing field vegetation, stone groups or flower species");
+    for (std::size_t i = 0; i < near.size(); ++i) require(!near[i] || far[i], "near and far flower roots differ");
+    const auto records = field.instances();
+    require(field.updateColliders(terrain, spawn) && !field.colliders().empty(), "missing solid boulders");
+    require(field.update(terrain, {420, 960}) && field.instances().empty() && field.ranges().empty() &&
+        !field.updateColliders(terrain, spawn) && !field.colliders().empty(), "camera must not evict player colliders");
+    require(field.update(terrain, spawn) && field.instances().size() == records.size() &&
+        std::memcmp(field.instances().data(), records.data(), records.size() * sizeof(Vertex)) == 0,
+        "streaming back to a field must restore its instance stream");
+}
+
 void checkGrassCoverage() {
     using namespace VulkCore;
     Fixture fixture;
@@ -491,6 +550,7 @@ void checkGrassCoverage() {
     require(cardsInCell == 40 * 40, "every root in a fully covered LOD1 cell must have one billboard");
     const auto roadMesh = scene->buildRoadMesh({TerrainRoadPath{4.0f, {{90, 96}, {110, 96}}}});
     require(!roadMesh.indices.empty(), "grass fixture road must generate");
+    checkFieldDetails(*scene);
     GrassCoverage grassBesideRoad;
     grassBesideRoad.update(*scene, {96.0f, 96.0f});
     std::size_t grassOnRoad = 0;
@@ -593,6 +653,12 @@ void checkGrassCoverage() {
         }
     }
     require(sawDisc, "painted meadows must contain flower discs");
+    terrainDetails.setMeadowFlowers(true);
+    terrainDetails.update(*scene, {313.0f, 96.0f});
+    require(std::ranges::none_of(terrainDetails.ranges(), [](const auto& range) {
+        return range.lod == GrassLod::TerrainDetail;
+    }), "field flowers must replace the legacy bloom cards");
+    terrainDetails.setMeadowFlowers(false);
     terrainDetails.setMeadowShading(false);
     terrainDetails.setCoverMask(GrassCoverMask(1, 1, {0}));
     terrainDetails.update(*scene, {313.0f, 96.0f});

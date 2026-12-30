@@ -704,6 +704,27 @@ void appendFoliage(MeshData& mesh, std::span<const Plant> plants, float widthSca
     }
 }
 
+void appendMaterials(MeshData& mesh, const std::filesystem::path& leafAtlas) {
+    auto& bark = mesh.materials.emplace_back();
+    bark.name = "Meadow / trunks and branches";
+    bark.shaderConfiguration.shader(ShaderStage::Vertex) = "shader_meadow.vert";
+    bark.shaderConfiguration.shader(ShaderStage::Fragment) = "shader_meadow.frag";
+    auto& leaves = mesh.materials.emplace_back();
+    leaves.name = "Meadow / tree and shrub foliage";
+    leaves.doubleSided = true;
+    leaves.texturePath = leafAtlas;
+    leaves.alphaCutoff = 0.45f;
+    leaves.shaderConfiguration.shader(ShaderStage::Vertex) = "field_foliage.vert";
+    leaves.shaderConfiguration.shader(ShaderStage::Fragment) = "field_foliage.frag";
+}
+
+void appendQuad(MeshData& mesh) {
+    const auto id = static_cast<uint32_t>(mesh.vertices.size());
+    constexpr vec3 corners[]{{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0}};
+    for (const auto corner : corners) mesh.vertices.emplace_back().position = corner;
+    mesh.indices.insert(mesh.indices.end(), {id, id+1, id+2, id, id+2, id+3});
+}
+
 void buildModel(Meadow::Model& model, std::span<const Plant> plants, size_t clearing,
                 size_t treeCount, const std::filesystem::path& leafAtlas, float widthScale = 1.0f) {
     model.instances.emplace_back(1.0f);
@@ -719,10 +740,7 @@ void buildModel(Meadow::Model& model, std::span<const Plant> plants, size_t clea
     for (const auto& plant : plants) appendWood(mesh, plant, true);
     model.solidIndices = static_cast<uint32_t>(mesh.indices.size());
     for (const auto& plant : plants) appendWood(mesh, plant, false);
-    auto& bark = mesh.materials.emplace_back();
-    bark.name = "Meadow / trunks and branches";
-    bark.shaderConfiguration.shader(ShaderStage::Vertex) = "shader_meadow.vert";
-    bark.shaderConfiguration.shader(ShaderStage::Fragment) = "shader_meadow.frag";
+    appendMaterials(mesh, leafAtlas);
     mesh.parts.emplace_back().indexCount = static_cast<uint32_t>(mesh.indices.size());
     auto& bounds = mesh.hierarchy;
     bounds.hasBounds = true;
@@ -731,22 +749,11 @@ void buildModel(Meadow::Model& model, std::span<const Plant> plants, size_t clea
     for (const auto& v : mesh.vertices)
         expandBounds(bounds, v.position, v.position.y - v.boneWeights.y, 0);
 
-    auto& leaves = mesh.materials.emplace_back();
-    leaves.name = "Meadow / tree and shrub foliage";
-    leaves.doubleSided = true;
-    leaves.texturePath = leafAtlas;
-    leaves.alphaCutoff = 0.45f;
-    leaves.shaderConfiguration.shader(ShaderStage::Vertex) = "field_foliage.vert";
-    leaves.shaderConfiguration.shader(ShaderStage::Fragment) = "field_foliage.frag";
     auto& part = mesh.parts.emplace_back();
     part.materialIndex = 1;
     part.firstIndex = static_cast<uint32_t>(mesh.indices.size());
     part.indexCount = 6;
-    const auto id = static_cast<uint32_t>(mesh.vertices.size());
-    constexpr vec3 corners[]{{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0}};
-    for (const auto corner : corners) mesh.vertices.emplace_back().position = corner;
-    mesh.indices.insert(mesh.indices.end(), {id, id+1, id+2, id, id+2, id+3});
-
+    appendQuad(mesh);
     part.instances.first = static_cast<uint32_t>(mesh.vertices.size());
     appendFoliage(mesh, plants.first(clearing), widthScale);
     appendFoliage(mesh, plants.subspan(clearing, treeCount - clearing));
@@ -755,6 +762,36 @@ void buildModel(Meadow::Model& model, std::span<const Plant> plants, size_t clea
 }
 
 } // namespace
+
+std::vector<Shrub> appendShrubPrototypes(MeshData& mesh, const Meadow& recipe) {
+    std::vector<Plant> plants;
+    shrubs(plants, recipe);
+    const auto bark = static_cast<uint32_t>(mesh.materials.size());
+    appendMaterials(mesh, recipe.directory / "leaves.png");
+    const auto quad = static_cast<uint32_t>(mesh.indices.size());
+    appendQuad(mesh);
+    std::vector<Shrub> result;
+    for (auto& plant : plants) {
+        auto& shrub = result.emplace_back(Shrub{{plant.root.x, plant.root.z}, plant.reach, mesh.parts.size(), {}});
+        plant.root = {};
+        auto& leaves = mesh.parts.emplace_back();
+        leaves.materialIndex = bark + 1;
+        leaves.firstIndex = quad;
+        leaves.indexCount = 6;
+        leaves.instances.first = static_cast<uint32_t>(mesh.vertices.size());
+        appendFoliage(mesh, std::span(&plant, 1));
+        leaves.instances.count = static_cast<uint32_t>(plant.foliage.size());
+        if (!plant.indices.empty()) {
+            shrub.stems = mesh.parts.size();
+            auto& wood = mesh.parts.emplace_back();
+            wood.materialIndex = bark;
+            wood.firstIndex = static_cast<uint32_t>(mesh.indices.size());
+            appendWood(mesh, plant, false);
+            wood.indexCount = static_cast<uint32_t>(plant.indices.size());
+        }
+    }
+    return result;
+}
 
 MeshData treeMesh(const Meadow& recipe, size_t index) {
     if (index >= std::size(clearingTrees)) throw std::out_of_range("Unknown meadow tree");

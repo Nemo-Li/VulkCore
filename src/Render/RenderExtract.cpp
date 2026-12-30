@@ -1,6 +1,5 @@
 #include "vulkcore/Render/RenderExtract.hpp"
 #include "vulkcore/Renderer/Frustum.hpp"
-#include "vulkcore/Terrain/MeadowTrees.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace VulkCore {
@@ -133,6 +132,31 @@ RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& 
         for (const auto& tree : world.forest) queueInstance(tree, packet.forestLodCounts, false);
         for (const auto& instance : world.placements) queueInstance(instance, packet.placementLodCounts, true);
         for (const auto& instance : world.props) queueInstance(instance, packet.placementLodCounts, true);
+    }
+    constexpr auto detailNode = kGrassLodNodeBase + static_cast<std::uint32_t>(GrassLod::TerrainDetail);
+    if (!world.detailRanges.empty() && world.visible(detailNode)) {
+        for (const auto& range : world.detailRanges) {
+            if (range.part >= world.detailParts.size()) continue;
+            const auto& part = world.detailParts[range.part];
+            if (part.materialIndex >= world.materials.size() || part.materialIndex >= world.materialSlots) continue;
+            auto transform = range.transform;
+            const bool streamed = range.streamed.count > 0;
+            if (streamed) {
+                if (std::size_t(range.streamed.first) + range.streamed.count > packet.detailInstances.size()) continue;
+            } else {
+                // Shrub leaves and stems shrink together at the streaming edge.
+                const auto delta = packet.worldEye - glm::vec3(transform[3]);
+                const float distance = glm::length(glm::vec2(delta.x, delta.z));
+                const float scale = 1.0f - glm::smoothstep(48.0f, 64.0f, distance);
+                if (scale < 0.02f) continue;
+                transform = glm::scale(transform, glm::vec3(scale));
+            }
+            const DrawItem item{part.indexRange(0), part.materialIndex, detailNode, transform, std::nullopt,
+                range.bounds, true, streamed ? range.streamed : part.instances, streamed};
+            if (!packet.clipFromScene || !isOutsideVulkanFrustum(*packet.clipFromScene * transform,
+                    range.bounds.minimum, range.bounds.maximum)) storage.opaque.push_back(item);
+            if (world.shadows && part.castsShadow) storage.casters.push_back(item);
+        }
     }
     packet.opaque = storage.opaque;
     packet.transparent = storage.transparent;

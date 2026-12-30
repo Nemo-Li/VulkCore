@@ -39,6 +39,15 @@ inline std::optional<size_t> groupIndex(std::string_view group) {
 }
 MeshData treeMesh(const Meadow& recipe, size_t index);
 
+// Each shrub has its own root-local range of sprays and may also have stems.
+struct Shrub {
+    glm::vec2 center;
+    float radius;
+    std::size_t leaves;
+    std::optional<std::size_t> stems;
+};
+std::vector<Shrub> appendShrubPrototypes(MeshData& mesh, const Meadow& recipe);
+
 struct Boulder {
     double x, z, r, h, turn;
     int kind;

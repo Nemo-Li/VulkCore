@@ -5,6 +5,7 @@
 layout(location = 0) in vec3 position;
 layout(location = 2) in vec2 aPart; // stem, petal or center, then strip index
 layout(location = 7) in vec4 aRoot; // world xz, seed, species
+layout(location = 9) in vec4 aGround; // tiled terrain elevation, grass density, roadside growth
 layout(location = 8) in vec4 aForm; // extra height, size, rotation, hue
 
 layout(location = 0) out vec2 vAt;
@@ -120,10 +121,20 @@ void main() {
     vec3 base, cover;
     vec2 lean;
     float height;
-    if (!stand(aRoot, aForm, base, lean, height, cover)) return;
+    if (paintedTerrain()) {
+        if (away > 48.0) return;
+        base = vec3(aRoot.x, aGround.x - 0.01, aRoot.y);
+        float growth = fieldNoise(base.xz * 0.33 + 12.0);
+        float turf = 1.36 * aGround.y * ubo.terrainStyle.y *
+            mix(0.55, 1.06, smoothstep(0.21, 0.69, growth)) * mix(0.35, 1.0, aGround.z);
+        height = (turf * (1.08 + 0.24 * fract(aRoot.z * 3.3)) + aForm.x) * descending(48.0, 35.0, away);
+        cover = vec3(0, growth, aGround.y);
+        lean = flowerLean(base.xz, aRoot.z, aForm, base.y);
+    } else if (!stand(aRoot, aForm, base, lean, height, cover)) return;
     vec3 head = stemAt(base, lean, height, 1.0);
     float size = aForm.y * smoothstep(0.30, 0.95, distance(eye, head))
                * (1.0 + 0.55 * smoothstep(8.0, 34.0, away));
+    if (paintedTerrain()) size *= descending(48.0, 35.0, away);
     if (size < 0.002) return;
 
     vAt = position.xy;

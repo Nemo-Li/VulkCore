@@ -1,6 +1,8 @@
 #include "vulkcore/Physics/PhysicsWorld.hpp"
 
 #include "vulkcore/Terrain/Terrain.hpp"
+#include "vulkcore/Renderer/Mesh.hpp"
+#include <map>
 
 #include <PxPhysicsAPI.h>
 #include <cooking/PxCooking.h>
@@ -111,6 +113,12 @@ struct PhysicsWorld::Impl {
     physx::PxScene* scene = nullptr;
     physx::PxMaterial* material = nullptr;
     physx::PxMaterial* playerFootMaterial = nullptr;
+    struct Prop {
+        physx::PxRigidStatic* actor;
+        bool active;
+    };
+    std::map<std::array<float, 3>, Prop> props;
+    std::unordered_map<std::size_t, physx::PxTriangleMesh*> prototypes;
     std::vector<physx::PxRigidStatic*> terrainActors;
     std::vector<physx::PxTriangleMesh*> terrainMeshes;
     std::unordered_map<std::uint32_t, GravityBox> gravityBoxes;
@@ -314,7 +322,116 @@ struct PhysicsWorld::Impl {
         return position;
     }
 
+    // Cook each indexed prototype once. The terrain and resident props share
+    // the same triangle winding, double-sided queries and contact margin.
+    physx::PxTriangleMesh* cook(std::span<const Vertex> source, std::span<const std::uint32_t> sourceIndices,
+        std::size_t offset, std::size_t count) {
+        if (offset > sourceIndices.size() || count > sourceIndices.size() - offset || !count || count % 3)
+            throw std::invalid_argument("Invalid terrain prototype range");
+        const auto rangeBegin = sourceIndices.begin() +
+            static_cast<std::ptrdiff_t>(offset);
+        const auto rangeEnd = rangeBegin + static_cast<std::ptrdiff_t>(count);
+        const auto [minimumIndexIt, maximumIndexIt] =
+            std::minmax_element(rangeBegin, rangeEnd);
+        if (maximumIndexIt == rangeEnd || *maximumIndexIt >= source.size()) {
+            throw std::invalid_argument("terrain collision index is out of bounds");
+        }
+        const std::uint32_t minimumIndex = *minimumIndexIt;
+        const std::uint32_t maximumIndex = *maximumIndexIt;
+        const std::size_t vertexCount =
+            static_cast<std::size_t>(maximumIndex - minimumIndex) + 1;
+        if (vertexCount > std::numeric_limits<physx::PxU32>::max() ||
+            count / 3 > std::numeric_limits<physx::PxU32>::max()) {
+            throw std::overflow_error(
+                "terrain chunk collision mesh exceeds PhysX 32-bit limits"
+            );
+        }
+
+        std::vector<physx::PxVec3> vertices;
+        vertices.reserve(vertexCount);
+        for (const auto& vertex : source.subspan(minimumIndex, vertexCount)) {
+            vertices.push_back(toPhysX(vertex.position));
+        }
+        std::vector<std::uint32_t> indices;
+        indices.reserve(count);
+        for (auto indexIt = rangeBegin; indexIt != rangeEnd; ++indexIt) {
+            indices.push_back(*indexIt - minimumIndex);
+        }
+
+        physx::PxTriangleMeshDesc meshDescription;
+        meshDescription.points.count = static_cast<physx::PxU32>(vertices.size());
+        meshDescription.points.stride = sizeof(physx::PxVec3);
+        meshDescription.points.data = vertices.data();
+        meshDescription.triangles.count =
+            static_cast<physx::PxU32>(indices.size() / 3);
+        meshDescription.triangles.stride = 3 * sizeof(std::uint32_t);
+        meshDescription.triangles.data = indices.data();
+        if (!meshDescription.isValid()) {
+            throw std::runtime_error(
+                "rendered terrain chunk cannot be represented as a PhysX mesh"
+            );
+        }
+
+        physx::PxCookingParams cookingParameters(
+            physics->getTolerancesScale()
+        );
+        cookingParameters.suppressTriangleMeshRemapTable = true;
+        cookingParameters.midphaseDesc = physx::PxMeshMidPhase::eBVH34;
+        physx::PxTriangleMeshCookingResult::Enum cookingResult =
+            physx::PxTriangleMeshCookingResult::eFAILURE;
+        physx::PxTriangleMesh* collisionMesh = PxCreateTriangleMesh(
+            cookingParameters,
+            meshDescription,
+            physics->getPhysicsInsertionCallback(),
+            &cookingResult
+        );
+        if (collisionMesh == nullptr ||
+            cookingResult == physx::PxTriangleMeshCookingResult::eFAILURE) {
+            if (collisionMesh != nullptr) {
+                collisionMesh->release();
+            }
+            throw std::runtime_error(
+                "PhysX failed to cook a terrain chunk collision mesh"
+            );
+        }
+        return collisionMesh;
+    }
+
+    physx::PxRigidStatic* addStatic(physx::PxTriangleMesh* collisionMesh,
+        const physx::PxTransform& pose, const physx::PxMeshScale& scale) {
+        physx::PxRigidStatic* collisionActor = physics->createRigidStatic(pose);
+        if (collisionActor == nullptr) {
+            throw std::runtime_error("PhysX failed to create a terrain chunk actor");
+        }
+
+        const physx::PxTriangleMeshGeometry terrainGeometry(
+            collisionMesh,
+            scale,
+            physx::PxMeshGeometryFlag::eDOUBLE_SIDED
+        );
+        physx::PxShape* terrainShape = physics->createShape(
+            terrainGeometry,
+            *material,
+            true
+        );
+        if (terrainShape == nullptr) {
+            collisionActor->release();
+            throw std::runtime_error(
+                "PhysX failed to create a terrain chunk collision shape"
+            );
+        }
+        terrainShape->setContactOffset(0.04f);
+        collisionActor->attachShape(*terrainShape);
+        terrainShape->release();
+        scene->addActor(*collisionActor);
+        return collisionActor;
+    }
+
     void removeTerrain() {
+        for (auto& [key, entry] : props) entry.actor->release();
+        props.clear();
+        for (auto& [index, mesh] : prototypes) if (mesh) mesh->release();
+        prototypes.clear();
         for (physx::PxRigidStatic* actor : terrainActors) {
             actor->release();
         }
@@ -499,104 +616,10 @@ void PhysicsWorld::setTerrain(const TerrainMeshData& mesh) {
 
     try {
         for (const IndexRange& range : collisionRanges) {
-            const auto rangeBegin = mesh.indices.begin() +
-                static_cast<std::ptrdiff_t>(range.offset);
-            const auto rangeEnd = rangeBegin + static_cast<std::ptrdiff_t>(range.count);
-            const auto [minimumIndexIt, maximumIndexIt] =
-                std::minmax_element(rangeBegin, rangeEnd);
-            if (maximumIndexIt == rangeEnd || *maximumIndexIt >= mesh.vertices.size()) {
-                throw std::invalid_argument("terrain collision index is out of bounds");
-            }
-            const std::uint32_t minimumIndex = *minimumIndexIt;
-            const std::uint32_t maximumIndex = *maximumIndexIt;
-            const std::size_t vertexCount =
-                static_cast<std::size_t>(maximumIndex - minimumIndex) + 1;
-            if (vertexCount > std::numeric_limits<physx::PxU32>::max() ||
-                range.count / 3 > std::numeric_limits<physx::PxU32>::max()) {
-                throw std::overflow_error(
-                    "terrain chunk collision mesh exceeds PhysX 32-bit limits"
-                );
-            }
-
-            std::vector<physx::PxVec3> vertices;
-            vertices.reserve(vertexCount);
-            for (std::uint32_t index = minimumIndex; index <= maximumIndex; ++index) {
-                vertices.push_back(toPhysX(mesh.vertices[index].position));
-            }
-            std::vector<std::uint32_t> indices;
-            indices.reserve(range.count);
-            for (auto indexIt = rangeBegin; indexIt != rangeEnd; ++indexIt) {
-                indices.push_back(*indexIt - minimumIndex);
-            }
-
-            physx::PxTriangleMeshDesc meshDescription;
-            meshDescription.points.count = static_cast<physx::PxU32>(vertices.size());
-            meshDescription.points.stride = sizeof(physx::PxVec3);
-            meshDescription.points.data = vertices.data();
-            meshDescription.triangles.count =
-                static_cast<physx::PxU32>(indices.size() / 3);
-            meshDescription.triangles.stride = 3 * sizeof(std::uint32_t);
-            meshDescription.triangles.data = indices.data();
-            if (!meshDescription.isValid()) {
-                throw std::runtime_error(
-                    "rendered terrain chunk cannot be represented as a PhysX mesh"
-                );
-            }
-
-            physx::PxCookingParams cookingParameters(
-                impl_->physics->getTolerancesScale()
-            );
-            cookingParameters.suppressTriangleMeshRemapTable = true;
-            cookingParameters.midphaseDesc = physx::PxMeshMidPhase::eBVH34;
-            physx::PxTriangleMeshCookingResult::Enum cookingResult =
-                physx::PxTriangleMeshCookingResult::eFAILURE;
-            physx::PxTriangleMesh* collisionMesh = PxCreateTriangleMesh(
-                cookingParameters,
-                meshDescription,
-                impl_->physics->getPhysicsInsertionCallback(),
-                &cookingResult
-            );
-            if (collisionMesh == nullptr ||
-                cookingResult == physx::PxTriangleMeshCookingResult::eFAILURE) {
-                if (collisionMesh != nullptr) {
-                    collisionMesh->release();
-                }
-                throw std::runtime_error(
-                    "PhysX failed to cook a terrain chunk collision mesh"
-                );
-            }
-
-            physx::PxRigidStatic* collisionActor = impl_->physics->createRigidStatic(
-                physx::PxTransform(physx::PxIdentity)
-            );
-            if (collisionActor == nullptr) {
-                collisionMesh->release();
-                throw std::runtime_error("PhysX failed to create a terrain chunk actor");
-            }
-
-            const physx::PxTriangleMeshGeometry terrainGeometry(
-                collisionMesh,
-                physx::PxMeshScale(),
-                physx::PxMeshGeometryFlag::eDOUBLE_SIDED
-            );
-            physx::PxShape* terrainShape = impl_->physics->createShape(
-                terrainGeometry,
-                *impl_->material,
-                true
-            );
-            if (terrainShape == nullptr) {
-                collisionActor->release();
-                collisionMesh->release();
-                throw std::runtime_error(
-                    "PhysX failed to create a terrain chunk collision shape"
-                );
-            }
-            terrainShape->setContactOffset(0.04f);
-            collisionActor->attachShape(*terrainShape);
-            terrainShape->release();
-            impl_->scene->addActor(*collisionActor);
-            impl_->terrainActors.push_back(collisionActor);
+            auto* collisionMesh = impl_->cook(mesh.vertices, mesh.indices, range.offset, range.count);
             impl_->terrainMeshes.push_back(collisionMesh);
+            impl_->terrainActors.push_back(impl_->addStatic(collisionMesh,
+                physx::PxTransform(physx::PxIdentity), physx::PxMeshScale()));
         }
     } catch (...) {
         impl_->removeTerrain();
@@ -604,6 +627,35 @@ void PhysicsWorld::setTerrain(const TerrainMeshData& mesh) {
     }
 
     impl_->updateGroundedState();
+}
+
+void PhysicsWorld::updateTerrainProps(const MeshData& mesh, std::span<const MeshPart> parts,
+    std::span<const TerrainProp> instances) {
+    // Keep actors on shared ground alive across cell boundaries, including
+    // the one on which a character may be standing.
+    for (auto& [key, entry] : impl_->props) entry.active = false;
+    for (const auto& prop : instances) {
+        if (prop.part >= parts.size()) throw std::invalid_argument("Invalid terrain prop prototype");
+        const auto& t = prop.transform;
+        const std::array key{t[3].x, t[3].y, t[3].z};
+        if (const auto found = impl_->props.find(key); found != impl_->props.end()) {
+            found->second.active = true;
+            continue;
+        }
+        const auto& part = parts[prop.part];
+        auto& prototype = impl_->prototypes[prop.part];
+        if (!prototype) prototype = impl_->cook(mesh.vertices, mesh.indices, part.firstIndex, part.indexCount);
+        const auto x = toPhysX(t[0]), y = toPhysX(t[1]), z = toPhysX(t[2]);
+        const physx::PxMeshScale scale(physx::PxVec3(x.magnitude(), y.magnitude(), z.magnitude()));
+        const physx::PxMat33 rotation(x.getNormalized(), y.getNormalized(), z.getNormalized());
+        const physx::PxTransform pose(toPhysX(t[3]), physx::PxQuat(rotation).getNormalized());
+        impl_->props.emplace(key, Impl::Prop{impl_->addStatic(prototype, pose, scale), true});
+    }
+    std::erase_if(impl_->props, [](const auto& pair) {
+        if (pair.second.active) return false;
+        pair.second.actor->release();
+        return true;
+    });
 }
 
 std::optional<glm::vec3> PhysicsWorld::raycastTerrain(

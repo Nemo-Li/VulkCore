@@ -1,4 +1,5 @@
 #include "vulkcore/Terrain/Meadow.hpp"
+#include "vulkcore/Terrain/MeadowDetails.hpp"
 #include "vulkcore/Terrain/MeadowTrees.hpp"
 #include "vulkcore/Physics/PhysicsWorld.hpp"
 #include "vulkcore/Terrain/Grass.hpp"
@@ -193,6 +194,28 @@ void checkModels(const std::vector<Meadow::Model>& models, const std::vector<Mea
     }
 }
 
+void checkTiledCollisions(const Meadow& recipe, const TerrainScene& terrain) {
+    MeadowDetails field;
+    const auto mesh = field.load(recipe, {0, 14});
+    PhysicsWorld physics;
+    const auto visit = [&](glm::vec2 player) {
+        require(field.updateColliders(terrain, player), "expected a new collision cell");
+        physics.updateTerrainProps(mesh, mesh.parts, field.colliders());
+    };
+    visit({0, 14});
+    const glm::vec3 origin{9.4f, 14, 8.2f};
+    const auto ray = [&] { return physics.raycastTerrain(origin, {0,-1,0}, 6); };
+    const auto first = ray();
+    require(first && std::abs(first->y - (10.0f + 0.69209f - 0.045f)) < 0.02f,
+        "streamed boulder must use its visible triangles and sunk base");
+    visit({8, 14});
+    require(ray() == first, "collision discontinuity at anchor crossing");
+    visit({500, 500});
+    require(!ray(), "distant boulder collider not evicted");
+    visit({0, 14});
+    require(ray() == first, "restored boulder collision does not match");
+}
+
 void checkCollisions(TerrainMeshData& geometry, const std::vector<Meadow::Model>& models) {
     const auto ground = geometry.indices.size();
     Meadow::appendColliders(geometry, models);
@@ -230,6 +253,7 @@ int main(int argc, char** argv) try {
     const auto models = recipe.populate(*terrain);
     checkModels(models, recipe.populate(*terrain));
     checkCollisions(geometry, models);
+    checkTiledCollisions(recipe, *terrain);
     std::cout << "Meadow terrain, grass, deterministic scenery and collisions passed\n";
     return 0;
 } catch (const std::exception& e) {

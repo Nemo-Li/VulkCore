@@ -30,6 +30,7 @@ struct Meadow {
         std::vector<glm::mat4> instances;
         std::uint32_t solidIndices = 0; // prefix of the finest LOD, before leaves and branches
     };
+    MeshData detailPrototypes() const;
     std::vector<Model> populate(const TerrainScene& terrain) const;
     static void appendColliders(TerrainMeshData& geometry, std::span<const Model> models);
 };

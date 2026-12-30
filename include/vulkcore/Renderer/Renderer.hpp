@@ -36,6 +36,7 @@
 #include "vulkcore/Renderer/ParticleSystem.hpp"
 #include "vulkcore/Renderer/Texture.hpp"
 #include "vulkcore/Terrain/Grass.hpp"
+#include "vulkcore/Terrain/MeadowDetails.hpp"
 #include "vulkcore/Terrain/ScenePlacement.hpp"
 #include "vulkcore/Terrain/RoadPaint.hpp"
 #include "vulkcore/Utils/SbfresLoader.hpp"
@@ -351,6 +352,9 @@ private:
     std::uint64_t roadIndexRevision_ = 0;
     std::vector<std::uint32_t> roadIndex_;
     GrassCoverage grassCoverage_;
+    MeadowDetails meadowDetails_;
+    std::optional<std::size_t> meadowDetailModel_;
+    std::uint64_t meadowDetailRevision_ = 0;
     std::uint64_t grassRevision_ = 0;
     bool terrainFrustumCullingEnabled_ = true;
     std::size_t terrainDrawCandidates_ = 0;

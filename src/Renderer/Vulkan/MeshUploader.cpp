@@ -94,6 +94,17 @@ void VulkanRenderer::commitMesh(std::span<const std::uint32_t> indices) {
 void VulkanRenderer::uploadGrass(const RenderPacket& packet) {
     const auto instances = packet.grassInstances;
     auto& frame = uploads.grassFrameBuffers_[frames.currentFrame_];
+    // This slot's fence has completed. Share one terrain-projected instance
+    // stream between rocks, near petals and far discs, independent of blade LODs.
+    if (!packet.detailInstances.empty() && (!frame.details || frame.detailRevision != packet.detailRevision)) {
+        const auto bytes = packet.detailInstances.size_bytes();
+        if (!frame.details || frame.details->size() < bytes) {
+            frame.details = std::make_unique<Buffer>(*frames.context_, bytes + bytes / 4,
+                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        }
+        frame.details->upload(packet.detailInstances.data(), bytes);
+        frame.detailRevision = packet.detailRevision;
+    }
     if (instances.empty()) {
         frame.totalInstances = 0;
         frame.pendingUploadBytes = 0;

@@ -347,6 +347,7 @@ add_library(vulkcore_support STATIC
 add_library(vulkcore_terrain STATIC
     src/Terrain/Grass.cpp
     src/Terrain/Meadow.cpp
+    src/Terrain/MeadowDetails.cpp
     src/Terrain/MeadowTrees.cpp
     src/Terrain/RoadLayout.cpp
     src/Terrain/Terrain.cpp
@@ -743,5 +744,7 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     )
     target_include_directories(vulkcore_terrain_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(vulkcore_terrain_smoke PRIVATE vulkcore_terrain)
+    target_compile_definitions(vulkcore_terrain_smoke PRIVATE
+        VULKCORE_MEADOW_TEST_RECIPE="${CMAKE_CURRENT_SOURCE_DIR}/assets/anime_meadow/meadow.yml")
     add_test(NAME vulkcore_terrain_smoke COMMAND vulkcore_terrain_smoke)
 endif()

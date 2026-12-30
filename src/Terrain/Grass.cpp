@@ -543,6 +543,7 @@ void GrassCoverage::scatterTerrainDetails(
                 ? Habitat::ShorePlant : Habitat::Meadow;
             float clusterValue = 0.0f;
             if (habitat == Habitat::Meadow) {
+                if (meadowFlowers_) continue; // The field mesh owns the flower clumps.
                 const float clusterRaw = smoothNoise2D(center / 14.0f, 0x517CC1B7u) * 0.72f +
                     smoothNoise2D(center / 6.5f + glm::vec2(7.3f, -4.1f), 0x9E3779B1u) * 0.28f;
                 clusterValue = glm::smoothstep(0.32f, 0.72f, clusterRaw);

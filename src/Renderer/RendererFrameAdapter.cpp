@@ -148,6 +148,12 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     world.transform = [this](auto id) { return transformForSceneNode(id); };
     world.material = [this](const auto& part) { return materialIndexForPart(part); };
     world.models = forestModels_;
+    if (meadowDetailModel_) {
+        world.detailParts = forestModels_[*meadowDetailModel_].parts;
+        world.detailRanges = meadowDetails_.ranges();
+        packet.detailInstances = meadowDetails_.instances();
+        packet.detailRevision = meadowDetailRevision_;
+    }
     world.forest = forestInstances_;
     world.placements = placementInstances_;
     world.props = mushroomInstances_;

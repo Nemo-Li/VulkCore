@@ -1,3 +1,17 @@
+vec2 flowerLean(vec2 at, float seed, vec4 form, float ground) {
+    float roll = noise2(at * 0.085 - vec2(ubo.time.w * 0.62, ubo.time.w * 0.24)), gust = smoothstep(0.42, 0.86, roll);
+    vec2 lean = vec2(0.86, 0.34) * (0.08 + gust * 0.50) + vec2(sin(ubo.time.w * 2.3 + at.x * 1.3 + seed * 6.0), cos(ubo.time.w * 2.0 + at.y * 1.5 + seed * 5.0)) * (0.05 + 0.06 * gust);
+    vec3 player = paintedTerrain() ? daylightWorldPosition(ubo.playerPosition.xyz) : walker();
+    if (paintedTerrain()) player.y -= ground;
+    vec2 off = at - player.xz; float d = length(off);
+    lean += off / max(d, 0.05) * descending(0.95, 0.10, d) * 1.3 * descending(0.7, 0.2, player.y) * (paintedTerrain() ? ubo.playerPosition.w : 1.0);
+
+    // Each stem has a lean of its own.
+    lean += vec2(cos(form.z), sin(form.z)) * (0.06 + 0.16 * fract(seed * 7.7));
+    float b = length(lean); lean *= min(1.0, 1.2 / max(b, 0.01));
+    return lean;
+}
+
 /** False where no flower grows. `lean` is how far the head is pushed, per metre of stem. */
 bool stand(vec4 root, vec4 form, out vec3 base, out vec2 lean, out float high, out vec3 cov) {
     vec2 at = root.xy; float seed = root.z;
@@ -8,14 +22,7 @@ bool stand(vec4 root, vec4 form, out vec3 base, out vec2 lean, out float high, o
     float turf = 0.62 * (0.30 + 0.62 * cov.z) * descending(0.55, 0.34, cov.x);
     high = (turf * (1.08 + 0.24 * fract(seed * 3.3)) + form.x) * grows;
     base.y = elevation(at) - 0.01;
-    float roll = noise2(at * 0.085 - vec2(ubo.time.w * 0.62, ubo.time.w * 0.24)), gust = smoothstep(0.42, 0.86, roll);
-    lean = vec2(0.86, 0.34) * (0.08 + gust * 0.50) + vec2(sin(ubo.time.w * 2.3 + at.x * 1.3 + seed * 6.0), cos(ubo.time.w * 2.0 + at.y * 1.5 + seed * 5.0)) * (0.05 + 0.06 * gust);
-    vec2 off = at - walker().xz; float d = length(off);
-    lean += off / max(d, 0.05) * descending(0.95, 0.10, d) * 1.3 * descending(0.7, 0.2, walker().y);
-
-    // Each stem has a lean of its own.
-    lean += vec2(cos(form.z), sin(form.z)) * (0.06 + 0.16 * fract(seed * 7.7));
-    float b = length(lean); lean *= min(1.0, 1.2 / max(b, 0.01));
+    lean = flowerLean(at, seed, form, base.y);
     return true;
 }
 /** A point on the stem: t is 0 at the root and 1 at the head. */

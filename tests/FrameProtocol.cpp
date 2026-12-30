@@ -113,6 +113,19 @@ void extraction() {
     check(leaves.instances.first == 25 && leaves.instances.count > 100 && leaves.instances.count < 200 &&
         leaves.foliageWidth > 2.0f && far.casters.back().instances.count == leaves.instances.count &&
         far.casters.back().foliageWidth == leaves.foliageWidth, "distant leaf coverage must match its shadow");
+    MeshPart rock{7, 30, 0};
+    MeadowDetailRange detail{0, tree.bounds, glm::mat4(1), {1,2}};
+    world.detailParts = {&rock,1};
+    world.detailRanges = {&detail,1};
+    inputs.detailInstances = mesh.vertices;
+    storage.clear();
+    const auto field = RenderExtract::extract(world, storage, inputs);
+    check(field.opaque.back().streamed && field.opaque.back().instances.first == 1 &&
+        field.casters.back().streamed && field.casters.back().instances.count == 2, "field instance binding");
+    detail.streamed.count = 3;
+    storage.clear();
+    const auto invalid = RenderExtract::extract(world, storage, inputs);
+    check(!invalid.opaque.back().streamed && !invalid.casters.back().streamed, "invalid field instance range");
     storage.clear();
     const auto empty = RenderExtract::extract({}, storage);
     check(empty.opaque.empty() && empty.patches.empty() && !empty.preview && empty.particles.empty(), "frame lifetime");

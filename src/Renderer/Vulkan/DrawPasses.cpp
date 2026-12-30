@@ -323,6 +323,7 @@ void VulkanRenderer::recordCommandBuffer(
                isOutsideVulkanFrustum(targets.sunShadowClipFromWorld_[cascade] * item.transform,
                                       box.minimum, box.maximum);
     };
+    bool usingDetailBuffer = false;
     const auto drawPart = [&](const DrawItem& item, bool hdr, int cascade = -1) {
         const bool shadow = cascade >= 0;
         const std::uint32_t materialIndex = item.materialIndex;
@@ -440,6 +441,11 @@ void VulkanRenderer::recordCommandBuffer(
                 boundPipeline = pipeline;
             }
             if (!item.grassLod) {
+                if (item.instances.count && usingDetailBuffer != item.streamed) {
+                    const VkBuffer source = item.streamed ? grassFrame.details->handle() : buffers[1];
+                    vkCmdBindVertexBuffers(commandBuffer, 1, 1, &source, offsets);
+                    usingDetailBuffer = item.streamed;
+                }
                 const auto range = item.indices;
                 vkCmdDrawIndexed(commandBuffer, range.indexCount, std::max(1u, item.instances.count),
                                  range.firstIndex, 0, item.instances.first);

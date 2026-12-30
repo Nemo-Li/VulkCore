@@ -467,6 +467,9 @@ void Renderer::updateGrassCoverage() {
     if (grassCoverage_.update(*terrainScene_, {center.x, center.z})) {
         ++grassRevision_;
     }
+    if (meadowDetailModel_ && meadowDetails_.update(*terrainScene_, {center.x, center.z})) {
+        ++meadowDetailRevision_;
+    }
 }
 
 void Renderer::updateParticleSystems(
@@ -1604,6 +1607,7 @@ std::optional<glm::mat4> Renderer::buildCamera(UniformBufferObject& ubo) {
         }
     } else if (terrainScene_ && terrainMeadowShading_) {
         ubo.terrainStyle.x = -1.0f;
+        ubo.terrainStyle.y = grassHeightScale_;
         // Only nearby trees can contribute to the short shaft integral. Keep the
         // closest eight, without sorting or allocating the whole forest per frame.
         const glm::vec3 eye = cameraPosition_ / modelScale_ + modelCenter_;
