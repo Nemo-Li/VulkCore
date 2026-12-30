@@ -13,49 +13,21 @@ layout(location = 3) in vec3 profile; // height above terrain, stratum and total
 layout(location = 4) in vec4 appearance; // wear, hollows, sky exposure and tone
 layout(location = 0) out vec4 outColor;
 
-vec3 rockTexture(sampler2D tex, vec2 uv) {
-    return texture(tex, vec2(uv.x, 1.0 - uv.y)).rgb;
-}
-
-// Project the brushwork on all three planes. Red and blue hold the two stroke sizes.
-vec2 brushStrokes(vec3 weights) {
-    const float scale = 0.33;
-    return rockTexture(strokes, world.zy * scale).rb * weights.x
-         + rockTexture(strokes, world.xz * scale).rb * weights.y
-         + rockTexture(strokes, world.xy * scale + 0.37).rb * weights.z;
-}
-
-// Reorient each plane's local slope into world coordinates. The fourth
-// component carries ridge and crevice detail at the same spatial frequency.
-vec4 relief(vec3 weights, float scale, vec2 shiftX, vec2 shiftY, vec2 shiftZ) {
-    vec3 x = rockTexture(rockFace, world.zy * scale + shiftX) - 0.5;
-    vec3 y = rockTexture(rockFace, world.xz * scale + shiftY) - 0.5;
-    vec3 z = rockTexture(rockFace, world.xy * scale + shiftZ) - 0.5;
-    return vec4(0.0, x.y, x.x, x.z) * weights.x
-         + vec4(y.x, 0.0, y.y, y.z) * weights.y
-         + vec4(z.x, z.y, 0.0, z.z) * weights.z;
-}
-
-float strata(float layer, float strength) {
-    float row = floor(layer);
-    float dark = (fract(layer) - 0.5) / 0.07;
-    float pale = (fract(layer) - 0.33) / 0.08;
-    float broken = fieldNoise(vec2(world.x + world.z, world.z - world.x) * 0.8 + row * 3.0);
-    float amount = smoothstep(0.50, 0.68, hash1(vec2(row, 5.0)) * 0.55 + broken * 0.55) * strength;
-    return (1.0 - 0.24 * amount * exp(-dark * dark)) * (1.0 + 0.16 * amount * exp(-pale * pale));
-}
+#define MEADOW_MESH_ROCK
+#include "meadow_rock.glsl"
 
 void main() {
     vec3 face = normalize(surface);
     vec3 weights = pow(abs(face), vec3(6.0));
     weights /= weights.x + weights.y + weights.z;
     float detail = 1.0 - smoothstep(12.0, 55.0, distance(fieldEye(), world));
-    vec2 brush = brushStrokes(weights) - 0.5;
+    StoneProjection stone = StoneProjection(world, dFdx(world), dFdy(world), weights);
+    vec2 brush = brushStrokes(stone) - 0.5;
     float broad = brush.x;
     float fine = brush.y * detail;
     float patchTone = fieldNoise(world.xz * 0.8 + world.y * 0.6) - 0.5;
-    vec4 facets = relief(weights, 0.38462, vec2(0.0), vec2(0.0), vec2(0.37, 0.21));
-    vec4 grain = relief(weights, 1.41, vec2(0.31), vec2(0.57), vec2(0.13));
+    vec4 facets = relief(stone, 0.38462, vec2(0.0), vec2(0.0), vec2(0.37, 0.21));
+    vec4 grain = relief(stone, 1.41, vec2(0.31), vec2(0.57), vec2(0.13));
     vec3 n = normalize(face - (facets.xyz + grain.xyz * 0.30) * 2.5);
     float crest = clamp(facets.w * 2.2, 0.0, 1.0);
     float crack = clamp(-facets.w * 2.1, 0.0, 1.0);
@@ -67,7 +39,7 @@ void main() {
     vec3 color = mix(vec3(0.3278, 0.3467, 0.3467), vec3(0.6105, 0.5457, 0.4179), warmth);
     color *= 1.0 + broad * 0.34 + fine * 0.26 + clamp(grain.w, -0.30, 0.04) * 0.8;
     float layer = profile.y * 3.0 + patchTone * 0.9 + fine * 0.12 + broad * 0.10;
-    color *= strata(layer, (1.0 - level) * detail);
+    color *= rockStrata(world, layer, (1.0 - level) * detail);
     color *= mix(vec3(1.0), vec3(0.46, 0.45, 0.52), clamp(appearance.y * 1.3, 0.0, 1.0) * 0.85);
     color *= mix(vec3(1.0), vec3(0.40, 0.39, 0.46), crack * 0.9);
 

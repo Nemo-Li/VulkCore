@@ -19,6 +19,7 @@ const char* grassLodDiagnosticName(std::size_t slot) {
         case static_cast<std::size_t>(GrassLod::FlowerCard): return "LOD3 FlowerCard";
         case static_cast<std::size_t>(GrassLod::YellowFlowerCard): return "LOD4 YellowFlowerCard";
         case static_cast<std::size_t>(GrassLod::TerrainDetail): return "LOD5 TerrainDetail";
+        case static_cast<std::size_t>(GrassLod::DistantWoods): return "LOD6 DistantWoods";
         default: return "Unknown";
     }
 }

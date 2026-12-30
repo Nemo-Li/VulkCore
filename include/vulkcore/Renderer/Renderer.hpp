@@ -204,6 +204,7 @@ private:
     void appendGrassToScene(const TerrainScene& terrain, bool terrainDetails);
     void buildForest(const TerrainScene& terrain);
     std::size_t appendStaticModel(MeshData mesh);
+    std::size_t meadowTreeModel(const std::filesystem::path& recipe, std::string_view group);
     std::size_t placementModel(const std::filesystem::path& path);
     void refreshPlacementInstances();
     void loadPlacementLayout(const std::filesystem::path& path);
@@ -393,6 +394,8 @@ private:
     bool skyboxEnabled_ = false;
     float grassHeightScale_ = 1.0f;
     bool terrainDetailsEnabled_ = false;
+    bool terrainMeadowShading_ = false;
+    std::vector<glm::vec4> terrainCrowns_;
     GrassGrowthSettings grassGrowth_;
     bool screenshotKeyDown_ = false;
 

@@ -16,25 +16,12 @@ vec2 rotateBlade(vec2 p, float yaw) {
     return mat2(c, s, -s, c) * p;
 }
 
-float windGust(vec2 at) {
-    return smoothstep(0.42, 0.86, noise2(at * 0.085 - ubo.time.w * vec2(0.62, 0.24)));
-}
-
-vec2 tremble(vec2 at, float seed) {
-    return vec2(sin(ubo.time.w * 2.3 + at.x * 1.3 + seed * 6.0),
-                cos(ubo.time.w * 2.0 + at.y * 1.5 + seed * 5.0));
-}
-
 vec2 partGrass(vec2 at, float radius) {
     if (ubo.playerPosition.w <= 0.5) return vec2(0.0);
     vec3 feet = walker();
     vec2 delta = at - feet.xz;
     float d = length(delta);
     return delta / max(d, 0.05) * descending(radius, 0.10, d) * descending(0.70, 0.20, feet.y);
-}
-
-float grassTone(float tone, float seed) {
-    return clamp(tone * 0.7 + (seed - 0.5) * 0.7 + 0.12, 0.0, 1.0);
 }
 
 void bladeVertex(vec2 strip, vec3 base, vec2 right, vec2 push, float width, float height,
@@ -86,8 +73,6 @@ void grassTuft(vec2 strip, vec4 blade, vec4 tuft, float span, vec4 fade,
     bladeVertex(strip, base, right, push, width, high, 0.36 * bent * bent, 0.06, transform);
 
     rootColor = greenAt(at, cover.y + (noise2(at * 0.55 + 4.0) - 0.5) * 0.22) * 0.90;
-    tipColor = mix(vec3(0.3005, 0.6172, 0.0742), vec3(0.5583, 0.8632, 0.1301), grassTone(cover.y, seed));
-    float pale = clamp(gust * 0.5 + bent * 0.1, 0.0, 0.7) * (0.6 + 0.4 * seed);
-    tipColor = mix(tipColor, vec3(0.78, 0.98, 0.33), pale);
+    tipColor = bladeTip(cover.y, seed, gust, bent);
     thin = smoothstep(18.0, 60.0, away);
 }

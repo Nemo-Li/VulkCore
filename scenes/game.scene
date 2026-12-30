@@ -1,10 +1,11 @@
 # VulkCore scene
 scene_placements "game.placements.yml"
 skybox 1 ""
-grass_settings 0.70 ""
+grass_settings 0.51 ""
+terrain_meadow_shading 1
 terrain_details 1
-grass_growth 6 28 3.4
-grass_blade_width 0.032 0.056
+grass_growth 8 27 3.2
+grass_blade_width 0.036 0.059
 terrain_road_layout "../assets/road_layouts/game.yml"
 terrain_resource "../assets/terrain"
 player_present 1
@@ -17,20 +18,20 @@ player_model_resource "../assets/models/yasuo/high_noon_yasuo.glb"
 model_resource_path "../assets/models/local/howls_moving_castle/howls_moving_castle.glb" 1
 water_resource "../assets/terrain/terrain_water"
 forest_patch 104837 20 9 2750 10 145
-forest_species "../assets/models/local/local_sbfres/Obj_TreeBroadleaf_A.sbfres" "Obj_TreeBroadleaf_A_L" 0.629999995 0.899999976 5
-forest_species "../assets/models/local/local_sbfres/Obj_TreeBroadleaf_A.sbfres" "Obj_TreeBroadleaf_A_LL" 0.560000002 0.75 2
-forest_species "../assets/models/local/local_sbfres/Obj_TreeBroadleafLow_B.sbfres" "Obj_TreeBroadleafLow_B_02" 0.819999993 1.14999998 4
-hdr_composition 5 0.85 0.32 0.14 0.78 1.08 1 0 0 0 1
-distance_fog 150 2400 0.85 0.56 0.82 0.90 0.32 0.61 0.84
-environment_fog 380 4500 0.56 0.34 0.55 0.68 45 290 0.38 0.58 0.68 0.30
-floating_mist 0.240000004
+forest_species "../assets/anime_meadow/meadow.yml" "clearing_0" 0.81 1.17 5
+forest_species "../assets/anime_meadow/meadow.yml" "clearing_1" 1.05 1.35 2
+forest_species "../assets/anime_meadow/meadow.yml" "clearing_7" 0.51 0.89 4
+hdr_composition 5 0.92 0.01 0.34 0.55 1.05 1 0 0 0 1
+distance_fog 26 520 0.90 0.64 0.84 0.96 0.35 0.68 0.92
+environment_fog 22 2250 0.84 0.18 0.43 0.65 104 240 0.47 0.76 0.88 0.29
+floating_mist 0.16
 sun_present 0
 camera_position -0.128706053 -0.0631894767 0.181814298
 ambient_color 0.56 0.78 0.96
 ambient_intensity 0.92
-sun_light_direction 0.306750596 0.613501191 0.727681518
-sun_light_color 0.98 0.96 0.90
-sun_light_intensity 2.20
+sun_light_direction -0.60 0.70 0.38
+sun_light_color 1 0.94 0.76
+sun_light_intensity 2.08
 shader_demo 0 1 0.25 0.5 0
 node_removed 4026531840
 realtime_effect 3489660928 "../assets/effects/player/yasuo_high_noon_q3.vfx3d" 0 0 skill Q 0.7 0.08 0 travel 12 0.25

@@ -1,5 +1,6 @@
 #include "vulkcore/Render/RenderExtract.hpp"
 #include "vulkcore/Renderer/Frustum.hpp"
+#include "vulkcore/Terrain/MeadowTrees.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace VulkCore {
@@ -41,8 +42,8 @@ RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& 
     packet.patches = storage.patches;
     if (world.preview) packet.preview = extractPreview(*world.preview, storage);
     // Fade billboards from 45° to 60° below the horizon and skip their draw past the cutoff.
-    // Meadow's second patch uses real triangular blades at all viewing angles.
-    packet.grassBillboardVisibility = packet.camera.terrainStyle.x > 0.5f ? 1.0f : 1.0f - glm::smoothstep(
+    // Both meadow styles use triangular blades at all viewing angles.
+    packet.grassBillboardVisibility = std::abs(packet.camera.terrainStyle.x) > 0.5f ? 1.0f : 1.0f - glm::smoothstep(
         glm::sin(glm::radians(45.0f)), glm::sin(glm::radians(60.0f)), -world.forwardY
     );
     for (const MeshPart& part : world.parts) {
@@ -50,7 +51,7 @@ RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& 
         if (grassLod == GrassLod::CrossCard && packet.grassBillboardVisibility <= 0.0f) continue;
         if ((!grassLod && part.indexCount == 0) || !world.visible(part.nodeId)) continue;
         if (grassLod && (packet.grassRanges.empty() || !world.grassReady ||
-            (isGrassVegetation(*grassLod) && !world.bladeAlbedo) ||
+            (isGrassVegetation(*grassLod) && !world.bladeAlbedo && !packet.camera.paintedTerrain()) ||
             (*grassLod == GrassLod::TerrainDetail && !world.details))) continue;
         const std::uint32_t index = world.material(part);
         if (index >= world.materials.size() || index >= world.materialSlots) continue;
@@ -68,7 +69,7 @@ RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& 
         // The light sees off-camera geometry that can still occlude visible surfaces.
         // Skip dense vegetation and decorative ground cards in the shadow cascades.
         if (world.shadows && part.nodeId != world.sunNode && part.nodeId != world.roadNode &&
-            (!grassLod || (*grassLod != GrassLod::TerrainDetail && !isGrassVegetation(*grassLod)))) {
+            (!grassLod || *grassLod == GrassLod::FlowerCard || *grassLod == GrassLod::YellowFlowerCard)) {
             storage.casters.push_back(item);
         }
         if (const auto& bounds = part.terrainBounds) {
@@ -113,8 +114,15 @@ RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& 
             for (const auto& part : model.parts) {
                 const auto materialIndex = part.materialIndex;
                 if (materialIndex >= world.materials.size() || materialIndex >= world.materialSlots) continue;
-                const DrawItem item{part.indexRange(lod), materialIndex, part.nodeId,
+                DrawItem item{part.indexRange(lod), materialIndex, part.nodeId,
                     tree.transform, std::nullopt, model.bounds, true, part.instances};
+                if (model.meadowCrown && part.instances.count) {
+                    // The atlas quads are shuffled once at generation time. Thin
+                    // this stable prefix continuously, even for fixed forest LODs.
+                    const float share = glm::mix(1.0f, MeadowTrees::farSprayShare, glm::smoothstep(38.0f, 165.0f, distance));
+                    item.instances.count = std::max(1u, static_cast<uint32_t>(part.instances.count * share));
+                    item.foliageWidth = glm::inversesqrt(share);
+                }
                 if (visible) {
                     auto& queue = isTransparentMaterial(world.materials[materialIndex]) ? storage.transparent : storage.opaque;
                     queue.push_back(item);

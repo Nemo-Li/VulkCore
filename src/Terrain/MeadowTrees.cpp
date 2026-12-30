@@ -9,6 +9,7 @@
 #include <numbers>
 #include <optional>
 #include <string_view>
+#include <stdexcept>
 #include <type_traits>
 
 namespace VulkCore::MeadowTrees {
@@ -679,7 +680,7 @@ void expandBounds(ModelNode& bounds, vec3 p, float height, float width) {
     bounds.boundsMaximum = glm::max(bounds.boundsMaximum, p + padding);
 }
 
-void appendFoliage(MeshData& mesh, std::span<const Plant> plants) {
+void appendFoliage(MeshData& mesh, std::span<const Plant> plants, float widthScale = 1.0f) {
     // fieldBindings reads five consecutive vec4 attributes at locations 7..11
     // from each instance record. Only the four quad corners are vertex-rate.
     using Instance = std::array<vec4, 5>;
@@ -692,7 +693,7 @@ void appendFoliage(MeshData& mesh, std::span<const Plant> plants) {
             auto& v = mesh.vertices.emplace_back();
             std::memcpy(&v, record.data(), sizeof(record));
             const vec3 p = vec3(spray.mass) + vec3(spray.offset);
-            expandBounds(mesh.hierarchy, plant.root + p, p.y, spray.offset.w);
+            expandBounds(mesh.hierarchy, plant.root + p, p.y, spray.offset.w * widthScale);
         }
     }
     // Preserve the reference's independent draw order for each population.
@@ -703,16 +704,8 @@ void appendFoliage(MeshData& mesh, std::span<const Plant> plants) {
     }
 }
 
-} // namespace
-
-void append(std::vector<Meadow::Model>& models, const Meadow& recipe,
-            const std::filesystem::path& leafAtlas) {
-    std::vector<Plant> plants;
-    trees(plants, recipe);
-    const size_t treeCount = plants.size();
-    shrubs(plants, recipe);
-
-    auto& model = models.emplace_back();
+void buildModel(Meadow::Model& model, std::span<const Plant> plants, size_t clearing,
+                size_t treeCount, const std::filesystem::path& leafAtlas, float widthScale = 1.0f) {
     model.instances.emplace_back(1.0f);
     auto& mesh = model.mesh;
     size_t vertices = 4, indices = 6;
@@ -755,12 +748,37 @@ void append(std::vector<Meadow::Model>& models, const Meadow& recipe,
     mesh.indices.insert(mesh.indices.end(), {id, id+1, id+2, id, id+2, id+3});
 
     part.instances.first = static_cast<uint32_t>(mesh.vertices.size());
-    constexpr size_t clearing = std::size(clearingTrees);
-    const std::span<const Plant> all(plants);
-    appendFoliage(mesh, all.first(clearing));
-    appendFoliage(mesh, all.subspan(clearing, treeCount - clearing));
-    appendFoliage(mesh, all.subspan(treeCount));
+    appendFoliage(mesh, plants.first(clearing), widthScale);
+    appendFoliage(mesh, plants.subspan(clearing, treeCount - clearing));
+    appendFoliage(mesh, plants.subspan(treeCount));
     part.instances.count = static_cast<uint32_t>(mesh.vertices.size()) - part.instances.first;
+}
+
+} // namespace
+
+MeshData treeMesh(const Meadow& recipe, size_t index) {
+    if (index >= std::size(clearingTrees)) throw std::out_of_range("Unknown meadow tree");
+    // Replay the clearing's random stream up to this tree so its branches,
+    // occlusion and leaf colours match the original even when loaded alone.
+    Dice dice{recipe.seed};
+    Plant plant;
+    for (size_t i = 0; i <= index; ++i) {
+        const auto& t = clearingTrees[i];
+        plant = grow(t.kind, t.size, t.turn, true, dice);
+    }
+    Meadow::Model model;
+    // Frustum and shadow culling must include even the widest distant cards.
+    buildModel(model, std::span(&plant, 1), 1, 1, recipe.directory / "leaves.png", 1.0f / std::sqrt(farSprayShare));
+    return std::move(model.mesh);
+}
+
+void append(std::vector<Meadow::Model>& models, const Meadow& recipe,
+            const std::filesystem::path& leafAtlas) {
+    std::vector<Plant> plants;
+    trees(plants, recipe);
+    const size_t treeCount = plants.size();
+    shrubs(plants, recipe);
+    buildModel(models.emplace_back(), plants, std::size(clearingTrees), treeCount, leafAtlas);
 }
 
 } // namespace VulkCore::MeadowTrees

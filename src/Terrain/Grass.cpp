@@ -21,6 +21,9 @@ constexpr GrassLodSettings kCrossCardSettings{16.0f, 40,
     {kNearMeshSettings.fade.z, kNearMeshSettings.fade.w, 65.0f, 96.0f}};
 constexpr GrassLodSettings kFlowerSettings{8.0f, 8, {0.0f, 0.0f, 19.0f, 27.0f}};
 constexpr GrassLodSettings kDetailSettings{8.0f, 8, {0.0f, 0.0f, 30.0f, 46.0f}};
+// A view-dependent decoration only. The same cell cache follows the camera
+// across tile boundaries, independently of the physical forest and its LODs.
+constexpr GrassLodSettings kWoodSettings{120.0f, 15, {120.0f, 215.0f, 910.0f, 1280.0f}};
 constexpr float kMappedGrassHeight = kDefaultGrassHeight * 1.18f;
 constexpr float kAnchorSize = 4.0f;
 constexpr float kAnchorPadding = 3.0f; // Half the anchor cell's diagonal, rounded up.
@@ -31,6 +34,7 @@ const GrassLodSettings& settings(GrassLod lod) {
     if (lod == GrassLod::NearMesh) return kNearMeshSettings;
     if (lod == GrassLod::CrossCard) return kCrossCardSettings;
     if (lod == GrassLod::TerrainDetail) return kDetailSettings;
+    if (lod == GrassLod::DistantWoods) return kWoodSettings;
     return kFlowerSettings;
 }
 
@@ -170,6 +174,12 @@ bool GrassCoverMask::matches(glm::vec2 uv) const {
     return std::lerp(row0, row1, fraction.y) >= 191.0f;
 }
 
+void GrassCoverage::setMeadowShading(bool enabled) {
+    if (meadowShading_ == enabled) return;
+    meadowShading_ = enabled;
+    invalidate();
+}
+
 void GrassCoverage::setCoverMask(GrassCoverMask coverMask) {
     coverMask_ = std::move(coverMask);
     invalidate();
@@ -212,8 +222,15 @@ void GrassCoverage::invalidate() {
     ranges_.clear();
 }
 
-glm::vec4 grassFadeDistances(GrassLod lod) {
-    return settings(lod).fade;
+glm::vec4 grassFadeDistances(GrassLod lod, bool meadowShading) {
+    auto fade = settings(lod).fade;
+    if (meadowShading && kGrassCrossCardsEnabled) {
+        // Switch to the wide triangular tufts while the thin strips still cover pixels.
+        constexpr glm::vec2 overlap{18.0f, 29.0f};
+        if (lod == GrassLod::NearMesh) { fade.z = overlap.x; fade.w = overlap.y; }
+        if (lod == GrassLod::CrossCard) { fade.x = overlap.x; fade.y = overlap.y; }
+    }
+    return fade;
 }
 
 void GrassCoverage::Cell::append(const GrassInstance& instance, float maxWidth) {
@@ -268,6 +285,26 @@ void GrassCoverage::appendCell(
             const int gx = coordinate.first * count + x;
             const int gz = coordinate.second * count + z;
             const std::uint32_t seed = cellSeed(gx, gz, lod);
+            if (lod == GrassLod::DistantWoods) {
+                const glm::vec2 point = (glm::vec2(gx, gz) + glm::vec2(hash01(seed), hash01(seed + 1u))) * spacing;
+                const float grove = smoothNoise2D(point * 0.014f, 0x4129AE73u) * 0.74f +
+                    smoothNoise2D(point * 0.051f, 0x83AB43C7u) * 0.26f;
+                if (grove < 0.59f + 0.095f * hash01(seed + 2u)) continue;
+                const auto map = terrain.grassAtWorld(point);
+                if (!map || map->height < 0.10f) continue;
+                const auto ground = terrain.renderedHeightAtWorld(point);
+                if (!ground || terrain.waterHeightAtWorld(point).value_or(*ground) > *ground) continue;
+                // Keep the silhouettes off cliffs, even if their coarse grass map spills over an edge.
+                const float east = terrain.renderedHeightAtWorld(point + glm::vec2(2, 0)).value_or(*ground);
+                const float north = terrain.renderedHeightAtWorld(point + glm::vec2(0, 2)).value_or(*ground);
+                if (std::hypot(east - *ground, north - *ground) > 1.8f) continue;
+                const auto road = terrain.roadInfoAtWorld(point);
+                if (road.valid && road.normalized < 1.48f) continue;
+                const float height = std::lerp(5.0f, 13.5f, hash01(seed + 3u));
+                const glm::vec4 foot(point.x, *ground - 0.35f, point.y, height);
+                cell.append({foot, {0, 1, 0, 0}, {0, 0, 0, hash01(seed + 4u)}}, 0.0f);
+                continue;
+            }
             if (flower && hash01(seed) > flowerChance) continue;
             const glm::vec2 point = (glm::vec2(gx, gz) + glm::vec2(
                 0.12f + hash01(seed + 1u) * 0.76f, 0.12f + hash01(seed + 2u) * 0.76f
@@ -313,7 +350,7 @@ void GrassCoverage::appendCell(
             const glm::vec3 root(point.x, *ground, point.y);
             const float yaw = hash01(seed + 5u) * 2.0f * kPi;
             if (bladeMesh) {
-                constexpr int blades = 24;
+                const int blades = meadowShading_ ? 16 : 24;
                 for (int blade = 0; blade < blades; ++blade) {
                     const auto bladeSeed = hashBits(seed + static_cast<std::uint32_t>(blade + 1));
                     const float angle = yaw + kGoldenAngle * static_cast<float>(blade);
@@ -379,7 +416,9 @@ void GrassCoverage::scatterTerrainDetails(
     constexpr std::array<glm::vec2, 4> diagonals{{{0.7071f, 0.7071f}, {-0.7071f, 0.7071f},
         {0.7071f, -0.7071f}, {-0.7071f, -0.7071f}}};
     const auto grassHeightAt = [&](glm::vec2 point) {
-        return coverMask_.contains(point) ? terrain.grassAtWorld(point).value_or(GrassSample{}).height : 0.0f;
+        // In the painted meadow, flowers can also occupy openings between blade clumps.
+        return (meadowShading_ || coverMask_.contains(point))
+            ? terrain.grassAtWorld(point).value_or(GrassSample{}).height : 0.0f;
     };
     const auto inMeadow = [&](glm::vec2 point) {
         constexpr float minGrassHeight = 0.14f;
@@ -448,6 +487,17 @@ void GrassCoverage::scatterTerrainDetails(
         }
         const glm::vec3 root(point.x, surface.height + (plant ? 0.005f : 0.010f), point.y);
         const float yaw = hash01(seed + 5u) * 2.0f * kPi;
+        if (meadowShading_ && plant && variant.habitat == Habitat::Meadow) {
+            // The shared meadow disc is oriented toward the light. One stem
+            // and one bloom replace the two pairs of intersecting cards.
+            const float size = std::lerp(0.078f, 0.148f, hash01(seed + 2u));
+            const float stalk = height * std::lerp(0.97f, 1.28f, hash01(seed + 3u));
+            for (auto shape : {TerrainDetailShape::Stem, TerrainDetailShape::MeadowBloom}) {
+                cell.append({glm::vec4(root, stalk), glm::vec4(surface.normal, size),
+                    glm::vec4(yaw, static_cast<float>(shape), hash01(seed + 8u), static_cast<float>(layer))}, size);
+            }
+            return;
+        }
         const auto append = [&](float angle, float cardWidth, TerrainDetailShape shape) {
             cell.append({glm::vec4(root, height), glm::vec4(surface.normal, cardWidth),
                 glm::vec4(angle, static_cast<float>(shape), hash01(seed + 8u), static_cast<float>(layer))}, cardWidth);
@@ -464,7 +514,7 @@ void GrassCoverage::scatterTerrainDetails(
     };
 
     // A patch uses one species. Each stem is tested independently at its own root.
-    constexpr int patchesPerSide = 2;
+    const int patchesPerSide = meadowShading_ ? 4 : 2;
     const float patchSize = kDetailSettings.cellSize / patchesPerSide;
     for (int z = 0; z < patchesPerSide; ++z) {
         for (int x = 0; x < patchesPerSide; ++x) {
@@ -496,7 +546,8 @@ void GrassCoverage::scatterTerrainDetails(
                 const float clusterRaw = smoothNoise2D(center / 14.0f, 0x517CC1B7u) * 0.72f +
                     smoothNoise2D(center / 6.5f + glm::vec2(7.3f, -4.1f), 0x9E3779B1u) * 0.28f;
                 clusterValue = glm::smoothstep(0.32f, 0.72f, clusterRaw);
-                const float meadowChance = std::lerp(0.17f, 0.86f, clusterValue);
+                const float meadowChance = meadowShading_ ? std::lerp(0.32f, 0.88f, clusterValue)
+                                                          : std::lerp(0.17f, 0.86f, clusterValue);
                 if (patchRoll >= meadowChance) continue;
             } else if (patchRoll >= 0.70f) {
                 continue;
@@ -504,11 +555,12 @@ void GrassCoverage::scatterTerrainDetails(
             const auto& candidates = layers(habitat);
             if (candidates.empty()) continue;
             const auto layer = candidates[hashBits(seed + 10u) % candidates.size()];
-            const int stems = habitat == Habitat::Meadow
+            int stems = habitat == Habitat::Meadow
                 ? (clusterValue >= 0.45f
                     ? 6 + static_cast<int>(hashBits(seed + 11u) % 5u)
                     : 2 + static_cast<int>(hashBits(seed + 11u) % 3u))
                 : (3 + static_cast<int>(hashBits(seed + 11u) % 4u));
+            if (meadowShading_ && habitat == Habitat::Meadow) stems *= 2;
             const float scaleBoost = habitat == Habitat::Meadow
                 ? std::lerp(1.0f, 1.18f, clusterValue)
                 : 1.0f;
@@ -678,7 +730,8 @@ bool GrassCoverage::update(const TerrainScene& terrain, glm::vec2 center) {
     if (meadowSeed_) invalidate();
     const glm::vec2 terrainMin(terrain.boundsMinimum().x, terrain.boundsMinimum().z);
     const glm::vec2 terrainMax(terrain.boundsMaximum().x, terrain.boundsMaximum().z);
-    const glm::vec2 limit(kCrossCardSettings.fade.w + kAnchorPadding + kAnchorSize);
+    const float reach = meadowShading_ && kGrassCrossCardsEnabled ? kWoodSettings.fade.w : kCrossCardSettings.fade.w;
+    const glm::vec2 limit(reach + kAnchorPadding + kAnchorSize);
     center = glm::clamp(center, terrainMin - limit, terrainMax + limit);
     const glm::ivec2 rounded(glm::floor(center / kAnchorSize));
     const CellCoordinate anchor{rounded.x, rounded.y};
@@ -697,7 +750,9 @@ bool GrassCoverage::update(const TerrainScene& terrain, glm::vec2 center) {
         if constexpr (!kGrassCrossCardsEnabled) {
             if (lod == GrassLod::CrossCard) continue;
         }
-        if (lod == GrassLod::TerrainDetail) {
+        if (lod == GrassLod::DistantWoods) {
+            if (!meadowShading_ || !kGrassCrossCardsEnabled) continue;
+        } else if (lod == GrassLod::TerrainDetail) {
             if (!terrainDetails_ || terrainDetails_->empty()) continue;
         } else if (!isGrassVegetation(lod) && terrainDetails_) {
             continue;
@@ -705,7 +760,7 @@ bool GrassCoverage::update(const TerrainScene& terrain, glm::vec2 center) {
         const auto& lodSettings = settings(lod);
         auto& cache = cells_[layer];
         const float span = lodSettings.cellSize;
-        const float far = lodSettings.fade.w + kAnchorPadding;
+        const float far = grassFadeDistances(lod, meadowShading_).w + kAnchorPadding;
         const glm::ivec2 first(glm::floor(glm::max(origin - far, terrainMin) / span));
         const glm::ivec2 last(glm::floor(glm::min(origin + far, terrainMax) / span));
         for (int z = first.y; z <= last.y; ++z) {

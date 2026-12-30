@@ -94,7 +94,7 @@ void VulkanRenderer::recordGrassCull(VkCommandBuffer commandBuffer, const Render
         for (const auto lod : kGrassLods) {
             const auto slot = static_cast<std::size_t>(lod);
             if (slot < kGrassLodSlotCount) {
-                cull.lodFades[slot] = grassFadeDistances(lod);
+                cull.lodFades[slot] = grassFadeDistances(lod, packet.camera.paintedTerrain());
             }
         }
         for (std::size_t slot = 0; slot < kGrassLodSlotCount; ++slot) {
@@ -104,15 +104,15 @@ void VulkanRenderer::recordGrassCull(VkCommandBuffer commandBuffer, const Render
                 span.firstInstance, span.instanceCount, active, static_cast<std::uint32_t>(slot)
             );
         }
-        cull.meta = glm::uvec4(grassFrame.totalInstances, 0u, 0u, 0u);
+        cull.meta = glm::uvec4(grassFrame.totalInstances, packet.camera.paintedTerrain() ? 1u : 0u, 0u, 0u);
         grassFrame.cullUniform->upload(&cull, sizeof(cull));
 
         std::array<VkDrawIndexedIndirectCommand, kGrassLodSlotCount> indirectCmds{};
         for (std::size_t slot = 0; slot < kGrassLodSlotCount; ++slot) {
-            indirectCmds[slot].indexCount = (slot == static_cast<std::size_t>(GrassLod::NearMesh))
-                ? static_cast<std::uint32_t>(kGrassIndices.size()) : 6u;
+            const auto geometry = terrainGrassTemplate(static_cast<GrassLod>(slot), packet.camera.paintedTerrain());
+            indirectCmds[slot].indexCount = geometry.indexCount;
             indirectCmds[slot].instanceCount = 0;
-            indirectCmds[slot].firstIndex = 0;
+            indirectCmds[slot].firstIndex = geometry.firstIndex;
             indirectCmds[slot].vertexOffset = 0;
             indirectCmds[slot].firstInstance = 0;
         }

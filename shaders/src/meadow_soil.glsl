@@ -44,14 +44,14 @@ vec3 pebbles(vec3 c, vec2 p, float scale, vec2 direction, float seed,
     return mix(c, body, (1.0 - smoothstep(0.84, 1.0, d)) * amount);
 }
 
-vec3 sandPaint(vec3 c, vec2 p, float edge, float border, float fleck, float grain, float near, float pixel) {
+vec3 sandPaint(vec3 c, vec2 p, float trailOffset, float edge, float border, float fleck, float grain, float near, float pixel) {
     if (near <= 0.0) return c;
     vec3 original = c;
     float wear = noise2(p * 0.75 + vec2(80.0, 3.0)) * 0.7 + fleck * 0.3 + grain * 0.13;
     c = mix(c, vec3(0.900, 0.785, 0.480), 0.42 * smoothstep(0.535, 0.580, wear));
     c *= mix(vec3(1.0), vec3(0.80, 0.77, 0.74), 0.55 * (1.0 - smoothstep(0.325, 0.380, wear)));
 
-    float offset = abs(p.x - pathX(p.y) + (noise2(vec2(p.y * 0.6, 7.0)) - 0.5) * 0.35);
+    float offset = abs(trailOffset + (noise2(vec2(p.y * 0.6, 7.0)) - 0.5) * 0.35);
     float rut = noise2(vec2(p.y * 0.33 + 9.0, p.x * 0.2)) + (fleck - 0.5) * 0.3;
     float a = (offset - 0.46) / 0.11, b = (offset - 0.68) / 0.07;
     c *= mix(vec3(1.0), vec3(0.80, 0.77, 0.72), 0.75 * exp(-a * a) * smoothstep(0.25, 0.55, rut));

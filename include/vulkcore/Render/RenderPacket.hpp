@@ -8,7 +8,7 @@
 
 namespace VulkCore {
 
-inline constexpr std::size_t kGrassLodSlotCount = 6;
+inline constexpr std::size_t kGrassLodSlotCount = static_cast<std::size_t>(GrassLod::DistantWoods) + 1;
 inline constexpr std::uint32_t kGrassSceneNodeId = 0xE5000000u;
 inline constexpr std::uint32_t kGrassLodNodeBase = 0xE5100000u;
 inline constexpr float kDashAfterimageFade = 0.30f;
@@ -40,6 +40,7 @@ struct DrawItem {
     std::optional<TerrainChunkBounds> bounds;
     bool tree = false;
     MeshInstanceRange instances{};
+    float foliageWidth = 1.0f; // Compensate for fewer leaf sprays in a distant crown.
 };
 
 enum class VertexTarget { Scene, Preview };

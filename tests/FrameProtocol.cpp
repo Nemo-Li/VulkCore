@@ -99,6 +99,20 @@ void extraction() {
     check(packet.patches.size() == 2 && packet.patches[0].vertices.data() == &mesh.vertices[1] &&
         packet.patches[1].target == VertexTarget::Preview, "borrowed patches");
     check(packet.particles.front().nodeId == 7 && packet.particleVertices.data() == &vertex, "particle batch");
+    tree.meadowCrown = glm::vec2(5.3f, 3.5f);
+    tree.parts.front().instances = {25, 900};
+    inputs.worldEye = glm::vec3(0.0f);
+    storage.clear();
+    const auto close = RenderExtract::extract(world, storage, inputs);
+    check(close.opaque.back().instances.count == 900 && close.opaque.back().foliageWidth == 1.0f,
+        "the whole meadow crown must be visible at close range");
+    inputs.worldEye.z = 220.0f;
+    storage.clear();
+    const auto far = RenderExtract::extract(world, storage, inputs);
+    const auto& leaves = far.opaque.back();
+    check(leaves.instances.first == 25 && leaves.instances.count > 100 && leaves.instances.count < 200 &&
+        leaves.foliageWidth > 2.0f && far.casters.back().instances.count == leaves.instances.count &&
+        far.casters.back().foliageWidth == leaves.foliageWidth, "distant leaf coverage must match its shadow");
     storage.clear();
     const auto empty = RenderExtract::extract({}, storage);
     check(empty.opaque.empty() && empty.patches.empty() && !empty.preview && empty.particles.empty(), "frame lifetime");

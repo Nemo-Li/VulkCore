@@ -1,6 +1,6 @@
 version: 1
 batches:
-  - model: C:/Users/Administrator/Downloads/Model/Obj_TreeApple_A.sbfres
+  - model: ../assets/anime_meadow/meadow.yml
     center_xz: [-496.689636, 155.837555]
     radius: 45
     scale: 1

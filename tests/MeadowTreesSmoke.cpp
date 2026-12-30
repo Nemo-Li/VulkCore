@@ -1,6 +1,7 @@
 #include "vulkcore/Terrain/MeadowTrees.hpp"
 
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -92,6 +93,36 @@ int main(int argc, char** argv) try {
     }
     require(roots.size() == 326 && byTree == expected && hill == 20650 && shrubs == 10684,
             "Plant layout or per-tree spray count differs from reference");
+    for (const size_t index : {0u, 1u, 7u}) {
+        const auto single = MeadowTrees::treeMesh(recipe, index);
+        require(single.parts.size() == 2 && single.materials.size() == 2 &&
+            single.materials[0].shaderConfiguration.shader(ShaderStage::Vertex) == "shader_meadow.vert" &&
+            single.materials[1].shaderConfiguration.shader(ShaderStage::Vertex) == "field_foliage.vert" &&
+            single.materials[1].texturePath == recipe.directory / "leaves.png",
+            "Tiled trees must share the meadow bark, foliage and leaf atlas");
+        const auto sprays = single.parts[1].instances;
+        require(sprays.count == expected[index] && sprays.first + sprays.count == single.vertices.size(),
+            "A standalone crown must reproduce the clearing tree's sprays");
+        const auto& trunk = single.vertices.front();
+        require(glm::vec3(trunk.boneWeights) == glm::vec3(0), "Standalone trunk has a baked world offset");
+        std::array<glm::vec4, 5> record;
+        std::memcpy(record.data(), &single.vertices[sprays.first], sizeof(record));
+        require(glm::vec3(record[0]) == glm::vec3(0) && record[0].w > 0, "Standalone leaves must pivot with the trunk");
+        const auto& tree = MeadowTrees::clearingTrees[index];
+        bool match = false;
+        for (size_t i = 0; i < count; ++i) {
+            std::array<glm::vec4, 5> reference;
+            std::memcpy(reference.data(), &mesh.vertices[first + i], sizeof(reference));
+            if (reference[0].x == float(tree.x) && reference[0].z == float(tree.z) &&
+                std::equal(record.begin() + 1, record.end(), reference.begin() + 1)) {
+                match = true;
+                break;
+            }
+        }
+        require(match, "Standalone leaf geometry and paint must come from the original crown");
+    }
+    require(!MeadowTrees::groupIndex("clearing_8") && !MeadowTrees::groupIndex("other"),
+        "Invalid reference tree index");
     std::cout << trunks.size() << " trees, " << roots.size() - trunks.size() << " shrubs, "
               << first - 4 << " wood vertices, " << count << " sprays\n";
     return 0;

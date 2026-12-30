@@ -6,6 +6,7 @@
 
 #include "vulkcore/Renderer/SceneProjection.hpp"
 #include "vulkcore/Terrain/Terrain.hpp"
+#include "vulkcore/Terrain/MeadowTrees.hpp"
 
 #include <glm/gtc/constants.hpp>
 
@@ -53,8 +54,24 @@ std::size_t Renderer::appendStaticModel(MeshData mesh) {
         part.materialIndex += materialOffset;
         for (auto& range : part.lowerLods) if (range.indexCount) range.firstIndex += indexOffset;
     }
-    forestModels_.push_back({{mesh.hierarchy.boundsMinimum, mesh.hierarchy.boundsMaximum}, std::move(mesh.parts)});
+    forestModels_.push_back({{mesh.hierarchy.boundsMinimum, mesh.hierarchy.boundsMaximum}, std::move(mesh.parts), std::nullopt});
     return forestModels_.size() - 1;
+}
+
+std::size_t Renderer::meadowTreeModel(const std::filesystem::path& recipe, std::string_view group) {
+    const auto tree = MeadowTrees::groupIndex(group);
+    if (!tree) throw std::runtime_error("Unknown meadow tree group: " + std::string(group));
+    const auto resolved = std::filesystem::canonical(recipe);
+    // The placement tool uses the first clearing tree. Share its GPU buffers
+    // when the same tree is also one of the automatically planted species.
+    if (group == MeadowTrees::defaultGroup) {
+        const auto found = placementModels_.find(resolved);
+        if (found != placementModels_.end()) return found->second;
+    }
+    const auto index = appendStaticModel(MeadowTrees::treeMesh(Meadow::readSettings(resolved), *tree));
+    forestModels_[index].meadowCrown = MeadowTrees::crown(MeadowTrees::clearingTrees[*tree]);
+    if (group == MeadowTrees::defaultGroup) placementModels_.emplace(resolved, index);
+    return index;
 }
 
 void Renderer::buildForest(const TerrainScene& terrain) {
@@ -62,7 +79,7 @@ void Renderer::buildForest(const TerrainScene& terrain) {
     struct PreparedSpecies {
         const ForestSpecies* config;
         std::size_t modelIndex;
-        bool hasNativeLod2;
+        bool supportsFarLod;
     };
     std::vector<PreparedSpecies> species;
     std::vector<float> weights;
@@ -75,6 +92,12 @@ void Renderer::buildForest(const TerrainScene& terrain) {
             continue;
         }
         try {
+            if (MeadowTrees::isRecipe(config.model)) {
+                // The distant canopy uses a progressively thinned spray stream.
+                species.push_back({&config, meadowTreeModel(config.model, config.group), true});
+                weights.push_back(config.weight);
+                continue;
+            }
             auto mesh = loadSbfresMesh(config.model, {}, {}, false, nullptr, config.group);
             if (mesh.skinnedMeshCount != 0 || !mesh.hierarchy.hasBounds) {
                 throw std::runtime_error("forest species requires a static model with bounds");
@@ -137,7 +160,7 @@ void Renderer::buildForest(const TerrainScene& terrain) {
         const auto goal = countBeforeBand + count;
         for (std::size_t attempt = 0; attempt < 60 * count && planted.size() < goal; ++attempt) {
             const auto& selected = species[chooseSpecies(random)];
-            if (fixedLod == 2 && !selected.hasNativeLod2) continue;
+            if (fixedLod == 2 && !selected.supportsFarLod) continue;
             const auto& model = forestModels_[selected.modelIndex];
             const float scale = std::lerp(selected.config->minimumScale, selected.config->maximumScale, unit(random));
             const float depth = std::lerp(start, end, unit(random));
@@ -152,8 +175,9 @@ void Renderer::buildForest(const TerrainScene& terrain) {
             }
             const auto height = terrain.renderedHeightAtWorld(position);
             if (!height || !onLand(position, *height)) continue;
-            const float radius = 0.5f * std::max(model.bounds.maximum.x - model.bounds.minimum.x,
-                model.bounds.maximum.z - model.bounds.minimum.z) * scale;
+            const float radius = (model.meadowCrown ? model.meadowCrown->y :
+                0.5f * std::max(model.bounds.maximum.x - model.bounds.minimum.x,
+                    model.bounds.maximum.z - model.bounds.minimum.z)) * scale;
             const float spacing = std::max(3.0f, radius * 0.83f);
             if (std::any_of(planted.begin(), planted.end(), [&](const auto& tree) {
                     return glm::distance(position, tree.position) < spacing + tree.spacing;
@@ -168,7 +192,11 @@ void Renderer::buildForest(const TerrainScene& terrain) {
                     break;
                 }
             }
-            const float crownY = *height + model.bounds.maximum.y * scale * 0.68f;
+            // Test the upper part of the crown, independent of the extra
+            // padding used to cull wind-blown and distant leaf quads.
+            const float probe = model.meadowCrown
+                ? model.meadowCrown->x + 0.4f * model.meadowCrown->y : model.bounds.maximum.y * 0.68f;
+            const float crownY = *height + probe * scale;
             if (!solidGround || !visibleCrown({position.x, crownY, position.y})) continue;
             const float yaw = unit(random) * 2.0f * glm::pi<float>();
             const auto transform = glm::translate(glm::mat4(1.0f), glm::vec3(position.x, *height, position.y)) *
@@ -216,7 +244,7 @@ void Renderer::buildForest(const TerrainScene& terrain) {
         std::cerr << "warning: " << warning << '\n';
     }
     std::cerr << "Planted " << forestInstances_.size() << " trees in the opening view from "
-              << forestModels_.size() << " SBFRES model groups\n";
+              << species.size() << " forest species\n";
 }
 
 } // namespace VulkCore

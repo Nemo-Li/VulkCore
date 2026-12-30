@@ -12,11 +12,16 @@ layout(location = 5) flat in vec4 fragMapColor;
 layout(location = 6) flat in float fragCanopyBlend;
 layout(location = 7) flat in float fragWindGust;
 layout(location = 8) flat in float fragClumpTint;
+layout(location = 9) flat in vec4 fragFoot;
 
 #include "scene_fog.glsl"
 #include "sky_clouds.glsl"
 #include "effect_lighting.glsl"
 #include "meadow_shading.glsl"
+#include "terrain_pasture.glsl"
+#include "meadow_woods.glsl"
+#include "meadow_flower_colors.glsl"
+#include "meadow_flower_disc.glsl"
 #include "sun_shadow.glsl"
 #include "sun_shadow_coverage.glsl"
 
@@ -73,6 +78,14 @@ vec3 yellowFlower(vec2 uv) {
 
 void main() {
     vec3 shadowNormal = sunReceiverNormal(fragWorldPosition);
+    if (fragLod > 5.5) {
+        float light;
+        float edge = woodlandEdge(fragBladeUv, fragVariation, light);
+        if (edge > 0.0) discard;
+        vec3 color = woodlandPaint(light);
+        SUN_SHADOW_COLOR(vec4(applySceneFog(color, sceneFogAt(fragWorldPosition, true)), material.opacity));
+        return;
+    }
     bool nearBlade = fragLod < 0.5;
     bool billboard = fragLod > 0.5 && fragLod < 1.5;
     bool smallYellowFlower = fragLod > 3.5; // GrassLod::YellowFlowerCard
@@ -91,6 +104,16 @@ void main() {
     vec3 sunlight = max(ubo.sunLightColor.rgb, vec3(0.0)) * max(ubo.sunLightDirection.w, 0.0);
 
     if (fragLod > 4.5) { // GrassLod::TerrainDetail
+        if (fragCanopyBlend == 5.0) {
+            vec3 foot, tip, heart;
+            flowerColors(variation, fragMapColor.x, foot, tip, heart);
+            vec3 paint = flowerDisc(fragBladeUv * 2.0 - 1.0, variation, fragMapColor.y, foot, tip, heart);
+            float sun = sunVisibility(fragWorldPosition, shadowNormal);
+            float lit = mix(0.2, 1.0, sun) * clamp(0.78 + 0.22 * facing, 0.0, 1.0);
+            vec3 color = pastureLight(paint, lit) + paint * (effectPointLighting(fragWorldPosition, normal) + backLight);
+            SUN_SHADOW_COLOR(vec4(applySceneFog(color * material.baseColor.rgb, sceneFogAt(fragWorldPosition)), material.opacity));
+            return;
+        }
         bool stem = fragCanopyBlend == 4.0;
         vec4 detail = stem ? vec4(0.022, 0.070, 0.012, 1.0)
             : texture(terrainDetailAlbedo, vec3(uv, fragVariation));
@@ -141,12 +164,29 @@ void main() {
         }
         vec3 lighting = detailAmbient + sunlight * detailDiffuse + detailTranslucency +
             effectPointLighting(fragWorldPosition, normal);
+        if (paintedTerrain() && !onGround) {
+            lighting = pastureLight(vec3(1.0), sunVis * (0.85 + 0.15 * abs(facing))) + effectPointLighting(fragWorldPosition, normal);
+        }
         vec3 color = detail.rgb * detailTint * formShade * material.baseColor.rgb * lighting;
         SUN_SHADOW_COLOR(vec4(applySceneFog(color, sceneFogAt(fragWorldPosition)), material.opacity));
         return;
     }
 
     if (nearBlade || billboard) {
+        if (paintedTerrain()) {
+            // Sample light at the foot for a consistent silhouette from root to tip.
+            float light = sunVisibility(fragFoot.xyz, normal) * smoothstep(0.03, 0.61, facing);
+            float through = pow(max(0.0, dot(-viewDirection, lightDirection)), 3.0) * bladeHeight;
+            vec3 tip = bladeTip(fragClumpTint, variation, fragWindGust, fragFoot.w);
+            tip = mix(tip, vec3(0.68, 0.69, 0.18), fragMapColor.a * 0.70);
+            vec3 paint = bladePaint(fragMapColor.rgb, tip, bladeHeight, fragCanopyBlend);
+            vec3 c = pastureLight(paint, light) + vec3(0.42, 0.55, 0.06) * through * light;
+            c += paint * effectPointLighting(fragFoot.xyz, normal) * (0.5 + bladeHeight);
+            c *= 1.0 - playerFootContactFactor(fragFoot.xyz) * (1.0 - 0.75 * bladeHeight);
+            SUN_SHADOW_COLOR(vec4(applySceneFog(c * material.baseColor.rgb,
+                sceneFogAt(fragWorldPosition, true)), material.opacity));
+            return;
+        }
         vec3 albedo;
         float edgeStabilize = 1.0;
         if (billboard) {

@@ -1,4 +1,5 @@
 #include "vulkcore/Scene/SceneSerializer.hpp"
+#include "vulkcore/Terrain/MeadowTrees.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -149,10 +150,12 @@ void SceneSource::parse(std::istream& input, const std::filesystem::path& config
             std::string configuredPath;
             if (forestSpecies.size() >= 12 || !(sceneFile >> std::quoted(configuredPath) >> std::quoted(species.group) >>
                 species.minimumScale >> species.maximumScale >> species.weight) ||
-                configuredPath.empty() || !isForestArchive(configuredPath) || species.group.empty() ||
+                configuredPath.empty() || species.group.empty() ||
+                !(isForestArchive(configuredPath) ||
+                    (MeadowTrees::isRecipe(configuredPath) && MeadowTrees::groupIndex(species.group))) ||
                 !(species.minimumScale >= 0.1f && species.maximumScale >= species.minimumScale &&
                     species.maximumScale <= 4.0f && species.weight > 0.0f && species.weight <= 100.0f)) {
-                throw invalid("Scene file has an invalid SBFRES forest species.");
+                throw invalid("Scene file has an invalid forest species.");
             }
             species.model = std::filesystem::path(std::u8string(configuredPath.begin(), configuredPath.end()));
             forestSpecies.push_back(std::move(species));
@@ -291,6 +294,12 @@ void SceneSource::parse(std::istream& input, const std::filesystem::path& config
                 throw invalid("Scene file has invalid terrain detail settings.");
             }
             terrainDetails = enabled != 0;
+        } else if (key == "terrain_meadow_shading") {
+            int enabled;
+            if (!(sceneFile >> enabled) || (enabled != 0 && enabled != 1)) {
+                throw invalid("Scene file has invalid meadow shading settings.");
+            }
+            terrainMeadowShading = enabled != 0;
         } else if (key == "grass_growth") {
             if (!(sceneFile >> grassGrowth.minimumTilt >> grassGrowth.maximumTilt >> grassGrowth.noiseSize) ||
                 !std::isfinite(grassGrowth.minimumTilt) || !std::isfinite(grassGrowth.maximumTilt) ||

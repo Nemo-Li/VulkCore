@@ -8,11 +8,12 @@ namespace VulkCore {
 struct ForestModel {
     TerrainChunkBounds bounds;
     std::vector<MeshPart> parts;
+    std::optional<glm::vec2> meadowCrown = std::nullopt; // local centre height and radius of one procedural tree
 };
 struct ForestInstance {
     std::size_t modelIndex;
     glm::mat4 transform;
-    std::optional<std::size_t> fixedLod;
+    std::optional<std::size_t> fixedLod = std::nullopt;
 };
 inline constexpr float kForestLod1Distance = 42.0f;
 inline constexpr float kForestLod2Distance = 115.0f;

@@ -36,6 +36,7 @@ struct SceneResources {
     std::string skyboxImage;
     float grassHeightScale = 1.0f;
     bool terrainDetails = false;
+    bool terrainMeadowShading = false;
     GrassGrowthSettings grassGrowth;
     bool sceneHasPlayer = true;
     bool sceneClickToMove = false;

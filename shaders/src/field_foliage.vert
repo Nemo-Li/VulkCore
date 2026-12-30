@@ -3,6 +3,9 @@
 #include "meadow_air.glsl"
 #include "meadow_sway.glsl"
 
+// A single tree is rooted at the object origin. The original clearing is a
+// single batch with an identity transform and full leaf coverage.
+layout(push_constant) uniform Object { mat4 transform; vec4 foliage; } object;
 layout(location = 0) in vec3 position;
 layout(location = 7) in vec4 foot;
 layout(location = 8) in vec4 mass;
@@ -38,15 +41,18 @@ void main() {
         return;
     }
     float t = ubo.time.w;
-    vec3 normal = skin.xyz;
-    vec3 local = mass.xyz + spray.xyz;
-    vec3 p = foot.xyz + local;
+    mat3 basis = mat3(object.transform);
+    float scale = length(basis[1]);
+    vec3 normal = basis * skin.xyz / scale;
+    vec3 base = (object.transform * vec4(foot.xyz, 1.0)).xyz;
+    vec3 local = basis * (mass.xyz + spray.xyz);
+    vec3 p = base + local;
     vec2 wind = windAt(p.xz);
-    p.xz += leaning(foot.xyz, local.y);
+    p.xz += leaning(base, local.y);
     vec2 toss = vec2(sin(t * 2.3 + seed * 41.0), cos(t * 1.9 + seed * 67.0));
     p.xz += wind * 0.13 + toss * (0.012 + 0.035 * length(wind));
     p.y -= dot(wind, normal.xz) * 0.10 - toss.x * 0.012;
-    float size = spray.w * (casting ? 1.30 : 1.0);
+    float size = spray.w * scale * object.foliage.w * (casting ? 1.30 : 1.0);
     vec3 eye = daylightWorldPosition(ubo.cameraPosition.xyz);
     vec3 look = casting ? vec3(ubo.view[0][2],ubo.view[1][2],ubo.view[2][2]) : normalize(eye - p);
     if (!casting) {
@@ -63,7 +69,7 @@ void main() {
     vec3 facing = normalize(normal + corner * 0.32);
     light = vec3(smoothstep(-0.30,0.92,dot(facing, uSun)) * skin.w,
                  1.0 - abs(dot(normal, look)), smoothstep(14.0,60.0,distance(eye, p)));
-    shadowAnchor = p + normal * 0.25 + uSun * foot.w * 1.9;
+    shadowAnchor = p + normal * 0.25 + uSun * foot.w * scale * 1.9;
     p += corner * size * 0.5;
     world = p;
     paint = tint.rgb;

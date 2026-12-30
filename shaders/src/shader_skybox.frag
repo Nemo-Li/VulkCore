@@ -30,7 +30,7 @@ void main() {
     vec3 diskLight = sunlight * vec3(1.0, 0.97, 0.86) * sunVisibility;
 
     vec3 color;
-    if (ubo.terrainStyle.x > 0.5 && ubo.daylight.w < 0.5 && sun.y > 0.0) {
+    if (meadowLightingEnabled() && ubo.daylight.w < 0.5 && sun.y > 0.0) {
         // 草原只调整晴空底色，云层与其他场景共用同一套体积云渲染。
         float h = max(0.0, ray.y);
         float toward = max(sunCosine, 0.0);

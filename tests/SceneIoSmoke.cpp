@@ -51,6 +51,13 @@ void checkScene(const fs::path& path, bool exported) {
         require(source.savedPatrols.contains(1) && source.savedPatrols.at(1).speed == 0.8f,
                 "missing enemy patrol");
         require(source.forestSpecies.size() == 3 && source.sceneHasPlayer, "terrain/player mismatch");
+        for (const auto& species : source.forestSpecies) {
+            require(species.model.filename() == "meadow.yml" && species.group.starts_with("clearing_"),
+                "game forest must use reference meadow trees");
+        }
+        const auto planted = loadScenePlacements(path.parent_path() / source.placementLayoutPath);
+        require(planted.size() == 1 && planted.front().model.filename() == "meadow.yml" &&
+            planted.front().instances.size() == 3, "game placed trees must use the meadow recipe");
         bool wind = false, strike = false;
         for (const auto& effect : settings.pendingRealtimeEffects) {
             if (effect.skillIndex == kPlayerSkillKeys.find('Q')) wind = effect.skill.travelSpeed > 0;
@@ -124,6 +131,8 @@ void checkDocument(const fs::path& dir) {
     doc.models.push_back({1000001, dir / "sword.glb"});
     doc.attachments.push_back({1, 1000001, "Grip L", true, {1, 2, 3}, {10, 20, 30}, 0.75f});
     SceneSnapshot snapshot(doc);
+    snapshot.hasTerrain = true;
+    snapshot.resources.terrainMeadowShading = true;
     snapshot.settings.postProcessEffect = 2;
     snapshot.resources.savedPatrols[1].walkClip = "Walk \"Left\"";
     auto& batch = snapshot.placements.emplace_back();
@@ -134,6 +143,7 @@ void checkDocument(const fs::path& dir) {
     const auto resources = SceneSource::read(path);
     const auto& settings = resources.settings;
     require(resources.settingsValid, "round trip parse failed");
+    require(resources.terrainMeadowShading, "lost tiled terrain meadow shading");
     const auto& grip = resources.attachments.at(0);
     require(resources.attachments.size() == 1 && grip.owner == 1 && grip.model == 1000001 &&
         grip.equipped && grip.bone == "Grip L" && grip.translation.z == 3 &&
@@ -165,6 +175,7 @@ void checkDocument(const fs::path& dir) {
     std::ofstream(partial) << "ambient_intensity 0.75\nunknown  preserve spaces\n"
                            << "camera_position 0 0 0\nsun_present 1\nambient_intensity 0\n";
     const auto patch = SceneSource::read(partial);
+    require(!patch.terrainMeadowShading, "legacy terrain must keep its original style");
     require(patch.settingsValid && patch.sceneHasSun && patch.settings.present.cameraPosition &&
             patch.settings.present.ambientLightIntensity && patch.settings.ambientLightIntensity == 0 &&
             !patch.settings.present.ambientLightColor && !patch.settings.present.postProcess &&

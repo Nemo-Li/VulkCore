@@ -49,7 +49,7 @@ float sampleSunShadow(vec3 position, vec3 geometricNormal, int cascade) {
     }
     // PCF 对每个采样点做深度比较，再加权平均。采样点限制在本级瓦片内。
     // 草原近景随接收点在纹素内的位置平移权重，避免移动时树影和岩石边缘逐格跳动。
-    vec2 f = ubo.terrainStyle.x > 0.5 ? fract(pixelPosition) : vec2(0.5);
+    vec2 f = meadowLightingEnabled() ? fract(pixelPosition) : vec2(0.5);
     vec3 weightX = vec3(1.0 - f.x, 1.0, f.x);
     vec3 weightY = vec3(1.0 - f.y, 1.0, f.y);
     float visible = 0.0;

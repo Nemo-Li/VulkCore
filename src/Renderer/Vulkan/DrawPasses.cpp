@@ -239,9 +239,11 @@ void VulkanRenderer::recordCommandBuffer(
 
     const auto& vertices = uploads.residentVertices && !uploads.verticesPatched
         ? uploads.residentVertices : uploads.vertexBuffers_[frames.currentFrame_];
-    const VkBuffer buffers[] = {vertices->handle()};
-    const VkDeviceSize offsets[] = {0};
-    vkCmdBindVertexBuffers(commandBuffer, 0, 1, buffers, offsets);
+    // Both the clearing and tiled forests keep their prototype and instance
+    // records in the scene buffer. The grass pass only rebinds slot zero.
+    const VkBuffer buffers[] = {vertices->handle(), vertices->handle()};
+    const VkDeviceSize offsets[] = {0, 0};
+    vkCmdBindVertexBuffers(commandBuffer, 0, 2, buffers, offsets);
     vkCmdBindIndexBuffer(commandBuffer, uploads.indexBuffer_->handle(), 0, VK_INDEX_TYPE_UINT32);
 
     const auto bindSceneViewport = [&]() {
@@ -253,10 +255,7 @@ void VulkanRenderer::recordCommandBuffer(
     const auto& transparent = packet.transparent;
     const auto& casters = packet.casters;
     const bool needsOpaqueSnapshot = plan.snapshot;
-    // The resident scene buffer holds both the indexed prototypes and
-    // their immutable, per-instance records. firstInstance selects a slice.
     const bool meadow = packet.camera.terrainStyle.x > 0.5f;
-    if (meadow) vkCmdBindVertexBuffers(commandBuffer, 1, 1, buffers, offsets);
     const bool grassGroundCoverEnabled = packet.grassGroundCoverEnabled;
     const float grassBillboardVisibility = packet.grassBillboardVisibility;
     const auto& activeGrassLods = packet.activeGrassLods;
@@ -345,6 +344,9 @@ void VulkanRenderer::recordCommandBuffer(
         MaterialPushConstants materialPushConstants{};
         materialPushConstants.nodeTransform = nodeTransform;
         materialPushConstants.baseColor = material.baseColor;
+        if (shaders.shader(ShaderStage::Vertex) == "field_foliage.vert") {
+            materialPushConstants.baseColor.w = item.foliageWidth;
+        }
         materialPushConstants.textureFlags =
             (uploads.materialTextures_[materialIndex] != nullptr ? 1u : 0u) |
             (uploads.normalTextures_[materialIndex] != nullptr ? 2u : 0u) |
@@ -388,7 +390,7 @@ void VulkanRenderer::recordCommandBuffer(
             materialPushConstants.waterFlow.x = material.alphaCutoff;
         }
         if (fragment == "shader_terrain.frag") {
-            materialPushConstants.waterFlow = grassFadeDistances(GrassLod::CrossCard);
+            materialPushConstants.waterFlow = grassFadeDistances(GrassLod::CrossCard, packet.camera.paintedTerrain());
             materialPushConstants.waterSurface = glm::vec4(
                 grassGroundCoverEnabled ? 1.0f : 0.0f,
                 static_cast<float>(packet.roadLayers.x),
@@ -398,7 +400,7 @@ void VulkanRenderer::recordCommandBuffer(
             materialPushConstants.metallic = packet.ochreDirtRatio;
         }
         if (item.grassLod) {
-            materialPushConstants.waterFlow = grassFadeDistances(*item.grassLod);
+            materialPushConstants.waterFlow = grassFadeDistances(*item.grassLod, packet.camera.paintedTerrain());
             materialPushConstants.metallic = packet.ochreDirtRatio;
             materialPushConstants.waterSurface.x = packet.grassHeightScale;
             materialPushConstants.waterSurface.w = static_cast<float>(*item.grassLod);
@@ -471,8 +473,7 @@ void VulkanRenderer::recordCommandBuffer(
             } else {
                 const VkBuffer instanceBuffer = grassFrame.source->handle();
                 vkCmdBindVertexBuffers(commandBuffer, 0, 1, &instanceBuffer, offsets);
-                const std::uint32_t indexCount = *item.grassLod == GrassLod::NearMesh
-                    ? static_cast<std::uint32_t>(kGrassIndices.size()) : 6u;
+                const auto geometry = terrainGrassTemplate(*item.grassLod, packet.camera.paintedTerrain());
                 const auto clipFromGrass = shadow ? std::optional(targets.sunShadowClipFromWorld_[cascade] * nodeTransform)
                     : (clipFromScene ? std::optional(*clipFromScene * nodeTransform) : std::nullopt);
                 const bool cullCrossCardInner = !shadow && *item.grassLod == GrassLod::CrossCard &&
@@ -497,13 +498,13 @@ void VulkanRenderer::recordCommandBuffer(
                         range.minimum - glm::vec3(expansion),
                         range.maximum + glm::vec3(expansion))) continue;
                     if (count && first + count != range.firstInstance) {
-                        vkCmdDrawIndexed(commandBuffer, indexCount, count, 0, 0, first);
+                        vkCmdDrawIndexed(commandBuffer, geometry.indexCount, count, geometry.firstIndex, 0, first);
                         count = 0;
                     }
                     if (!count) first = range.firstInstance;
                     count += range.instanceCount;
                 }
-                if (count) vkCmdDrawIndexed(commandBuffer, indexCount, count, 0, 0, first);
+                if (count) vkCmdDrawIndexed(commandBuffer, geometry.indexCount, count, geometry.firstIndex, 0, first);
             }
             vkCmdBindVertexBuffers(commandBuffer, 0, 1, buffers, offsets);
             vkCmdBindIndexBuffer(commandBuffer, uploads.indexBuffer_->handle(), 0, VK_INDEX_TYPE_UINT32);

@@ -21,7 +21,7 @@ void main() {
     mat4 transform = object.transform;
     vec3 root = (transform * vec4(foot.xyz, 1.0)).xyz;
     world = (transform * vec4(position, 1.0)).xyz;
-    surface = normal;
+    surface = mat3(transform) * normal;
     bark = vec4(color.rgb, motion.y);
     kindHeight = vec2(foot.w, world.y - root.y);
     world.xz += leaning(root, max(0.0, kindHeight.y));

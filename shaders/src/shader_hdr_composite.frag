@@ -75,7 +75,7 @@ void main() {
     if (parameters.value.y > 0.5) color = neighborhood(color);
     // 线性域的加法完成后执行可选 PBR Neutral 色调映射或直接截到显示范围。
     // UNORM 目标由 shader 编码，sRGB 目标由附件格式编码。
-    bool meadow = ubo.terrainStyle.x > 0.5 && ubo.projection[3][3] == 0.0;
+    bool meadow = meadowLightingEnabled() && ubo.projection[3][3] == 0.0;
     if (meadow) color = fieldAtmosphere(fieldResolve(color), uv);
     if (parameters.value.x > 0.0) {
         color += texture(bloom, uv).rgb * parameters.value.x;

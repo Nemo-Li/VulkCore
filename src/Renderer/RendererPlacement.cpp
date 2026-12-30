@@ -4,6 +4,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "vulkcore/Terrain/Terrain.hpp"
+#include "vulkcore/Terrain/MeadowTrees.hpp"
 #include "vulkcore/Utils/SbfresLoader.hpp"
 
 #include <cmath>
@@ -73,6 +74,7 @@ std::size_t Renderer::placementModel(const std::filesystem::path& path) {
     if (const auto existing = placementModels_.find(resolved); existing != placementModels_.end()) {
         return existing->second;
     }
+    if (MeadowTrees::isRecipe(resolved)) return meadowTreeModel(resolved, MeadowTrees::defaultGroup);
     if (!isBfresPath(resolved) || isBfresTextureSidecarPath(resolved)) {
         throw std::runtime_error("Choose a supported .sbfres or .bfres model archive");
     }
@@ -86,31 +88,42 @@ std::size_t Renderer::placementModel(const std::filesystem::path& path) {
 
 void Renderer::refreshPlacementInstances() {
     placementInstances_.clear();
+    terrainCrowns_.clear();
     std::vector<TerrainDetailTree> detailTrees;
-    const auto addDetailTree = [&](glm::vec3 root, const TerrainChunkBounds& bounds, float scale) {
-        const glm::vec3 extent = bounds.maximum - bounds.minimum;
-        const float radius = 0.5f * std::max(extent.x, extent.z) * scale;
-        detailTrees.push_back({root, std::clamp(radius, 0.6f, 8.0f)});
+    const auto addDetailTree = [&](glm::vec3 root, const ForestModel& model, float scale) {
+        const glm::vec3 extent = model.bounds.maximum - model.bounds.minimum;
+        const float radius = (model.meadowCrown ? model.meadowCrown->y :
+            0.5f * std::max(extent.x, extent.z)) * scale;
+        if (terrainDetailsEnabled_) detailTrees.push_back({root, std::clamp(radius, 0.6f, 8.0f)});
+        if (terrainMeadowShading_ && radius > 0.5f) {
+            // Position the light volume in the upper canopy, using this tree's actual ground level.
+            const float height = (model.meadowCrown ? model.meadowCrown->x : extent.y * 0.68f) * scale;
+            terrainCrowns_.emplace_back(root + glm::vec3(0, height, 0), model.meadowCrown ? radius : radius * 0.84f);
+        }
     };
-    if (terrainDetailsEnabled_) {
+    if (terrainDetailsEnabled_ || terrainMeadowShading_) {
         for (const auto& tree : forestInstances_) {
-            addDetailTree(glm::vec3(tree.transform[3]), forestModels_[tree.modelIndex].bounds,
+            addDetailTree(glm::vec3(tree.transform[3]), forestModels_[tree.modelIndex],
                 glm::length(glm::vec3(tree.transform[0])));
         }
     }
     for (const auto& batch : session_.placementBatches_) {
         if (!batch.modelIndex) continue;
-        const auto& bounds = forestModels_[*batch.modelIndex].bounds;
+        const auto& model = forestModels_[*batch.modelIndex];
+        const auto& bounds = model.bounds;
         const glm::vec3 pivot((bounds.minimum.x + bounds.maximum.x) * 0.5f, bounds.minimum.y,
             (bounds.minimum.z + bounds.maximum.z) * 0.5f);
         const auto modelName = batch.layout.model.stem().string();
-        const bool isTree = terrainDetailsEnabled_ && modelName.starts_with("Obj_Tree");
+        const bool isTree = (terrainDetailsEnabled_ || terrainMeadowShading_) &&
+            (model.meadowCrown || modelName.starts_with("Obj_Tree"));
         for (const auto& instance : batch.layout.instances) {
-            if (isTree) addDetailTree(instance.position, bounds, batch.layout.scale);
+            if (isTree) addDetailTree(instance.position, model, batch.layout.scale);
             auto transform = glm::translate(glm::mat4(1.0f), instance.position);
             transform = glm::rotate(transform, instance.yaw, glm::vec3(0, 1, 0));
             transform = glm::scale(transform, glm::vec3(batch.layout.scale));
-            transform = glm::translate(transform, -pivot);
+            // Meadow vertices already use the trunk base as origin. Bounds
+            // include below-ground roots and wind padding, not a placement pivot.
+            if (!model.meadowCrown) transform = glm::translate(transform, -pivot);
             placementInstances_.push_back({*batch.modelIndex, transform});
         }
     }

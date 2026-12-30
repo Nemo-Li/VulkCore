@@ -7,6 +7,7 @@
 #include "sun_shadow.glsl"
 #include "terrain_rock.glsl"
 #include "meadow_shading.glsl"
+#include "terrain_meadow.glsl"
 #ifndef VULKCORE_OHOS
 #include "terrain_road_weights.glsl"
 #endif
@@ -114,7 +115,7 @@ void main() {
     vec4 grass = vec4(0.0);
     if (material.waterSurface.x > 0.0) grass = textureGrad(grassGroundCover, fragMacroUv, macroDx, macroDy);
     float rock = 0.0;
-    if (max(grass.a, max(nearBlend, max(strata, chips))) > 0.0 && textureSize(rockCoverage, 0).x >= 2) {
+    if ((paintedTerrain() || max(grass.a, max(nearBlend, max(strata, chips))) > 0.0) && textureSize(rockCoverage, 0).x >= 2) {
         vec4 coverage = textureGrad(rockCoverage, fragMacroUv, macroDx, macroDy);
         rock = clamp(coverage.r / max(coverage.a, 1.0 / 255.0), 0.0, 1.0);
     }
@@ -231,12 +232,15 @@ void main() {
         // Preserve steep cliff rock where a road crosses rock outcrops.
         float roadRockKeep = 1.0 - smoothstep(0.45, 0.88, rock);
         float finalRoadBlend = layoutRoadDirtMask * roadRockKeep;
+        if (paintedTerrain()) {
+            roadSurface = meadowTrail(roadXZ, rNorm * roadSample.z, layoutRoadDirtMask, footprint * 0.5, roadSurface) / 1.75;
+        }
         albedo = mix(albedo, roadSurface, finalRoadBlend);
         // Dusty olive-ochre ground tint on the grassy verge transitioning out of the road.
         layoutRoadTint = mix(vec3(1.0), vec3(1.12, 0.92, 0.58), layoutRoadVergeMask * 0.62);
     }
 #endif
-    if (!mobileTerrain && rock > 0.0) {
+    if (!mobileTerrain && !paintedTerrain() && rock > 0.0) {
         float grain = nearBlend * rockBandFade(vec3(rockGrainFrequency), dx, dy);
         if (grain > 0.0) {
             gradient += 0.32 * grain * rock * rockGrainGradient(fragTerrainPosition * rockGrainFrequency,
@@ -265,6 +269,17 @@ void main() {
         float footRadial = 1.0 - smoothstep(0.18, 0.88, length(deltaWorld.xz));
         float footVertical = 1.0 - smoothstep(0.35, 1.35, abs(deltaWorld.y));
         contactShadow = max(contactShadow, footRadial * footVertical * 0.82);
+    }
+    if (paintedTerrain()) {
+#ifdef VULKCORE_LEGACY_ROAD_BRUSH
+        vec3 roads = terrainRoadWeights(fragTerrainPosition.xz);
+        layoutRoadCanopyClear = 1.0 - clamp(dot(roads, vec3(material.metallic, 1.0, 1.0)), 0.0, 1.0);
+#endif
+        vec3 paint = paintedLand(fragTerrainPosition, normal, dx, dy, worldDistance, albedo, rock, grass,
+            layoutRoadCanopyClear, layoutRoadVergeMask, visibility, effectPointLighting(fragWorldPosition, normal));
+        paint *= mix(vec3(1.0), vec3(0.70, 0.78, 0.86), contactShadow);
+        outColor = vec4(applySceneFog(paint * material.baseColor.rgb, sceneFogAt(fragWorldPosition, true)), material.opacity);
+        return;
     }
     visibility *= skyCloudSunTransmission(fragWorldPosition);
     vec3 ambient = ubo.ambientLight.rgb * ubo.ambientLight.a;

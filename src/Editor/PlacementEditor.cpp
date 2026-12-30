@@ -17,7 +17,10 @@
 namespace VulkCore {
 using namespace renderer_detail;
 namespace {
-float footprintRadius(const TerrainChunkBounds& bounds, float scale) {
+float footprintRadius(const ForestModel& model, float scale) {
+    // Culling bounds include the largest wind-blown leaf cards, well outside the crown.
+    if (model.meadowCrown) return model.meadowCrown->y * scale;
+    const auto& bounds = model.bounds;
     return std::max(0.05f, 0.5f * std::hypot(bounds.maximum.x - bounds.minimum.x,
         bounds.maximum.z - bounds.minimum.z) * scale);
 }
@@ -31,7 +34,7 @@ std::vector<PlacementFootprint> DesktopEditor::placementObstacles(std::optional<
         if (exclude && i == *exclude) continue;
         const auto& batch = session_.placements()[i];
         if (!batch.modelIndex) continue;
-        const float radius = footprintRadius(backend_.forestModels_[*batch.modelIndex].bounds, batch.layout.scale);
+        const float radius = footprintRadius(backend_.forestModels_[*batch.modelIndex], batch.layout.scale);
         for (const auto& instance : batch.layout.instances) occupied.push_back({groundPoint(instance.position), radius});
     }
     const auto addBounds = [&](const TerrainChunkBounds& bounds, const glm::mat4& transform) {
@@ -46,7 +49,15 @@ std::vector<PlacementFootprint> DesktopEditor::placementObstacles(std::optional<
         }
         occupied.push_back({center, radius});
     };
-    for (const auto& tree : backend_.forestInstances_) addBounds(backend_.forestModels_[tree.modelIndex].bounds, tree.transform);
+    for (const auto& tree : backend_.forestInstances_) {
+        const auto& model = backend_.forestModels_[tree.modelIndex];
+        if (model.meadowCrown) {
+            const auto scale = glm::length(glm::vec3(tree.transform[0]));
+            occupied.push_back({groundPoint(glm::vec3(tree.transform[3])), footprintRadius(model, scale)});
+        } else {
+            addBounds(model.bounds, tree.transform);
+        }
+    }
     for (const auto& resource : session_.document().models) {
         if (resource.playerModel || !backend_.isSceneNodeRenderEnabled(resource.rootNodeId)) continue;
         const auto* node = session_.node(resource.rootNodeId);
@@ -95,7 +106,7 @@ void DesktopEditor::applyPlacement(glm::vec2 center, bool reroll) {
     }
     const auto requested = next.count;
     next.count = std::min(next.count, static_cast<int>(remaining));
-    next.instances = scatterPlacement(next, footprintRadius(backend_.forestModels_[*selected.modelIndex].bounds, next.scale),
+    next.instances = scatterPlacement(next, footprintRadius(backend_.forestModels_[*selected.modelIndex], next.scale),
         placementObstacles(selectedPlacement_), [&](glm::vec2 point) { return backend_.terrainScene_->renderedHeightAtWorld(point); });
     next.count = requested;
     if (next.instances.empty()) {
@@ -127,7 +138,7 @@ void DesktopEditor::processPlacementImports() {
             batch.center = *it->point;
             batch.seed = static_cast<std::uint32_t>(session_.placements().size() + 1);
             const auto model = backend_.placementModel(batch.model);
-            batch.radius = std::min(kMaxPlacementRadius, std::max(batch.radius, footprintRadius(backend_.forestModels_[model].bounds, 1.0f) * 2.5f));
+            batch.radius = std::min(kMaxPlacementRadius, std::max(batch.radius, footprintRadius(backend_.forestModels_[model], 1.0f) * 2.5f));
             if (!session_.addPlacement(std::move(batch), model)) throw std::runtime_error("Scene batch limit reached");
             selectPlacement(session_.placements().size() - 1);
             applyPlacement(*it->point, false);
@@ -213,7 +224,7 @@ void DesktopEditor::updatePlacementTool(const glm::mat4& clipFromScene, bool ove
                 auto& batch = session_.placements()[*selectedPlacement_];
                 const auto index = static_cast<std::size_t>(placementInstanceIndex_ - 1);
                 if (batch.modelIndex && index < batch.layout.instances.size()) {
-                    const float radius = footprintRadius(backend_.forestModels_[*batch.modelIndex].bounds, batch.layout.scale);
+                    const float radius = footprintRadius(backend_.forestModels_[*batch.modelIndex], batch.layout.scale);
                     auto occupied = placementObstacles(selectedPlacement_);
                     for (std::size_t i = 0; i < batch.layout.instances.size(); ++i) {
                         if (i != index) occupied.push_back({groundPoint(batch.layout.instances[i].position), radius});
@@ -235,7 +246,7 @@ void DesktopEditor::updatePlacementTool(const glm::mat4& clipFromScene, bool ove
                 for (std::size_t b = 0; b < session_.placements().size(); ++b) {
                     const auto& batch = session_.placements()[b];
                     if (!batch.modelIndex) continue;
-                    const float radius = footprintRadius(backend_.forestModels_[*batch.modelIndex].bounds, batch.layout.scale);
+                    const float radius = footprintRadius(backend_.forestModels_[*batch.modelIndex], batch.layout.scale);
                     for (std::size_t i = 0; i < batch.layout.instances.size(); ++i) {
                         const auto distance = glm::distance(point, groundPoint(batch.layout.instances[i].position));
                         if (distance < best && distance <= std::max(radius, 0.5f)) {
@@ -281,7 +292,7 @@ void DesktopEditor::updatePlacementTool(const glm::mat4& clipFromScene, bool ove
     }
     if (batch.modelIndex && static_cast<std::size_t>(placementInstanceIndex_) <= batch.layout.instances.size()) {
         drawRing(groundPoint(batch.layout.instances[placementInstanceIndex_ - 1].position),
-            footprintRadius(backend_.forestModels_[*batch.modelIndex].bounds, batch.layout.scale), IM_COL32(255, 201, 92, 240));
+            footprintRadius(backend_.forestModels_[*batch.modelIndex], batch.layout.scale), IM_COL32(255, 201, 92, 240));
     }
     draw->PopClipRect();
 }

@@ -16,20 +16,24 @@ namespace VulkCore {
 using glm::vec2;
 using glm::vec3;
 
-Meadow Meadow::read(const std::filesystem::path& file) {
+Meadow Meadow::readSettings(const std::filesystem::path& file) {
     std::ifstream stream(file);
     if (!stream) throw std::runtime_error("Cannot read meadow recipe: " + file.string());
     const auto values = YAML::Load(stream);
     Meadow recipe{values["seed"].as<std::uint32_t>(), values["trail_width"].as<float>(),
         values["hill_height"].as<float>(), values["groves"].as<int>(),
-        values["opening_pitch_degrees"].as<float>(), values["opening_yaw_degrees"].as<float>(0.0f)};
+        values["opening_pitch_degrees"].as<float>(), values["opening_yaw_degrees"].as<float>(0.0f), file.parent_path(), {}};
     if (!(recipe.trailWidth >= 0.5f && recipe.trailWidth <= 6 && recipe.hillHeight >= 0 &&
           recipe.hillHeight <= 16 && recipe.groves >= 0 && recipe.groves <= 100 &&
           recipe.openingPitchDegrees >= -35 && recipe.openingPitchDegrees <= 65 &&
           std::abs(recipe.openingYawDegrees) <= 180)) {
         throw std::runtime_error("Invalid meadow trail, hills, grove count or camera angle");
     }
-    recipe.directory = file.parent_path();
+    return recipe;
+}
+
+Meadow Meadow::read(const std::filesystem::path& file) {
+    auto recipe = readSettings(file);
     int width = 0, height = 0;
     const auto path = recipe.directory / "cover.png";
     std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(

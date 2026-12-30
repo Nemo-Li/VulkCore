@@ -177,6 +177,7 @@ void SceneSnapshot::write(std::ostream& file, const std::filesystem::path& targe
              << "grass_blade_width " << resources.grassGrowth.minimumBladeWidth << ' '
              << resources.grassGrowth.maximumBladeWidth << '\n';
         if (resources.terrainDetails) file << "terrain_details 1\n";
+        if (resources.terrainMeadowShading) file << "terrain_meadow_shading 1\n";
         if (!hasRoadMesh) {
             file << "terrain_road_ochre_ratio " << resources.savedOchreDirtRatio << '\n';
             resources.savedRoadPaint.writeStrokes(file);

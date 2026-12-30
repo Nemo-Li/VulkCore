@@ -1,6 +1,6 @@
 #ifndef VULKCORE_MEADOW_FIELD_GLSL
 #define VULKCORE_MEADOW_FIELD_GLSL
-#include "scene_frame.glsl"
+#include "meadow_grass.glsl"
 
 // Land, grass and flowers sample the same linear cover image. See
 // assets/anime_meadow/LICENSE.txt for the original field algorithms.
@@ -13,10 +13,6 @@ vec3 coverAt(vec2 p) {
     vec3 mask = textureLod(meadowCover, p / 128.0 + 0.5, 0.0).rgb;
     mask.r = clamp(mask.r + ubo.terrainStyle.z, 0.0, 1.0);
     return mix(mask, turf, smoothstep(54.0, 63.0, reach));
-}
-
-vec3 greenAt(vec2 p, float tone) {
-    return mix(vec3(0.1500, 0.4179, 0.0545), vec3(0.4020, 0.6376, 0.0844), smoothstep(0.28, 0.72, tone));
 }
 
 float pathX(float z) {

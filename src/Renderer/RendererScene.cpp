@@ -257,6 +257,8 @@ void Renderer::initializeEmptyScene() {
     terrainScene_.reset();
     gpu_.usesRoadMesh = false;
     grassCoverage_ = {};
+    terrainMeadowShading_ = false;
+    terrainCrowns_.clear();
     ++grassRevision_;
     for (auto& frame : gpu_.uploads.grassFrameBuffers_) {
         frame.totalInstances = 0;
@@ -671,22 +673,28 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetai
 
     constexpr std::array<const char*, kGrassLods.size()> lodNames{
         "LOD0 Near Curved Blades", "LOD1 Grass Billboards", "Wildflower Cross Cards",
-        "Small Yellow Flowers", "Terrain Flowers and Ground Details"
+        "Small Yellow Flowers", "Terrain Flowers and Ground Details", "Distant Hillside Woods"
     };
     for (std::size_t layer = 0; layer < lodNames.size(); ++layer) {
         const auto lod = kGrassLods[layer];
         if constexpr (!kGrassCrossCardsEnabled) {
             if (lod == GrassLod::CrossCard && !terrain.isMeadow()) continue;
         }
-        if (!isGrassVegetation(lod) && (terrain.isMeadow() || (lod == GrassLod::TerrainDetail) != terrainDetails)) continue;
+        const bool woods = lod == GrassLod::DistantWoods;
+        if (woods) {
+            if (!terrainMeadowShading_ || !kGrassCrossCardsEnabled) continue;
+        } else if (!isGrassVegetation(lod) && (terrain.isMeadow() || (lod == GrassLod::TerrainDetail) != terrainDetails)) {
+            continue;
+        }
         ModelNode node;
-        node.name = terrain.isMeadow() && lod == GrassLod::CrossCard ? "LOD1 Far Blades" : lodNames[layer];
+        node.name = (terrain.isMeadow() || terrainMeadowShading_) && lod == GrassLod::CrossCard
+            ? "LOD1 Far Blades" : lodNames[layer];
         node.nodeId = kGrassLodNodeBase + static_cast<std::uint32_t>(lod);
         node.globalTransform = glm::mat4(1.0f);
         node.meshCount = 1;
         node.meshPartIndices.push_back(static_cast<std::uint32_t>(session_.document_.mesh.parts.size()));
         // Both decoration modes occupy the same material slot for saved scenes.
-        const auto material = isGrassVegetation(lod) ? grassMaterial : flowerMaterial;
+        const auto material = (isGrassVegetation(lod) || woods) ? grassMaterial : flowerMaterial;
         // Each layer has a regular scene part for material/visibility controls.
         // Its instance ranges live outside the shared scene mesh.
         session_.document_.mesh.parts.push_back({0, 0, material, node.nodeId});
@@ -1739,6 +1747,14 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                     ? std::span<const int>(assets.terrainMaterials->layerForTile) : std::span<const int>{};
                 if (!assets.meadow) assets.terrainMesh.selectMaterialTiles(maps);
                 appendTerrainToScene(assets.terrainMesh);
+                terrainMeadowShading_ = source.terrainMeadowShading && !assets.meadow;
+                if (terrainMeadowShading_) {
+                    const auto meadow = (assetsDirectory_.empty() ? locateAssetsDirectory() : assetsDirectory_) / "anime_meadow";
+                    auto& surface = session_.document_.mesh.materials.back();
+                    surface.texturePath = meadow / "rock.png";
+                    surface.normalTexturePath = meadow / "rockface.png";
+                    grassCoverage_.setMeadowShading(true);
+                }
                 if (assets.meadow) {
                     // The render mesh already owns its copy, so additional triangles are collision-only.
                     Meadow::appendColliders(assets.terrainMesh, assets.scenery);
@@ -1926,7 +1942,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
             warnResource("Scene placements", source.placementLayoutPath, failure.what());
             refreshPlacementInstances();
         }
-    } else if (terrainDetailsEnabled_) {
+    } else if (terrainDetailsEnabled_ || terrainMeadowShading_) {
         refreshPlacementInstances();
     }
     session_.document_.attachments = std::move(source.attachments);
@@ -2419,6 +2435,7 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
         snapshot.hasTerrain = true;
         snapshot.hasRoadMesh = terrainScene_->hasRoadMesh();
         resources.terrainDetails = terrainDetailsEnabled_;
+        resources.terrainMeadowShading = terrainMeadowShading_;
         resources.grassHeightScale = grassHeightScale_;
         resources.grassGrowth = grassGrowth_;
         resources.savedOchreDirtRatio = ochreDirtRatio_;

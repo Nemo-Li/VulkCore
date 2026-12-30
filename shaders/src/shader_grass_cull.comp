@@ -27,8 +27,9 @@ layout(std430, set = 0, binding = 1) writeonly buffer DstInstances {
     GpuGrassInstance dstInstances[];
 };
 
+const uint lodCount = 7u; // kGrassLodSlotCount
 layout(std430, set = 0, binding = 2) buffer IndirectCommands {
-    DrawIndexedIndirectCommand cmds[6];
+    DrawIndexedIndirectCommand cmds[lodCount];
 };
 
 layout(std140, set = 0, binding = 3) uniform CullParams {
@@ -37,9 +38,9 @@ layout(std140, set = 0, binding = 3) uniform CullParams {
     vec4 frustumPlanes[6];
     vec4 cameraPosition; // xyz = normalized scene camera position, w = sceneScale
     vec4 screenParams;   // x = abs(proj[1][1]), y = viewport.y, z = grassHeightScale, w = grassBillboardVisibility
-    vec4 lodFades[6];
-    uvec4 lodRanges[6];  // x = firstInstance, y = count, z = active, w = lod
-    uvec4 meta;          // x = totalInstances
+    vec4 lodFades[lodCount];
+    uvec4 lodRanges[lodCount];  // x = firstInstance, y = count, z = active, w = lod
+    uvec4 meta;          // x = totalInstances, y = triangular tufts
 } cull;
 
 float bladeDither(vec2 root) {
@@ -50,15 +51,15 @@ void main() {
     uint gid = gl_GlobalInvocationID.x;
     if (gid >= cull.meta.x) return;
 
-    uint slot = 6u;
-    for (uint i = 0u; i < 6u; ++i) {
+    uint slot = lodCount;
+    for (uint i = 0u; i < lodCount; ++i) {
         uvec4 r = cull.lodRanges[i];
         if (r.z != 0u && gid >= r.x && gid < r.x + r.y) {
             slot = i;
             break;
         }
     }
-    if (slot >= 6u) return;
+    if (slot >= lodCount) return;
 
     GpuGrassInstance inst = srcInstances[gid];
     vec3 root = vec3(inst.rx, inst.ry, inst.rz);
@@ -75,6 +76,7 @@ void main() {
     float fadeIn = billboard ? smoothstep(fade.x, fade.y, distanceWorld) : 1.0;
     float fadeOut = 1.0 - smoothstep(fade.z, fade.w, distanceWorld);
     float visibility = billboard ? fadeIn * cull.screenParams.w : fadeOut;
+    if (slot == 6u && distanceWorld <= fade.x) return;
     float dither = bladeDither(root.xz);
     if (fadeOut <= 0.0 || visibility <= dither) return;
 
@@ -84,8 +86,9 @@ void main() {
         vec3 viewPosition = (cull.view * vec4(worldRoot, 1.0)).xyz;
         float viewDepth = max(-viewPosition.z, 1e-6);
         float heightPixels = (sourceHeight * sceneScale) * cull.screenParams.x * (cull.screenParams.y * 0.5) / viewDepth;
-        float widthCoverage = smoothstep(0.30, 0.66, inst.width);
-        float screenCoverage = smoothstep(2.5, 6.0, heightPixels);
+        bool tuft = cull.meta.y != 0u;
+        float widthCoverage = tuft ? 1.0 : smoothstep(0.30, 0.66, inst.width);
+        float screenCoverage = tuft ? smoothstep(0.9, 2.6, heightPixels) : smoothstep(2.5, 6.0, heightPixels);
         if (fadeOut * widthCoverage * screenCoverage <= 0.0) return;
     }
 

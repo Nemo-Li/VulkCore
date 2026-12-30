@@ -169,7 +169,7 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     terrainDrawCulled_ = packet.terrainCulled;
     if (!fixedFrameOutput_.empty()) {
         if (!forestInstances_.empty()) {
-            std::cerr << "Visible SBFRES trees by LOD: " << packet.forestLodCounts[0] << ", "
+            std::cerr << "Visible forest instances by LOD: " << packet.forestLodCounts[0] << ", "
                       << packet.forestLodCounts[1] << ", " << packet.forestLodCounts[2] << '\n';
         }
         if (!placementInstances_.empty()) {

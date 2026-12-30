@@ -2,6 +2,9 @@
 
 #include "vulkcore/Terrain/Meadow.hpp"
 
+#include <optional>
+#include <string_view>
+
 namespace VulkCore::MeadowTrees {
 
 // The planting plan is shared by the tree, shrub, rock and flower generators.
@@ -15,6 +18,26 @@ inline constexpr Tree clearingTrees[] = {
     {17.0, 4.2, 1.00, 5.2, 0}, {13.2, 16.4, 1.10, 3.3, 5},
     {-11.4, 17.6, 1.00, 0.9, 0}, {-8.2, -20.4, 0.86, 2.7, 3}
 };
+
+// Height above the trunk base and radius of the canopy used for shafts.
+inline glm::vec2 crown(const Tree& tree) {
+    constexpr glm::vec2 shapes[]{{5.3f,3.5f}, {5.3f,3.5f}, {5.3f,3.4f},
+                                 {4.9f,2.2f}, {5.6f,2.0f}, {5.2f,1.9f}};
+    return shapes[tree.kind] * float(tree.size);
+}
+
+// A meadow recipe also supplies individual, root-local meshes for a tiled world.
+inline constexpr float farSprayShare = 0.16f;
+inline constexpr std::string_view defaultGroup = "clearing_0";
+inline bool isRecipe(const std::filesystem::path& file) { return file.filename() == "meadow.yml"; }
+inline std::optional<size_t> groupIndex(std::string_view group) {
+    constexpr std::string_view prefix = "clearing_";
+    if (group.size() != prefix.size() + 1 || !group.starts_with(prefix)) return std::nullopt;
+    const auto index = static_cast<size_t>(group.back() - '0');
+    if (index >= std::size(clearingTrees)) return std::nullopt;
+    return index;
+}
+MeshData treeMesh(const Meadow& recipe, size_t index);
 
 struct Boulder {
     double x, z, r, h, turn;

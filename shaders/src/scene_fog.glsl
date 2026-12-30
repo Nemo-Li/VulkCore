@@ -85,6 +85,28 @@ AtmosphereSample distanceFogAt(vec3 direction, float distance, bool terrainFallb
         float surfaceHeight = daylightWorldPosition(ubo.cameraPosition.xyz).y + direction.y * distance;
         float lowland = 1.0 - smoothstep(ranges.z, ranges.w, surfaceHeight);
         float heightFade = smoothstep(ranges.x, mix(ranges.x, ranges.y, 0.4), distance);
+        if (paintedTerrain()) {
+            // The disc uses a radial mist rim. Here the falloff follows view
+            // distance, with a moving lowland boundary fixed to the landscape.
+            float reach = max(ranges.y - ranges.x, 1.0);
+            float t = max(distance - ranges.x, 0.0) / reach;
+            float nearHaze = 0.08 * smoothstep(0.0, 0.065, t);
+            float air = 1.0 - (1.0 - nearHaze) * exp(-2.84 * pow(t, 1.12));
+            float glow = pow(max(dot(direction, ubo.sunLightDirection.xyz), 0.0), 5.0);
+            vec3 tint = vec3(0.30, 0.22, 0.10) * glow;
+            float amount = air * ubo.environmentFogColor.a;
+            vec3 haze = mix(vec3(0.34, 0.60, 0.72), ubo.environmentFogColor.rgb, smoothstep(0.04, 0.44, t));
+            float valley = 0.0;
+            if (t > 0.025 && surfaceHeight < ranges.w + 45.0) {
+                vec2 xz = daylightWorldPosition(ubo.cameraPosition.xyz).xz + direction.xz * distance;
+                float drift = ubo.time.w * 0.022;
+                float roll = 0.65 * mistNoise(xz * 0.011 + drift) + 0.35 * mistNoise(xz * 0.031 - drift);
+                valley = 1.0 - smoothstep(ranges.z, ranges.w, surfaceHeight + (roll - 0.5) * 90.0);
+                valley *= smoothstep(0.025, 0.255, t) * ubo.environmentFogHeightColor.a;
+            }
+            return AtmosphereSample(vec3((1.0 - amount) * (1.0 - valley)),
+                (haze + tint) * amount * (1.0 - valley) + (ubo.environmentFogHeightColor.rgb + tint) * valley);
+        }
         // In the meadow, warm low air catches the light between successive
         // stands of trees. Keep the tops of the distant bluffs crisp.
         if (ubo.terrainStyle.x > 0.5) {

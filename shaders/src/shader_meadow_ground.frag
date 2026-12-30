@@ -42,7 +42,7 @@ void main() {
         earth = mix(earth, vec3(0.8963, 0.7991, 0.4910), smoothstep(0.60, 0.85, fleck) * 0.40 * near);
         earth *= 1.0 - 0.13 * smoothstep(0.64, 0.80, noise2(b * vec2(1.6, 2.6) + 40.0)) * near;
         earth = mix(earth, vec3(0.42, 0.48, 0.13), (1.0 - smoothstep(0.58, 0.71, edge)) * 0.30);
-        earth = sandPaint(earth, p, edge, border, fleck, grain, near, pixel);
+        earth = sandPaint(earth, p, p.x - pathX(p.y), edge, border, fleck, grain, near, pixel);
     }
     vec3 paint = petals(mix(turf, earth, soil), p, edge, near * detailWeight(0.05, pixel));
     paint = stoneSlabs(paint, p, b, cover.x, dab, fleck, fine, near);

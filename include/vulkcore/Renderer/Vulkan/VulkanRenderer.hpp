@@ -124,7 +124,7 @@ struct UploadCache {
         glm::uvec4 meta{0u};
     };
     static_assert(sizeof(GrassInstance) == 56, "GrassInstance must stay 56 bytes to match std430 GpuGrassInstance");
-    static_assert(sizeof(GrassCullUniforms) == 464, "GrassCullUniforms must match std140 CullParams");
+    static_assert(sizeof(GrassCullUniforms) == 496, "GrassCullUniforms must match std140 CullParams");
     struct GrassFrameBuffer {
         std::unique_ptr<Buffer> source;
         std::unique_ptr<Buffer> compacted;

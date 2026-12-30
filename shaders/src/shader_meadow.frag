@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "meadow_air.glsl"
 #include "sun_shadow.glsl"
+#include "scene_fog.glsl"
 
 layout(location = 0) out vec4 outColor;
 layout(location = 0) in vec3 world;
@@ -37,5 +38,9 @@ void main() {
     float round1 = 0.80 + 0.34 * smoothstep(-0.7, 0.7, up.x * -0.5 + up.y * 0.6 + up.z * 0.3) + (ridge - 0.5) * 0.35;
     c = sunlit(c, light) * mix(mix(vec3(2.05, 1.20, 0.84), vec3(1.55, 1.10, 0.92), birch) * round1, vec3(1.0), light) + c * lamp * 1.3;
     c += vec3(0.020, 0.034, 0.006) * descending(1.8, 0.0, high) * (1.0 - light);
-    outColor = vec4(inHaze(c, world), 1.0);
+    // A tiled forest uses the same air as the hills behind it. Only the
+    // original clearing has a mist rim centred on the world origin.
+    vec3 haze = ubo.terrainStyle.x > 0.5 ? inHaze(c, world)
+        : applySceneFog(c, sceneFogAt((ubo.model * vec4(world, 1.0)).xyz, true));
+    outColor = vec4(haze, 1.0);
 }

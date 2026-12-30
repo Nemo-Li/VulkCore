@@ -14,6 +14,7 @@ layout(location = 3) in vec4 inMapColor;
 #include "scene_frame.glsl"
 #include "terrain_road_weights.glsl"
 #include "meadow_shading.glsl"
+#include "terrain_pasture.glsl"
 
 layout(push_constant) uniform MaterialPushConstants {
     mat4 nodeTransform;
@@ -35,6 +36,7 @@ layout(location = 5) flat out vec4 fragMapColor;
 layout(location = 6) flat out float fragCanopyBlend;
 layout(location = 7) flat out float fragWindGust;
 layout(location = 8) flat out float fragClumpTint;
+layout(location = 9) flat out vec4 fragFoot; // xyz shadow receiver, w amount of bending
 
 layout(constant_id = 0) const bool legacyRoadBrush = true;
 
@@ -86,6 +88,72 @@ vec3 nearestClump(vec2 worldXZ) {
     return vec3(bestCenter.x, bestCenter.y, bestHash);
 }
 
+// For tiled terrain, keep the CPU root, slope, road and growth data. LOD1
+// uses the six independent triangles in kMeadowFarTuft instead of a flat card.
+void pastureBlade(bool close, mat4 model, vec3 root, vec3 up, float distanceWorld,
+                  float fadeOut, float shortGrass) {
+    int blade = close ? 0 : gl_VertexIndex / 3;
+    int index = close ? gl_VertexIndex : gl_VertexIndex % 3;
+    float t = close ? bladeRows[index / 2] : float(index / 2);
+    float side = t == 1.0 ? 0.0 : float(index & 1) * 2.0 - 1.0;
+    float seed = fract(inMotion.w + float(blade) * 0.618);
+    float yaw = inMotion.x + float(blade) * 2.399;
+    vec2 right = vec2(cos(yaw), sin(yaw));
+    float height = inRootHeight.w * material.waterSurface.x;
+    float width = mix(ubo.grassBladeWidthRange.x, ubo.grassBladeWidthRange.y, inNormalWidth.w);
+    if (!close) {
+        // Spread the tuft along the local slope. The terrain data is sampled
+        // per tuft, so keep the footprint smaller than its placement cell.
+        vec2 offset = right * (0.215 * sqrt((float(blade) + 0.35) / 6.0));
+        float pixels = height * ubo.cameraPosition.w * abs(ubo.projection[1][1]) * ubo.viewport.y * 0.5 /
+            max(-(ubo.view * model * vec4(root, 1.0)).z, 1e-6);
+        fadeOut *= smoothstep(0.9, 2.6, pixels);
+        if (fadeOut <= 0.0) return;
+        root.xz += offset;
+        root.y -= dot(up.xz, offset) / max(up.y, 0.5);
+        width = mix(0.082, 0.135, seed);
+        height *= 0.72 + 0.48 * seed;
+    }
+    float tone = pastureTone(root.xz, inMapColor.rgb);
+    float growth = fieldNoise(root.xz * 0.33 + 12.0);
+    height *= mix(0.55, 1.06, smoothstep(0.21, 0.69, growth)) * (0.86 + 0.26 * tone);
+    height = mix(height, min(height, mix(0.085, 0.22, inMotion.y)), shortGrass);
+    height *= close ? mix(0.68, 1.0, fadeOut) : fadeOut;
+    width *= smoothstep(0.0, 0.26, height) * (1.0 - pow(t, 1.6));
+
+    float gust = windGust(root.xz);
+    vec2 push = vec2(0.86, 0.34) * (0.10 + 0.62 * gust) + tremble(root.xz, seed) * (0.05 + 0.07 * gust);
+    vec2 fan = vec2(-right.y, right.x);
+    if (close) {
+        fan += growthNoise(root.xz * material.waterFlow.x) * 0.62;
+        push += fan * tan(mix(material.waterSurface.y, material.waterSurface.z, inMotion.y));
+        vec2 delta = (model * vec4(root, 1.0)).xz - ubo.playerPosition.xz;
+        delta /= max(ubo.cameraPosition.w, 1e-8);
+        float reach = ubo.playerPosition.w * descending(1.25, 0.18, length(delta));
+        vec2 motion = ubo.playerVelocity.xz;
+        push += reach * (delta / max(length(delta), 0.05) + 0.52 * motion / max(length(motion), 0.5));
+    } else {
+        push += fan * (0.16 + 0.34 * seed);
+    }
+    float bent = min(length(push), 1.25);
+    push *= min(1.0, 1.25 / max(0.01, length(push)));
+    vec3 base = root - up * 0.028;
+    vec3 p = base + normalize(mix(vec3(0, 1, 0), up, 0.56)) * (t * height * (1.0 - 0.36 * bent * bent * t));
+    p.xz += right * (0.5 * width * side) + push * (t * t * height);
+    fragWorldPosition = (model * vec4(p, 1.0)).xyz;
+    gl_Position = ubo.projection * ubo.view * vec4(fragWorldPosition, 1.0);
+    fragFoot = vec4((model * vec4(base + up * 0.06, 1.0)).xyz, bent);
+    fragNormal = normalize(mat3(model) * up);
+    fragBladeUv = vec2(0.5 + side * 0.5, t);
+    fragLod = material.waterSurface.w;
+    float verge = clamp((1.0 - inMapColor.a) / 0.85, 0.0, 1.0);
+    fragMapColor = vec4(pastureColor(root.xz, tone, verge) * 0.90, verge);
+    fragVariation = seed;
+    fragWindGust = gust;
+    fragClumpTint = tone;
+    fragCanopyBlend = smoothstep(15.0, 66.0, distanceWorld);
+}
+
 void main() {
     // waterSurface 分别保存高度倍率、最小和最大倾斜弧度、GrassLod。
     // LOD1 的 y、z 分别是最小草丛宽度和按镜头俯角计算的可见比例。
@@ -111,7 +179,42 @@ void main() {
     fragClumpTint = 0.5;
     if (fadeOut <= 0.0 || visibility <= dither) return;
 
+    if (lod > 5.5) { // DistantWoods, far silhouettes from field_woods.vert.
+        float size = smoothstep(fade.x, fade.y, distanceWorld);
+        if (size <= 0.0) return;
+        vec3 toward = inverse(mat3(model)) * cameraDelta;
+        vec3 side = normalize(vec3(toward.z, 0.0, -toward.x));
+        fragBladeUv = vec2(float(gl_VertexIndex & 1) * 1.16 - 0.58, float(gl_VertexIndex / 2) * 1.08);
+        float width = inMotion.w > 0.72 ? 0.62 : 1.05;
+        vec3 local = side * (fragBladeUv.x * width) + vec3(0.0, fragBladeUv.y, 0.0);
+        vec3 tree = root + local * (inRootHeight.w * size);
+        fragWorldPosition = (model * vec4(tree, 1.0)).xyz;
+        gl_Position = ubo.projection * ubo.view * vec4(fragWorldPosition, 1.0);
+        fragLod = lod;
+        fragVariation = inMotion.w;
+        return;
+    }
+
+    float shortGrass = 0.0;
+    if (legacyRoadBrush) {
+        float dirtRatio = clamp(material.ochreDirtRatio, 0.0, 1.0);
+        // Fade the brush's roadside height gradient as the painted dirt fades.
+        float ochreVergeStrength = min(1.0, 2.0 * dirtRatio);
+        vec3 roads = terrainRoadWeights(root.xz, vegetation, ochreVergeStrength, shortGrass);
+        float ochreGrass = 1.0 - dirtRatio;
+        if (vegetation && roads.x > 0.0 && dirtRatio > 0.0 && dirtRatio < 1.0) {
+            float tuft = smoothstep(0.42, 0.82, roadGrassClusters(root.xz));
+            ochreGrass += (tuft - 0.5) * (2.0 * min(dirtRatio, 1.0 - dirtRatio));
+        }
+        float roadVisibility = 1.0 - clamp(dot(roads, vec3(1.0 - ochreGrass, 1.0, 1.0)), 0.0, 1.0);
+        if (visibility * roadVisibility <= dither) return;
+    }
     vec3 rootNormal = inNormalWidth.xyz;
+    if (paintedTerrain() && vegetation) {
+        pastureBlade(nearBlade, model, root, rootNormal, distanceWorld, fadeOut, shortGrass);
+        return;
+    }
+    fragFoot = vec4(rootScene, 0.0);
     vec3 right;
     vec3 forward;
     mat3 localFromScene = inverse(mat3(model));
@@ -139,21 +242,7 @@ void main() {
     float bendWeight = heightWeight * heightWeight;
     bool groundDetail = terrainDetail && inMotion.y >= 2.0 && inMotion.y < 4.0;
     float sourceHeight = inRootHeight.w * (groundDetail ? 1.0 : material.waterSurface.x);
-    float shortGrass = 0.0;
-    if (legacyRoadBrush) {
-        float dirtRatio = clamp(material.ochreDirtRatio, 0.0, 1.0);
-        // Fade the brush's roadside height gradient as the painted dirt fades.
-        float ochreVergeStrength = min(1.0, 2.0 * dirtRatio);
-        vec3 roads = terrainRoadWeights(root.xz, vegetation, ochreVergeStrength, shortGrass);
-        float ochreGrass = 1.0 - dirtRatio;
-        if (vegetation && roads.x > 0.0 && dirtRatio > 0.0 && dirtRatio < 1.0) {
-            float tuft = smoothstep(0.42, 0.82, roadGrassClusters(root.xz));
-            ochreGrass += (tuft - 0.5) * (2.0 * min(dirtRatio, 1.0 - dirtRatio));
-        }
-        float roadVisibility = 1.0 - clamp(dot(roads, vec3(1.0 - ochreGrass, 1.0, 1.0)), 0.0, 1.0);
-        if (visibility * roadVisibility <= dither) return;
-    }
-    // TerrainDetailShape values: upright, petal, ground, stone, stem.
+    // TerrainDetailShape values: upright, petal, ground, stone, stem, meadow bloom.
     if (groundDetail) {
         vec3 tangent = normalize(right - rootNormal * dot(right, rootNormal));
         vec3 bitangent = cross(rootNormal, tangent);
@@ -173,6 +262,7 @@ void main() {
     float shortHeight = mix(0.085, 0.22, inMotion.y);
     float bladeHeight = mix(sourceHeight, min(sourceHeight, shortHeight), shortGrass);
     float width = inNormalWidth.w;
+    if (paintedTerrain() && terrainDetail && !groundDetail) width *= 0.66;
     if (nearBlade) {
         float baseWidth = mix(ubo.grassBladeWidthRange.x, ubo.grassBladeWidthRange.y, width);
         baseWidth = mix(baseWidth, min(baseWidth, mix(0.016, 0.030, width)), shortGrass);
@@ -248,7 +338,18 @@ void main() {
     vec3 localPosition = root + growthOffset * bladeHeight + widthAxis * (width * 0.5 * side);
     bool petal = terrainDetail && inMotion.y == 1.0;
     bool stem = terrainDetail && inMotion.y == 4.0;
-    if (petal || stem) {
+    bool bloom = terrainDetail && inMotion.y == 5.0;
+    if (bloom) {
+        // Nod toward the sun, with individual tilt. The center follows the
+        // same wind displacement and trample as the end of the paired stem.
+        float diameter = min(width, bladeHeight * 0.45);
+        vec3 face = normalize(vec3(0, 0.8, 0) + uSun * 0.64 + right * 0.43 + localView * 0.58);
+        vec3 tangent = normalize(cross(face, vec3(0.31, 0.12, 0.94)));
+        vec3 plane = tangent * (side * 0.5) + cross(face, tangent) * (heightWeight - 0.5);
+        localPosition = root + rootNormal * (bladeHeight - diameter * 0.5) + plane * diameter;
+        forward = face;
+        bendWeight = 1.0;
+    } else if (petal || stem) {
         float diameter = min(width, bladeHeight * 0.45);
         float stemHeight = bladeHeight - diameter * 0.5;
         vec3 tangent = normalize(right - rootNormal * dot(right, rootNormal));
@@ -258,18 +359,18 @@ void main() {
     }
 
     // 2D 滚动风浪与高频局部颤动叠加，根部固定，叶尖随阵风顺风压伏并微弯。
-    float windGust = meadowWindGust(root.xz, ubo.time.w);
+    float gust = paintedTerrain() ? windGust(root.xz) : meadowWindGust(root.xz, ubo.time.w);
     float broadWave = sin(root.x * 0.115 + root.z * 0.073 - ubo.time.w * 1.28);
     float detailWave = sin(root.x * -0.31 + root.z * 0.27 - ubo.time.w * 2.15 +
                            inMotion.z * 6.2831853);
     const vec2 windDir = vec2(0.82, 0.57);
     const vec2 windCross = vec2(-0.57, 0.82);
-    float gustPush = (0.04 + windGust * 0.30) + broadWave * 0.045;
-    float flutter = detailWave * (0.018 + windGust * 0.022);
+    float gustPush = (0.04 + gust * 0.30) + broadWave * 0.045;
+    float flutter = detailWave * (0.018 + gust * 0.022);
     vec2 windOffset = windDir * (gustPush + flutter) + windCross * (detailWave * 0.016);
     float windScale = terrainDetail ? 0.45 : (billboard ? 0.65 : 1.0);
     localPosition.xz += windOffset * (bladeHeight * bendWeight * windScale);
-    localPosition.y -= windGust * windGust * 0.09 * bladeHeight * bendWeight * windScale;
+    localPosition.y -= gust * gust * 0.09 * bladeHeight * bendWeight * windScale;
 
     // 玩家与草根都在归一化场景空间。把原始场景的踩踏半径换到同一空间再比较。
     vec2 playerDeltaScene = rootScene.xz - ubo.playerPosition.xz;
@@ -313,7 +414,14 @@ void main() {
     fragLod = lod;
     fragVariation = inMotion.w;
     fragMapColor = inMapColor;
+    if (bloom) {
+        // Keep most of a patch the same colour, with a few scattered accents.
+        float species = fract(0.618 * inMotion.w + 0.37);
+        if (inMotion.z < 0.18) species = fract(inMotion.z * 10.0);
+        fragVariation = species < 0.44 ? 0.0 : species < 0.69 ? 1.0 : species < 0.90 ? 2.0 : 3.0;
+        fragMapColor = vec4(inMotion.z, smoothstep(5.0, 18.0, distanceWorld), 0.0, 0.0);
+    }
     fragCanopyBlend = terrainDetail ? inMotion.y : canopyBlend;
-    fragWindGust = nearBlade ? windGust * mix(0.25, 1.0, tallBladeMask) : windGust;
+    fragWindGust = nearBlade ? gust * mix(0.25, 1.0, tallBladeMask) : gust;
     fragClumpTint = clumpTint;
 }

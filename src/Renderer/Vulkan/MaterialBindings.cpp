@@ -157,14 +157,17 @@ void VulkanRenderer::createDescriptorSets(std::span<const MaterialData> material
             const auto& fragment = materials[materialIndex].shaderConfiguration.shader(ShaderStage::Fragment);
             const bool terrainMaterial = fragment == "shader_terrain.frag";
             const bool grassMaterial = fragment == "shader_grass.frag";
-            // Terrain uses the albedo and normal slots for macro albedo and rock coverage.
+            const Texture* mask = uploads.alphaMaskTextures_[materialIndex].get();
+            // Terrain owns bindings 1/3 for the baked maps. Use its otherwise idle
+            // specular/mask slots (4/8) for linear brushwork and rock relief.
             if (terrainMaterial) {
+                specularTexture = texture;
+                mask = normalTexture;
                 texture = uploads.terrainMacroAlbedo_ ? uploads.terrainMacroAlbedo_.get() : uploads.fallbackTexture_.get();
                 normalTexture = uploads.terrainRockCoverage_ ? uploads.terrainRockCoverage_.get() : uploads.fallbackTexture_.get();
             }
             if (grassMaterial && uploads.terrainGrass_.specular) specularTexture = uploads.terrainGrass_.specular.get();
 
-            const Texture* mask = uploads.alphaMaskTextures_[materialIndex].get();
             if (mask == nullptr) mask = uploads.fallbackTexture_.get();
             const VkDescriptorImageInfo maskInfo{
                 mask->sampler(), mask->imageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL

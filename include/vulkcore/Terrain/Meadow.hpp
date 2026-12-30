@@ -17,6 +17,7 @@ struct Meadow {
     std::filesystem::path directory;
     EmbeddedTextureData cover;
 
+    static Meadow readSettings(const std::filesystem::path& file);
     static Meadow read(const std::filesystem::path& file);
     float trailOffset(glm::vec2 p) const;
     float trailEdge(glm::vec2 p) const; // negative inside the paths and clearing

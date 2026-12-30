@@ -832,7 +832,8 @@ SceneLoadTask Renderer::createMaterialTextureSteps(bool incremental) {
         constexpr std::array labels{"base color", "normal", "specular", "alpha mask"};
         // Foliage and weathered stone encode masks and brush channels in RGB.
         const auto& fragment = material.shaderConfiguration.shader(ShaderStage::Fragment);
-        const bool linear = fragment == "field_foliage.frag" || fragment == "field_rock.frag";
+        const bool linear = fragment == "field_foliage.frag" || fragment == "field_rock.frag" ||
+            (terrainMeadowShading_ && fragment == "shader_terrain.frag");
         const std::array colorSpaces{
             linear ? TextureColorSpace::Linear : TextureColorSpace::Srgb,
             TextureColorSpace::Linear,
@@ -1596,12 +1597,26 @@ std::optional<glm::mat4> Renderer::buildCamera(UniformBufferObject& ubo) {
         ubo.terrainStyle = {1.0f, recipe.hillHeight / 8.5f, (recipe.trailWidth - 2.65f) / 6.0f,
                             terrainScene_->boundsMaximum().x};
         // Approximate each central canopy by its light shaft volume.
-        constexpr glm::vec2 crowns[]{{5.3f,3.5f}, {5.3f,3.5f}, {5.3f,3.4f},
-                                     {4.9f,2.2f}, {5.6f,2.0f}, {5.2f,1.9f}};
         for (size_t i = 0; i < std::size(MeadowTrees::clearingTrees); ++i) {
             const auto& tree = MeadowTrees::clearingTrees[i];
-            const auto shape = crowns[tree.kind] * float(tree.size);
+            const auto shape = MeadowTrees::crown(tree);
             ubo.meadowCrowns[i] = {float(tree.x), shape.x, float(tree.z), shape.y};
+        }
+    } else if (terrainScene_ && terrainMeadowShading_) {
+        ubo.terrainStyle.x = -1.0f;
+        // Only nearby trees can contribute to the short shaft integral. Keep the
+        // closest eight, without sorting or allocating the whole forest per frame.
+        const glm::vec3 eye = cameraPosition_ / modelScale_ + modelCenter_;
+        std::array<float, 8> distances;
+        distances.fill(64.0f * 64.0f);
+        auto last = distances.begin();
+        for (const auto& crown : terrainCrowns_) {
+            const auto delta = glm::vec3(crown) - eye;
+            const float d2 = glm::dot(delta, delta);
+            if (d2 >= *last) continue;
+            ubo.meadowCrowns[last - distances.begin()] = crown;
+            *last = d2;
+            last = std::max_element(distances.begin(), distances.end());
         }
     }
     if (skyboxEnabled_) {

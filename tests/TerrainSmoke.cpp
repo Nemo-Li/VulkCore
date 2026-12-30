@@ -575,6 +575,25 @@ void checkGrassCoverage() {
         }
     }
     require(sawBloom, "meadow must contain crossed blooms");
+    terrainDetails.setMeadowShading(true);
+    terrainDetails.update(*scene, {313.0f, 96.0f});
+    bool sawDisc = false;
+    for (const auto& range : terrainDetails.ranges()) {
+        if (range.lod != GrassLod::TerrainDetail) continue;
+        require(range.instanceCount % 2 == 0, "painted flowers require one stem and one bloom");
+        for (std::uint32_t i = 0; i < range.instanceCount; i += 2) {
+            const auto& stem = terrainDetails.instances()[range.firstInstance + i];
+            const auto& disc = terrainDetails.instances()[range.firstInstance + i + 1];
+            require(stem.motion.y == static_cast<float>(TerrainDetailShape::Stem) &&
+                disc.motion.y == static_cast<float>(TerrainDetailShape::MeadowBloom) &&
+                stem.rootHeight == disc.rootHeight && stem.motion.z == disc.motion.z &&
+                !scene->roadContains({disc.rootHeight.x, disc.rootHeight.z}),
+                "painted blooms must sway with their stems and stay off the road");
+            sawDisc = true;
+        }
+    }
+    require(sawDisc, "painted meadows must contain flower discs");
+    terrainDetails.setMeadowShading(false);
     terrainDetails.setCoverMask(GrassCoverMask(1, 1, {0}));
     terrainDetails.update(*scene, {313.0f, 96.0f});
     for (const auto& range : terrainDetails.ranges()) {
@@ -624,6 +643,14 @@ void checkGrassCoverage() {
         std::abs(otherCard.motion.x - flower->motion.x - glm::half_pi<float>()) < 0.00001f &&
         otherCard.motion.z == flower->motion.z,
         "the two flower cards must share their root and wind phase");
+    constexpr auto tuft = terrainGrassTemplate(GrassLod::CrossCard, true);
+    static_assert(tuft.firstIndex == kMeadowFarTuft.firstIndex && tuft.indexCount == 18);
+    static_assert(terrainGrassTemplate(GrassLod::CrossCard, false).indexCount == 6);
+    static_assert(terrainGrassTemplate(GrassLod::TerrainDetail, true).indexCount == 6);
+    const auto paintedNear = grassFadeDistances(GrassLod::NearMesh, true);
+    const auto paintedFar = grassFadeDistances(GrassLod::CrossCard, true);
+    require(paintedNear.z == paintedFar.x && paintedNear.w == paintedFar.y && paintedFar.z > paintedFar.y,
+        "painted meadow must cover the entire mesh to tuft transition");
     const auto nearFade = grassFadeDistances(GrassLod::NearMesh);
     const auto crossFade = grassFadeDistances(GrassLod::CrossCard);
     require(nearFade.z == 30.0f && nearFade.w == 40.0f &&
@@ -726,6 +753,22 @@ void checkGrassCoverage() {
     blade = nearest(bladeProbe, GrassLod::NearMesh);
     require(cross && cross->rootHeight == stableCardRoot && blade && blade->rootHeight == stableBladeRoot,
         "rotated cover must make the same placement decisions after caches are rebuilt");
+
+    require(!nearest(bladeProbe, GrassLod::DistantWoods), "legacy terrain must not allocate distant woods");
+    grass.setMeadowShading(true);
+    require(grass.update(*scene, bladeProbe), "changing the shading mode must rebuild the same anchor");
+    const auto* grove = nearest(bladeProbe, GrassLod::DistantWoods);
+    require(grove && grove->rootHeight.w > 0.0f, "painted terrain must place distant woods on the grass map");
+    const auto stableTree = grove->rootHeight;
+    const auto treeGrass = scene->grassAtWorld({stableTree.x, stableTree.z});
+    require(treeGrass && treeGrass->height > 0.0f, "trees must stay on vegetated ground");
+    grass.setMeadowShading(false);
+    require(grass.update(*scene, bladeProbe) && !nearest(bladeProbe, GrassLod::DistantWoods),
+        "switching back must drop the meadow decoration");
+    grass.setMeadowShading(true);
+    grass.update(*scene, bladeProbe);
+    grove = nearest(bladeProbe, GrassLod::DistantWoods);
+    require(grove && grove->rootHeight == stableTree, "rebuilding the same hillside must preserve its silhouettes");
 
     std::filesystem::resize_file(greenPath, 100);
     bool rejected = false;

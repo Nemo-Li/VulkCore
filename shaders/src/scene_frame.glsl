@@ -28,7 +28,7 @@ layout(set = 0, binding = VULKCORE_SCENE_FRAME_BINDING) uniform UniformBufferObj
     vec4 environmentFogRanges; // 起止距离、低处雾底部高度、顶部高度，结束距离为零时禁用。
     vec4 environmentFogColor; // 线性 RGB，距离雾最大权重。
     vec4 environmentFogHeightColor; // 线性 RGB，高度雾最大权重。
-    vec4 terrainStyle; // 草原标志、山高倍率、裸土偏移、地表半径（米）。
+    vec4 terrainStyle; // x 为 1 时是循环草原，-1 为手绘分块地形，0 为原材质。yzw 仅供循环草原使用。
     vec4 meadowCrowns[8];
     vec4 reservedCloudPuffs[21];
     mat4 sunShadowMatrices[3];
@@ -39,6 +39,9 @@ layout(set = 0, binding = VULKCORE_SCENE_FRAME_BINDING) uniform UniformBufferObj
     vec4 effectLightPosition[8];
     vec4 effectLightColor[8];
 } ubo;
+
+bool paintedTerrain() { return ubo.terrainStyle.x < -0.5; }
+bool meadowLightingEnabled() { return abs(ubo.terrainStyle.x) > 0.5; }
 
 // 撤销场景归一化中的平移和统一缩放，供世界空间的云和雾使用。
 vec3 daylightWorldPosition(vec3 scenePosition) {

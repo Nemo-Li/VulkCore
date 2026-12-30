@@ -23,15 +23,16 @@ enum class GrassLod : std::uint32_t {
     FlowerCard = 3,
     YellowFlowerCard = 4,
     TerrainDetail = 5,
+    DistantWoods = 6,
 };
 
 inline constexpr std::array kGrassLods{
     GrassLod::NearMesh, GrassLod::CrossCard, GrassLod::FlowerCard, GrassLod::YellowFlowerCard,
-    GrassLod::TerrainDetail
+    GrassLod::TerrainDetail, GrassLod::DistantWoods
 };
 
 // Numeric values are carried in the vertex stream for shader_grass.vert.
-enum class TerrainDetailShape { Upright, Petal, Ground, Stone, Stem };
+enum class TerrainDetailShape { Upright, Petal, Ground, Stone, Stem, MeadowBloom };
 
 enum class TerrainDetailHabitat { Meadow, ShorePlant, LeafLitter, Gravel, Shell, Wood, Count };
 
@@ -138,7 +139,14 @@ inline constexpr auto kGrassIndexBuffer = [] {
     return indices;
 }();
 
-glm::vec4 grassFadeDistances(GrassLod lod);
+// Indirect commands, direct draws and shadow passes must select identical indices.
+constexpr GrassTemplate terrainGrassTemplate(GrassLod lod, bool meadowShading) {
+    if (lod == GrassLod::NearMesh) return {0, static_cast<std::uint32_t>(kGrassIndices.size())};
+    if (lod == GrassLod::CrossCard && meadowShading) return kMeadowFarTuft;
+    return {0, 6};
+}
+
+glm::vec4 grassFadeDistances(GrassLod lod, bool meadowShading = false);
 
 class GrassCoverage {
 public:
@@ -146,6 +154,7 @@ public:
     // visibility use the actual camera every frame, including when stationary.
     bool update(const TerrainScene& terrain, glm::vec2 center);
     void setCoverMask(GrassCoverMask coverMask);
+    void setMeadowShading(bool enabled);
     void setTerrainDetails(std::vector<TerrainDetailVariant> variants);
     void setDetailSurfaceMaterials(const std::array<glm::vec3, 256>& materials);
     void setDetailTrees(std::vector<TerrainDetailTree> trees);
@@ -171,6 +180,7 @@ private:
     void invalidate();
 
     GrassCoverMask coverMask_;
+    bool meadowShading_ = false;
     // Engaged with no variants when the scene opts in but its detail textures are unavailable.
     std::optional<std::vector<TerrainDetailVariant>> terrainDetails_;
     std::array<std::vector<std::size_t>, static_cast<std::size_t>(TerrainDetailHabitat::Count)> detailLayers_;
