@@ -1,0 +1,842 @@
+{
+  "schemaVersion": 1,
+  "engineAbi": "ignis-webgl2-v1",
+  "id": "meadow-wind",
+  "name": "meadow-wind",
+  "description": "草甸风切。先看普通混合的青绿风带，再单独打开花粉和短促的暖光。",
+  "duration": 1.2,
+  "loop": false,
+  "seed": 4711,
+  "layers": [
+    {
+      "id": "ring",
+      "name": "落地风痕",
+      "kind": "mesh",
+      "enabled": true,
+      "start": 0.04,
+      "duration": 0.51,
+      "transform": {
+        "position": [
+          0,
+          0.055,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "material": {
+        "style": "glow",
+        "color": "#fff6c7",
+        "secondaryColor": "#239889",
+        "intensity": 1,
+        "opacity": 1,
+        "blending": "normal",
+        "depthWrite": false,
+        "softness": 0,
+        "textureId": "",
+        "shaderId": "eddy",
+        "uniforms": {}
+      },
+      "emitter": {
+        "mode": "burst",
+        "count": 100,
+        "rate": 100,
+        "emissionWindow": 0.1,
+        "lifetime": 1.3,
+        "lifetimeRandom": 0.25,
+        "shape": "sphere",
+        "radius": 0.05,
+        "angle": 35,
+        "speed": 3.5,
+        "speedRandom": 0.4,
+        "gravity": -2,
+        "drag": 0.4,
+        "size": 0.09,
+        "sizeRandom": 0.4,
+        "stretch": 1,
+        "rotationSpeed": 0,
+        "turbulence": 0.2
+      },
+      "mesh": {
+        "shape": "plane",
+        "radius": 0.5,
+        "height": 1,
+        "width": 1,
+        "thickness": 0.05,
+        "orientation": "horizontal",
+        "wireframe": false,
+        "modelId": ""
+      },
+      "ribbon": {
+        "path": "spiral",
+        "segments": 80,
+        "width": 0.045,
+        "radius": 1.3,
+        "height": 1.5,
+        "turns": 1.3,
+        "speed": 1.3,
+        "tail": 0.65,
+        "jitter": 0.06
+      },
+      "light": {
+        "intensity": 6,
+        "distance": 9,
+        "decay": 2
+      },
+      "post": {
+        "mode": "distortion",
+        "strength": 0.12,
+        "radius": 2,
+        "shaderId": "",
+        "stage": "beforeBloom"
+      },
+      "curves": {
+        "mesh.height": {
+          "interpolation": "smooth",
+          "domain": "layer",
+          "keys": [
+            {
+              "time": 0,
+              "value": 1
+            },
+            {
+              "time": 0.34,
+              "value": 5.4
+            },
+            {
+              "time": 0.51,
+              "value": 6.1
+            }
+          ]
+        },
+        "mesh.width": {
+          "interpolation": "smooth",
+          "domain": "layer",
+          "keys": [
+            {
+              "time": 0,
+              "value": 1
+            },
+            {
+              "time": 0.34,
+              "value": 5.4
+            },
+            {
+              "time": 0.51,
+              "value": 6.1
+            }
+          ]
+        },
+        "material.opacity": {
+          "interpolation": "smooth",
+          "domain": "layer",
+          "keys": [
+            {
+              "time": 0,
+              "value": 0
+            },
+            {
+              "time": 0.07,
+              "value": 0.9
+            },
+            {
+              "time": 0.3,
+              "value": 0.7
+            },
+            {
+              "time": 0.51,
+              "value": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "echo",
+      "name": "回风细笔",
+      "kind": "mesh",
+      "enabled": true,
+      "start": 0.08,
+      "duration": 0.66,
+      "transform": {
+        "position": [
+          0,
+          1.22,
+          0
+        ],
+        "rotation": [
+          -0.36,
+          0,
+          -0.23
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "material": {
+        "style": "glow",
+        "color": "#e3fa9f",
+        "secondaryColor": "#239889",
+        "intensity": 1,
+        "opacity": 1,
+        "blending": "normal",
+        "depthWrite": false,
+        "softness": 0,
+        "textureId": "",
+        "shaderId": "brush",
+        "uniforms": {
+          "uSpan": 0.45,
+          "uPhase": 0.15
+        }
+      },
+      "emitter": {
+        "mode": "burst",
+        "count": 100,
+        "rate": 100,
+        "emissionWindow": 0.1,
+        "lifetime": 1.3,
+        "lifetimeRandom": 0.25,
+        "shape": "sphere",
+        "radius": 0.05,
+        "angle": 35,
+        "speed": 3.5,
+        "speedRandom": 0.4,
+        "gravity": -2,
+        "drag": 0.4,
+        "size": 0.09,
+        "sizeRandom": 0.4,
+        "stretch": 1,
+        "rotationSpeed": 0,
+        "turbulence": 0.2
+      },
+      "mesh": {
+        "shape": "cylinder",
+        "radius": 1,
+        "height": 0.42,
+        "width": 1,
+        "thickness": 0.05,
+        "orientation": "horizontal",
+        "wireframe": false,
+        "modelId": ""
+      },
+      "ribbon": {
+        "path": "spiral",
+        "segments": 80,
+        "width": 0.045,
+        "radius": 1.3,
+        "height": 1.5,
+        "turns": 1.3,
+        "speed": 1.3,
+        "tail": 0.65,
+        "jitter": 0.06
+      },
+      "light": {
+        "intensity": 6,
+        "distance": 9,
+        "decay": 2
+      },
+      "post": {
+        "mode": "distortion",
+        "strength": 0.12,
+        "radius": 2,
+        "shaderId": "",
+        "stage": "beforeBloom"
+      },
+      "curves": {
+        "mesh.radius": {
+          "interpolation": "smooth",
+          "domain": "layer",
+          "keys": [
+            {
+              "time": 0,
+              "value": 0.44
+            },
+            {
+              "time": 0.23,
+              "value": 1.92
+            },
+            {
+              "time": 0.66,
+              "value": 2.54
+            }
+          ]
+        },
+        "material.opacity": {
+          "interpolation": "smooth",
+          "domain": "layer",
+          "keys": [
+            {
+              "time": 0,
+              "value": 0
+            },
+            {
+              "time": 0.08,
+              "value": 0.82
+            },
+            {
+              "time": 0.32,
+              "value": 0.62
+            },
+            {
+              "time": 0.66,
+              "value": 0
+            }
+          ]
+        },
+        "uniforms.uRim": {
+          "interpolation": "smooth",
+          "domain": "layer",
+          "keys": [
+            {
+              "time": 0,
+              "value": 0.06
+            },
+            {
+              "time": 0.22,
+              "value": 0.29
+            },
+            {
+              "time": 0.66,
+              "value": 0.07
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "blade",
+      "name": "主风刃",
+      "kind": "mesh",
+      "enabled": true,
+      "start": 0,
+      "duration": 0.61,
+      "transform": {
+        "position": [
+          0,
+          1.84,
+          0
+        ],
+        "rotation": [
+          0.32,
+          0,
+          0.34
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "material": {
+        "style": "glow",
+        "color": "#9afae4",
+        "secondaryColor": "#239889",
+        "intensity": 1,
+        "opacity": 1,
+        "blending": "normal",
+        "depthWrite": false,
+        "softness": 0,
+        "textureId": "",
+        "shaderId": "brush",
+        "uniforms": {
+          "uSpan": 0.56,
+          "uPhase": 0
+        }
+      },
+      "emitter": {
+        "mode": "burst",
+        "count": 100,
+        "rate": 100,
+        "emissionWindow": 0.1,
+        "lifetime": 1.3,
+        "lifetimeRandom": 0.25,
+        "shape": "sphere",
+        "radius": 0.05,
+        "angle": 35,
+        "speed": 3.5,
+        "speedRandom": 0.4,
+        "gravity": -2,
+        "drag": 0.4,
+        "size": 0.09,
+        "sizeRandom": 0.4,
+        "stretch": 1,
+        "rotationSpeed": 0,
+        "turbulence": 0.2
+      },
+      "mesh": {
+        "shape": "cylinder",
+        "radius": 1,
+        "height": 0.95,
+        "width": 1,
+        "thickness": 0.05,
+        "orientation": "horizontal",
+        "wireframe": false,
+        "modelId": ""
+      },
+      "ribbon": {
+        "path": "spiral",
+        "segments": 80,
+        "width": 0.045,
+        "radius": 1.3,
+        "height": 1.5,
+        "turns": 1.3,
+        "speed": 1.3,
+        "tail": 0.65,
+        "jitter": 0.06
+      },
+      "light": {
+        "intensity": 6,
+        "distance": 9,
+        "decay": 2
+      },
+      "post": {
+        "mode": "distortion",
+        "strength": 0.12,
+        "radius": 2,
+        "shaderId": "",
+        "stage": "beforeBloom"
+      },
+      "curves": {
+        "mesh.radius": {
+          "interpolation": "smooth",
+          "domain": "layer",
+          "keys": [
+            {
+              "time": 0,
+              "value": 0.44
+            },
+            {
+              "time": 0.23,
+              "value": 2.2
+            },
+            {
+              "time": 0.61,
+              "value": 2.54
+            }
+          ]
+        },
+        "material.opacity": {
+          "interpolation": "smooth",
+          "domain": "layer",
+          "keys": [
+            {
+              "time": 0,
+              "value": 0
+            },
+            {
+              "time": 0.08,
+              "value": 0.96
+            },
+            {
+              "time": 0.32,
+              "value": 0.94
+            },
+            {
+              "time": 0.61,
+              "value": 0
+            }
+          ]
+        },
+        "uniforms.uRim": {
+          "interpolation": "smooth",
+          "domain": "layer",
+          "keys": [
+            {
+              "time": 0,
+              "value": 0.06
+            },
+            {
+              "time": 0.22,
+              "value": 0.29
+            },
+            {
+              "time": 0.61,
+              "value": 0.07
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "leaves",
+      "name": "草尖与卷叶",
+      "kind": "particles",
+      "enabled": true,
+      "start": 0.07,
+      "duration": 1.13,
+      "transform": {
+        "position": [
+          0,
+          0.96,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "material": {
+        "style": "glow",
+        "color": "#c8ef63",
+        "secondaryColor": "#418349",
+        "intensity": 1,
+        "opacity": 1,
+        "blending": "normal",
+        "depthWrite": false,
+        "softness": 0,
+        "textureId": "",
+        "shaderId": "leaf",
+        "uniforms": {}
+      },
+      "emitter": {
+        "mode": "burst",
+        "count": 38,
+        "rate": 100,
+        "emissionWindow": 0.13,
+        "lifetime": 0.98,
+        "lifetimeRandom": 0.25,
+        "shape": "cone",
+        "radius": 1.24,
+        "angle": 83,
+        "speed": 4.7,
+        "speedRandom": 0.4,
+        "gravity": -5.8,
+        "drag": 1.4,
+        "size": 0.19,
+        "sizeRandom": 0.4,
+        "stretch": 1.6,
+        "rotationSpeed": 6.2,
+        "turbulence": 0.48
+      },
+      "mesh": {
+        "shape": "sphere",
+        "radius": 0.5,
+        "height": 1,
+        "width": 1,
+        "thickness": 0.05,
+        "orientation": "horizontal",
+        "wireframe": false,
+        "modelId": ""
+      },
+      "ribbon": {
+        "path": "spiral",
+        "segments": 80,
+        "width": 0.045,
+        "radius": 1.3,
+        "height": 1.5,
+        "turns": 1.3,
+        "speed": 1.3,
+        "tail": 0.65,
+        "jitter": 0.06
+      },
+      "light": {
+        "intensity": 6,
+        "distance": 9,
+        "decay": 2
+      },
+      "post": {
+        "mode": "distortion",
+        "strength": 0.12,
+        "radius": 2,
+        "shaderId": "",
+        "stage": "beforeBloom"
+      },
+      "curves": {}
+    },
+    {
+      "id": "dust",
+      "name": "逆光花粉",
+      "kind": "particles",
+      "enabled": true,
+      "start": 0.1,
+      "duration": 0.91,
+      "transform": {
+        "position": [
+          0,
+          1.52,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "material": {
+        "style": "glow",
+        "color": "#fff2ac",
+        "secondaryColor": "#239889",
+        "intensity": 3.5,
+        "opacity": 1,
+        "blending": "add",
+        "depthWrite": false,
+        "softness": 0,
+        "textureId": "",
+        "shaderId": "pollen",
+        "uniforms": {}
+      },
+      "emitter": {
+        "mode": "burst",
+        "count": 48,
+        "rate": 100,
+        "emissionWindow": 0.16,
+        "lifetime": 0.74,
+        "lifetimeRandom": 0.25,
+        "shape": "sphere",
+        "radius": 1.59,
+        "angle": 35,
+        "speed": 2.8,
+        "speedRandom": 0.4,
+        "gravity": -0.48,
+        "drag": 1.7,
+        "size": 0.34,
+        "sizeRandom": 0.4,
+        "stretch": 1,
+        "rotationSpeed": 0,
+        "turbulence": 0.2
+      },
+      "mesh": {
+        "shape": "sphere",
+        "radius": 0.5,
+        "height": 1,
+        "width": 1,
+        "thickness": 0.05,
+        "orientation": "horizontal",
+        "wireframe": false,
+        "modelId": ""
+      },
+      "ribbon": {
+        "path": "spiral",
+        "segments": 80,
+        "width": 0.045,
+        "radius": 1.3,
+        "height": 1.5,
+        "turns": 1.3,
+        "speed": 1.3,
+        "tail": 0.65,
+        "jitter": 0.06
+      },
+      "light": {
+        "intensity": 6,
+        "distance": 9,
+        "decay": 2
+      },
+      "post": {
+        "mode": "distortion",
+        "strength": 0.12,
+        "radius": 2,
+        "shaderId": "",
+        "stage": "beforeBloom"
+      },
+      "curves": {}
+    },
+    {
+      "id": "light",
+      "name": "瞬时暖光",
+      "kind": "light",
+      "enabled": true,
+      "start": 0.04,
+      "duration": 0.37,
+      "transform": {
+        "position": [
+          0,
+          0.85,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "material": {
+        "style": "glow",
+        "color": "#fff0ac",
+        "secondaryColor": "#239889",
+        "intensity": 1,
+        "opacity": 1,
+        "blending": "normal",
+        "depthWrite": false,
+        "softness": 0,
+        "textureId": "",
+        "shaderId": "",
+        "uniforms": {}
+      },
+      "emitter": {
+        "mode": "burst",
+        "count": 100,
+        "rate": 100,
+        "emissionWindow": 0.1,
+        "lifetime": 1.3,
+        "lifetimeRandom": 0.25,
+        "shape": "sphere",
+        "radius": 0.05,
+        "angle": 35,
+        "speed": 3.5,
+        "speedRandom": 0.4,
+        "gravity": -2,
+        "drag": 0.4,
+        "size": 0.09,
+        "sizeRandom": 0.4,
+        "stretch": 1,
+        "rotationSpeed": 0,
+        "turbulence": 0.2
+      },
+      "mesh": {
+        "shape": "sphere",
+        "radius": 0.5,
+        "height": 1,
+        "width": 1,
+        "thickness": 0.05,
+        "orientation": "horizontal",
+        "wireframe": false,
+        "modelId": ""
+      },
+      "ribbon": {
+        "path": "spiral",
+        "segments": 80,
+        "width": 0.045,
+        "radius": 1.3,
+        "height": 1.5,
+        "turns": 1.3,
+        "speed": 1.3,
+        "tail": 0.65,
+        "jitter": 0.06
+      },
+      "light": {
+        "intensity": 6,
+        "distance": 3.3,
+        "decay": 2
+      },
+      "post": {
+        "mode": "distortion",
+        "strength": 0.12,
+        "radius": 2,
+        "shaderId": "",
+        "stage": "beforeBloom"
+      },
+      "curves": {
+        "light.intensity": {
+          "interpolation": "smooth",
+          "domain": "layer",
+          "keys": [
+            {
+              "time": 0,
+              "value": 0
+            },
+            {
+              "time": 0.14,
+              "value": 5
+            },
+            {
+              "time": 0.37,
+              "value": 0
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "shaders": [
+    {
+      "id": "brush",
+      "name": "圆柱 · 风刃分色",
+      "profile": "mesh",
+      "vertex": "",
+      "fragment": "\nprecision highp float;\nin vec2 vUv;\nuniform vec3 uTint, uSecondary, uCream;\nuniform float uProgress, uOpacity, uIntensity, uSpan, uPhase, uRim;\nout vec4 outColor;\nvoid main() {\n  // U wraps the cylinder. The tapered stroke travels in the positive U direction.\n  float t = uProgress;\n  float head = uPhase + 0.78 * (1.0 - (1.0 - t) * (1.0 - t)) - 0.27;\n  float s = fract(head - vUv.x) / uSpan;\n  float x = clamp(s, 0.0, 1.0);\n  float width = pow(max(0.0, sin(3.141593 * pow(x, 0.73))), 0.8);\n  float y = 2.0 * vUv.y - 1.0 + 0.16 * sin(x * 6.28) + 0.035 * sin(21.0 * x);\n  float aa = clamp(fwidth(y), 0.008, 0.10);\n  float lower = -0.56 * width + 0.06 * sin(x * 39.0) * width;\n  float upper = 0.61 * width;\n  float body = smoothstep(lower-aa, lower+aa, y) * (1.0-smoothstep(upper-aa, upper+aa, y));\n  float strand = 1.0 - smoothstep(0.025 * width, 0.025 * width + aa, abs(y + 0.73 * width + 0.05));\n  // Break the trailing edge and add a fine bristle outside the main stroke.\n  float scratch = abs(y + width * (0.29 + 0.055*sin(x*14.0)));\n  body *= 1.0 - 0.9 * smoothstep(0.31, 0.66, s) * (1.0-smoothstep(0.02, 0.02+aa, scratch));\n  float bristle = 1.0 - smoothstep(0.015, 0.015+aa, abs(y - 0.78*width - 0.02));\n  strand = max(strand, bristle * smoothstep(0.27, 0.6, x));\n  float boundary = -0.34*width + 0.06*sin(x*10.0);\n  float band = smoothstep(boundary-aa, boundary+aa, y);\n  float rim = smoothstep(upper - uRim * width-aa, upper - uRim * width+aa, y);\n  float wash = smoothstep(0.1, 0.8, x + 0.04*sin(9.0*y + 17.0*x));\n  vec3 paint = mix(uSecondary, uTint, band) * mix(1.18, 0.88, wash);\n  float glint = 1.0 - smoothstep(0.015, 0.015+aa, abs(y-0.1*sin(5.0*x)-0.14*width));\n  rim = max(rim, glint * (1.0-smoothstep(0.24, 0.6, x)));\n  paint = mix(paint, uCream * 1.25, max(rim, strand));\n  float endFade = smoothstep(0.0, 0.035, s) * (1.0 - smoothstep(0.86, 1.0, s));\n  float alpha = max(body, strand * 0.73) * endFade * uOpacity * mix(1.0, 0.60, wash);\n  if (alpha < 0.002) discard;\n  outColor = vec4(paint * uIntensity, alpha);\n}",
+      "uniforms": [
+        {
+          "name": "uSpan",
+          "type": "float",
+          "default": 0.56,
+          "min": 0.1,
+          "max": 0.9,
+          "label": "弧长（圈）"
+        },
+        {
+          "name": "uPhase",
+          "type": "float",
+          "default": 0,
+          "min": -1,
+          "max": 1,
+          "label": "起始角（圈）"
+        },
+        {
+          "name": "uRim",
+          "type": "float",
+          "default": 0.16,
+          "min": 0.02,
+          "max": 0.45,
+          "label": "亮边宽度"
+        },
+        {
+          "name": "uCream",
+          "type": "color",
+          "default": "#fff6cd",
+          "label": "迎风边"
+        }
+      ]
+    },
+    {
+      "id": "eddy",
+      "name": "地面 · 断续气流",
+      "profile": "mesh",
+      "vertex": "",
+      "fragment": "\nprecision highp float;\nin vec2 vUv;\nuniform vec3 uTint;\nuniform float uProgress, uIntensity, uOpacity;\nout vec4 outColor;\nvoid main() {\n  vec2 p = vUv * 2.0 - 1.0;\n  float r = length(p);\n  float a = atan(p.y, p.x + 1e-6) - 2.8*uProgress;\n  float d = abs(r - 0.84 - 0.022*sin(3.0*a));\n  float w = 0.032 * smoothstep(-0.6, 0.8, cos(3.0*a) + 0.36*sin(7.0*a));\n  float mask = (1.0 - smoothstep(w, w+clamp(fwidth(r),0.001,0.08), d)) * smoothstep(0.0, 0.01, w);\n  if (mask < 0.002) discard;\n  outColor = vec4(uTint * uIntensity, mask * uOpacity);\n}",
+      "uniforms": []
+    },
+    {
+      "id": "leaf",
+      "name": "卷叶 · 两面折色",
+      "profile": "particle",
+      "vertex": "",
+      "fragment": "\nprecision highp float;\nin vec2 vUv;\nin float vAlive, vRandom, vLife;\nuniform vec3 uTint, uSecondary;\nuniform float uIntensity, uOpacity;\nout vec4 outColor;\nvoid main() {\n  vec2 p = vUv*2.0 - 1.0;\n  float roll = sin(vLife*7.0 + 6.28*vRandom);\n  float w = max(0.0, 1.0-p.y*p.y) * (0.18 + 0.47*abs(roll));\n  float x = p.x + 0.25*(1.0-p.y*p.y);\n  float aa = clamp(fwidth(x), 0.02, 0.25);\n  float coverage = 1.0 - smoothstep(w-aa, w+aa, abs(x));\n  vec3 gold = vec3(1.0, 0.70, 0.14);\n  vec3 lit = mix(uTint, gold, smoothstep(0.60, 0.70, vRandom));\n  vec3 paint = mix(uSecondary, lit, smoothstep(-aa, aa, x*sign(roll)));\n  float alpha = coverage * vAlive * uOpacity;\n  if (alpha < 0.002) discard;\n  outColor = vec4(paint * uIntensity, alpha);\n}",
+      "uniforms": []
+    },
+    {
+      "id": "pollen",
+      "name": "花粉 · 十字闪点",
+      "profile": "particle",
+      "vertex": "",
+      "fragment": "\nprecision highp float;\nin vec2 vUv;\nin float vAlive, vLife, vRandom;\nuniform vec3 uTint;\nuniform float uIntensity, uOpacity;\nout vec4 outColor;\nvoid main() {\n  vec2 e = max(vec2(0.0), 1.0 - abs(vUv*2.0 - 1.0));\n  float rays = pow(e.x, 12.0)*e.y*e.y + pow(e.y, 12.0)*e.x*e.x;\n  float twinkle = 0.5 + 0.5 * sin(14.0*vLife+vRandom*6.28);\n  float alpha = min(1.0, rays) * uOpacity * vAlive;\n  if (alpha < 0.002) discard;\n  outColor = vec4(uTint * uIntensity * (0.55+0.45*twinkle), alpha);\n}",
+      "uniforms": []
+    }
+  ],
+  "assets": [],
+  "settings": {
+    "bloom": true,
+    "bloomStrength": 0.34,
+    "bloomThreshold": 0.92,
+    "bloomRadius": 0.55,
+    "exposure": 1,
+    "vignette": 0,
+    "chromatic": 0,
+    "resolutionScale": 1
+  }
+}

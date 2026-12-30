@@ -26,6 +26,7 @@
 9. 地形纹理数组、分距离渲染以及 Switch 样本中的 `MaterialAlb` 与 `MaterialCmb`。[地形材质与分距离渲染](06-botw-terrain-textures.md)
 10. 仓库所附资源的 88 个地形材质 ID、实际纹理层和资源名。[地形材质 ID 与纹理层对照表](11-botw-terrain-material-mapping.md)
 11. 原版环境数据、远山颜色校准，以及距离雾和高度雾的合成。[BOTW 风格远山与环境雾](12-botw-distant-terrain-fog.md)
+12. [Anime Meadow 渲染拆解与同风格技能特效制作](21-anime-meadow.md) 包含固定帧对比、材质与后期、可编辑的风切样例和特效编辑器改造方案。
 
 ## 状态约定
 

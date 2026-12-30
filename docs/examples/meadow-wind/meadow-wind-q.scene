@@ -1,0 +1,25 @@
+# VulkCore scene
+terrain_resource "../../../assets/anime_meadow"
+skybox 1 ""
+grass_settings 1 ""
+terrain_details 1
+grass_growth 8 27 3.2
+grass_blade_width 0.023 0.046
+player_present 1
+player_click_to_move 0
+player_move_speed_multiplier 1.31451
+player_camera_follow_distance 0.85
+player_camera_height 3.9
+player_spawn_position 0.58 10 18.153
+node_render 3791650816 0
+hdr_composition 5 0.92 0.01 0.34 0.55 1.05 1 0 0 0 1
+distance_fog 30 260 0.72 0.64 0.84 0.96 0.35 0.68 0.92
+environment_fog 5 191 0.67 0.33 0.59 0.76 11 30 0.20 0.55 0.77 0.87
+floating_mist 0.12
+sun_present 0
+ambient_color 0.58 0.80 1
+ambient_intensity 0.94
+sun_light_direction -0.60 0.70 0.38
+sun_light_color 1 0.94 0.76
+sun_light_intensity 2.08
+realtime_effect 3489660928 "meadow-wind.vfx3d" 0 0 skill Q 9.5 0.0 0

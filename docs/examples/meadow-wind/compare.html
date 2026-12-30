@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Anime Meadow · 固定帧对照</title>
+<style>
+  :root { color-scheme: light; --ink: #163e37; --paper: #f7f7ed; --accent: #126654; }
+  * { box-sizing: border-box }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.65 system-ui, sans-serif }
+  main { width: min(960px, 94vw); margin: 3vh auto 6vh }
+  header, nav, footer { display: flex; align-items: center; gap: .5em; flex-wrap: wrap }
+  header, footer { justify-content: space-between }
+  small, footer { font-size: 13px; letter-spacing: .04em; color: #49665c }
+  h1 { margin: 0; font-size: clamp(21px,3.6vw,32px); font-weight: 650 }
+  nav { margin: 1em 0 }
+  button { background: transparent; color: inherit; border: 1px solid #aabfb3; border-radius: 6px; font: inherit; font-size: 14px; cursor: pointer; padding: .36em .85em }
+  button:hover { border-color: var(--accent) }
+  button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: white }
+  figure { --x: 50%; margin: 0; position: relative; overflow: hidden; aspect-ratio: 16/9; background: #b5cfc4; border-radius: 5px; cursor: ew-resize; touch-action: pan-y; user-select: none }
+  img { width: 100%; display: block; pointer-events: none }
+  #original { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--x)) 0 0) }
+  #divider { position: absolute; inset: 0 auto 0 var(--x); width: 2px; background: #fff; box-shadow: 0 0 4px #0005 }
+  #divider::after { content: '↔'; display: grid; place-items: center; width: 36px; aspect-ratio: 1; border-radius: 50%; position: absolute; top: 50%; transform: translate(-50%, -50%); background: white; font-size: 21px }
+  label { display: flex; align-items: center; gap: 1em; margin: .65em 0; font-size: 14px }
+  input { min-width: 48px; flex: 1; accent-color: var(--accent); cursor: ew-resize }
+  p { margin: 1.1em 0 .4em; font-size: 17px }
+  strong { font-variant-numeric: tabular-nums; color: var(--accent) }
+  a { color: inherit }
+</style>
+<main>
+  <header><h1>草甸的画面由什么决定？</h1><small>ANIME MEADOW　 /　960 × 540　 /　1.25 s</small></header>
+  <nav aria-label="选择要单独关闭的效果"></nav>
+  <figure id="pair">
+    <img id="variant" src="frames/no-air.png" alt="改动一项后的画面">
+    <img id="original" src="frames/base.png" alt="原场景">
+    <span id="divider"></span>
+  </figure>
+  <label>原场景<input type="range" min="0" max="100" value="50" aria-label="原场景占比"><span id="which"></span></label>
+  <p aria-live="polite"></p>
+  <footer>
+    <span>拖动画面或用方向键移动分界线。占比按任一 RGB 通道变化 ≥ 8/255 统计。</span>
+    <a href="frames/skill-0.28.png">查看风切样例 ↗</a>
+  </footer>
+</main>
+<script>
+const variants = [
+  ['no-air','关闭屏幕大气','68.50','看右侧草坡和树下的大片冷影。关掉调色、流动投影和光束后，明暗之间的层次变弱。'],
+  ['no-haze','关闭材质薄雾','52.41','看中央金色树和后面的山坡。远树重新变得浓绿，前后景更难分开。峭壁仍使用独立远雾。'],
+  ['no-road','清零覆盖图 R','22.82','沿画面中央往远处看。路和空地被草覆盖，说明地表颜色与植被分布读取同一个通道。'],
+  ['no-cutout','取消树叶裁切','15.02','看树梢的轮廓。保留叶面明暗和叶簇位置，只取消显示与投影中的透明度裁切，四边形就露出来了。'],
+  ['flat-grass','草叶只用根色','11.73','看右下角花丛旁的草。叶尖不再提亮，草地变平。草叶的几何与风动没有变。'],
+];
+const select = s => document.querySelector(s);
+const figure = select('figure'), range = select('input');
+function move(v) {
+  range.value = v;
+  figure.style.setProperty('--x',range.value+'%');
+  range.setAttribute('aria-valuetext', '原场景 '+range.value+'%');
+}
+range.oninput = () => move(range.value);
+function drag(e) {
+  const r = figure.getBoundingClientRect();
+  move(100*(e.clientX-r.left)/r.width);
+}
+figure.onpointerdown = e => {figure.setPointerCapture(e.pointerId); drag(e)};
+figure.onpointermove = e => {if(figure.hasPointerCapture(e.pointerId)) drag(e)};
+for(const [key,name,ratio,note] of variants) {
+  const choice = document.createElement('button');
+  choice.textContent = name;
+  choice.onclick = () => {
+    for(const b of select('nav').children) b.setAttribute('aria-pressed',String(b===choice));
+    select('#variant').src = 'frames/'+key+'.png';
+    select('#variant').alt = name;
+    select('#which').textContent = name;
+    select('p').innerHTML = '<strong>'+ratio+'% 的像素明显变化。</strong> '+note;
+    move(50);
+  };
+  select('nav').append(choice);
+}
+select('button').click();
+</script>
+</html>
