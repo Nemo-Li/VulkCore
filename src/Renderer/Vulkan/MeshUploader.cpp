@@ -4,6 +4,7 @@
 #include "vulkcore/Render/RenderExtract.hpp"
 #include <algorithm>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 
 namespace VulkCore {
@@ -15,7 +16,7 @@ void VulkanRenderer::collectRetiredMeshes() {
     });
 }
 
-void VulkanRenderer::uploadVertexSlot(std::size_t slot, std::span<const Vertex> vertices, bool cacheStatic) {
+void VulkanRenderer::uploadVertexSlot(std::size_t slot, std::span<const Vertex> vertices, bool preferDeviceLocal) {
     const Vertex emptyVertex{};
     const Vertex* vertexData = vertices.empty()
         ? &emptyVertex
@@ -27,7 +28,10 @@ void VulkanRenderer::uploadVertexSlot(std::size_t slot, std::span<const Vertex> 
         uploads.candidate = {};
         uploads.candidate.vertices.resize(kMaxFramesInFlight);
     }
-    auto& vertexBuffer = uploads.candidate.vertices.at(slot);
+    auto& candidate = uploads.candidate;
+    auto& vertexBuffer = candidate.vertices.at(slot);
+    // Upload the base mesh once. Allocate each slot's animation staging lazily.
+    if (candidate.residentVertices) return;
     vertexBuffer = std::make_unique<Buffer>(
         *frames.context_,
         bufferSize,
@@ -35,19 +39,18 @@ void VulkanRenderer::uploadVertexSlot(std::size_t slot, std::span<const Vertex> 
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
     );
     vertexBuffer->upload(vertexData, bufferSize);
-    // The meadow animates on the GPU. All frames and light views can fetch
-    // its immutable mesh from a single device-local copy instead of over PCIe.
-    if (cacheStatic && slot == 0 && !vertices.empty()) {
-        auto& resident = uploads.candidate.residentVertices;
+    if (preferDeviceLocal && slot == 0 && !vertices.empty()) {
+        auto& resident = candidate.residentVertices;
         try {
             resident = std::make_unique<Buffer>(*frames.context_, bufferSize,
-                VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         } catch (const std::runtime_error& error) {
             std::cerr << "Using host vertex buffers: " << error.what() << '\n';
             return;
         }
         frames.context_->copyBuffer(vertexBuffer->handle(), resident->handle(), bufferSize);
+        vertexBuffer.reset();
     }
 }
 
@@ -68,7 +71,8 @@ void VulkanRenderer::commitMesh(std::span<const std::uint32_t> indices) {
 
     auto& candidate = uploads.candidate;
     if (candidate.vertices.size() != kMaxFramesInFlight ||
-        std::any_of(candidate.vertices.begin(), candidate.vertices.end(), [](const auto& b) { return !b; })) {
+        (!candidate.residentVertices &&
+         std::any_of(candidate.vertices.begin(), candidate.vertices.end(), [](const auto& b) { return !b; }))) {
         throw std::logic_error("Incomplete vertex upload");
     }
     candidate.indices = std::make_unique<Buffer>(
@@ -83,12 +87,74 @@ void VulkanRenderer::commitMesh(std::span<const std::uint32_t> indices) {
     if (uploads.indexBuffer_ && frames.submissions.last() > frames.submissions.completed()) {
         uploads.retired.reserve(uploads.retired.size() + 1);
         uploads.retired.push_back({frames.submissions.last(),
-            {std::move(uploads.vertexBuffers_), std::move(uploads.indexBuffer_), std::move(uploads.residentVertices)}});
+            {std::move(uploads.vertexBuffers_), std::move(uploads.indexBuffer_),
+             std::move(uploads.residentVertices), std::move(uploads.skinning)}});
     }
     uploads.vertexBuffers_ = std::move(candidate.vertices);
     uploads.indexBuffer_ = std::move(candidate.indices);
     uploads.residentVertices = std::move(candidate.residentVertices);
-    uploads.verticesPatched = false;
+    uploads.skinning = std::move(candidate.skinning);
+    uploads.vertexCopies.clear();
+}
+
+// Pack the union of the changed intervals. Scene geometry and instance records
+// can lie between animated models, so never copy the gaps from staging.
+static VkDeviceSize planVertexCopies(std::span<const VertexPatch> patches, VkDeviceSize capacity,
+                                     std::vector<VkBufferCopy>& copies) {
+    copies.clear();
+    for (const auto& patch : patches) {
+        if (patch.target != VertexTarget::Scene || patch.vertices.empty()) continue;
+        if (patch.firstVertex > capacity / sizeof(Vertex) ||
+            patch.vertices.size() > capacity / sizeof(Vertex) - patch.firstVertex)
+            throw std::out_of_range("Scene vertex patch exceeds resident buffer");
+        copies.push_back({0, patch.firstVertex * sizeof(Vertex), patch.vertices.size_bytes()});
+    }
+    std::sort(copies.begin(), copies.end(), [](const auto& a, const auto& b) {
+        return a.dstOffset < b.dstOffset;
+    });
+    std::size_t count = 0;
+    VkDeviceSize bytes = 0;
+    for (const auto range : copies) {
+        if (count && range.dstOffset <= copies[count - 1].dstOffset + copies[count - 1].size) {
+            auto& previous = copies[count - 1];
+            previous.size = std::max(previous.size, range.dstOffset + range.size - previous.dstOffset);
+            bytes = previous.srcOffset + previous.size;
+        } else {
+            copies[count++] = {bytes, range.dstOffset, range.size};
+            bytes += range.size;
+        }
+    }
+    copies.resize(count);
+    return bytes;
+}
+
+void VulkanRenderer::recordVertexUpdates(VkCommandBuffer commands) const {
+    const auto& copies = uploads.vertexCopies;
+    if (copies.empty()) return;
+
+    // All frame slots share this destination on the graphics queue. The slot
+    // fence protects staging only. Finish earlier reads/writes before patching,
+    // then make the new pose visible to every shadow and scene draw.
+    VkBufferMemoryBarrier barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = uploads.residentVertices->handle();
+    barrier.size = VK_WHOLE_SIZE;
+    barrier.srcAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    VkPipelineStageFlags previous = VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+    if (uploads.skinning) {
+        previous |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        barrier.srcAccessMask |= VK_ACCESS_SHADER_WRITE_BIT;
+    }
+    vkCmdPipelineBarrier(commands, previous,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1, &barrier, 0, nullptr);
+    vkCmdCopyBuffer(commands, uploads.vertexBuffers_[frames.currentFrame_]->handle(), barrier.buffer,
+        static_cast<std::uint32_t>(copies.size()), copies.data());
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+        0, 0, nullptr, 1, &barrier, 0, nullptr);
 }
 
 void VulkanRenderer::uploadGrass(const RenderPacket& packet) {
@@ -254,16 +320,31 @@ void VulkanRenderer::uploadFrame(const RenderPacket& packet) {
         const auto& camera = packet.preview->camera;
         hooks.preview->uniforms[frames.currentFrame_]->upload(&camera, sizeof(camera));
     }
+    auto& slot = uploads.vertexBuffers_.at(frames.currentFrame_);
+    auto& copies = uploads.vertexCopies;
+    if (uploads.residentVertices) {
+        const auto bytes = planVertexCopies(packet.patches, uploads.residentVertices->size(), copies);
+        if (bytes && (!slot || slot->size() < bytes)) {
+            slot = std::make_unique<Buffer>(*frames.context_, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        }
+    }
     for (const auto& patch : packet.patches) {
+        if (patch.vertices.empty()) continue;
+        VkDeviceSize offset = patch.firstVertex * sizeof(Vertex);
         Buffer* buffer = nullptr;
         if (patch.target == VertexTarget::Scene) {
-            // Retain the shared copy until retirement for in-flight frames.
-            // Skeletal animation continues to update independent frame slots.
-            uploads.verticesPatched = true;
-            buffer = uploads.vertexBuffers_.at(frames.currentFrame_).get();
+            buffer = slot.get();
+            if (uploads.residentVertices) {
+                // Apply overlapping patches in packet order, as on the host path.
+                const auto after = std::upper_bound(copies.begin(), copies.end(), offset,
+                    [](VkDeviceSize start, const auto& region) { return start < region.dstOffset; });
+                const auto& region = *std::prev(after);
+                offset = region.srcOffset + (offset - region.dstOffset);
+            }
         } else if (packet.preview) buffer = hooks.preview->vertices[frames.currentFrame_].get();
         if (!buffer) throw std::logic_error("Missing vertex patch target");
-        buffer->upload(patch.vertices.data(), patch.vertices.size_bytes(), patch.firstVertex * sizeof(Vertex));
+        buffer->upload(patch.vertices.data(), patch.vertices.size_bytes(), offset);
     }
     if (!packet.particleVertices.empty() && frames.currentFrame_ < uploads.particleVertexBuffers_.size()) {
         uploads.particleVertexBuffers_[frames.currentFrame_]->upload(packet.particleVertices.data(), packet.particleVertices.size_bytes());

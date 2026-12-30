@@ -393,6 +393,25 @@ void Renderer::appendTerrainToScene(const TerrainMeshData& terrainMesh) {
             chunkNodeId,
             TerrainChunkBounds{chunkMesh.boundsMinimum, chunkMesh.boundsMaximum}
         });
+        // Keep triangle order (including shared edges). Blocks of 8192
+        // triangles align with a 64x64 patch on the standard terrain grid.
+        constexpr std::uint32_t block = 8192 * 3;
+        auto& part = session_.document_.mesh.parts.back();
+        if (part.indexCount > block) {
+            for (std::uint32_t start = 0; start < part.indexCount; ) {
+                const auto count = std::min(block, part.indexCount - start);
+                const auto indices = std::span(terrainMesh.indices).subspan(chunkMesh.indexOffset + start, count);
+                const auto p = terrainMesh.vertices[indices.front()].position;
+                TerrainChunkBounds box{p, p};
+                for (auto index : indices) {
+                    const auto& position = terrainMesh.vertices[index].position;
+                    box.minimum = glm::min(box.minimum, position);
+                    box.maximum = glm::max(box.maximum, position);
+                }
+                part.terrainSections.push_back({{part.firstIndex + start, count}, box});
+                start += count;
+            }
+        }
         ++terrainNode.meshCount;
 
         ModelNode chunkNode;
@@ -543,7 +562,8 @@ void Renderer::appendWaterToScene(const TerrainMeshData& waterMesh) {
             indexOffset + static_cast<std::uint32_t>(chunkMesh.indexOffset),
             static_cast<std::uint32_t>(chunkMesh.indexCount),
             waterMaterialIndex,
-            chunkNodeId
+            chunkNodeId,
+            TerrainChunkBounds{chunkMesh.boundsMinimum, chunkMesh.boundsMaximum}
         });
 
         ModelNode chunkNode;

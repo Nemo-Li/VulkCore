@@ -92,9 +92,16 @@ void Renderer::updateSkeletalAnimations(float deltaSeconds, FrameStorage& storag
     if (gpu_.frames.currentFrame_ >= gpu_.uploads.vertexBuffers_.size()) return;
     const auto* selection = editor_.sceneEditMode_ ? selectedModelNode() : nullptr;
     const auto* preview = selection ? sceneModelResourceForNode(*selection) : nullptr;
+    // Editing and model inspection read deformed CPU vertices for picking and bounds.
+    const auto skin = [&](const SkeletalAnimationInstance& instance, std::span<const SkinMatrix> palette) {
+        if (editor_.sceneEditMode_ || !gpu_.canSkin(instance)) return false;
+        storage.skinning.push_back({instance.vertexStart, static_cast<std::uint32_t>(storage.skinMatrices.size())});
+        storage.skinMatrices.insert(storage.skinMatrices.end(), palette.begin(), palette.end());
+        return true;
+    };
     const auto ranges = session_.simulation_.updateAnimations(session_.document_, deltaSeconds,
         static_cast<std::uint32_t>(gpu_.uploads.vertexBuffers_.size()), playerController_,
-        preview ? std::optional{preview->rootNodeId} : std::nullopt);
+        preview ? std::optional{preview->rootNodeId} : std::nullopt, skin);
     for (const auto& [start, count] : ranges) {
         storage.patches.push_back({VertexTarget::Scene, start,
             std::span<const Vertex>(session_.document_.mesh.vertices).subspan(start, count)});
@@ -130,7 +137,12 @@ void Renderer::capturePlayerAfterimage() {
         return;
     }
 
-    // Snapshot the CPU-skinned pose while sharing the original immutable index buffer.
+    // The last evaluated sockets describe the exact pose at either sampling point.
+    auto& mesh = session_.document_.mesh;
+    for (const auto& instance : mesh.skeletalAnimationInstances) {
+        if (instance.ownerNodeId == kPlayerSceneNodeId && gpu_.canSkin(instance))
+            materializePose(mesh, instance);
+    }
     slot->vertices.assign(session_.document_.mesh.vertices.begin() + firstVertex,
         session_.document_.mesh.vertices.begin() + (static_cast<std::size_t>(lastVertex) + 1));
     slot->firstVertex = firstVertex;

@@ -21,12 +21,13 @@ bool Renderer::terrainEditorActive() const {
 
 void Renderer::updateRoadIndex() {
     const bool useRoadLayout = terrainScene_ && terrainScene_->hasRoadLayout();
+    const bool paintedTrails = useRoadLayout && terrainMeadowShading_ && gpu_.usesRoadMesh;
     const auto revision = useRoadLayout
-        ? (0x8000000000000000ull + terrainScene_->roadRevision())
+        ? ((paintedTrails ? 0xc000000000000000ull : 0x8000000000000000ull) + terrainScene_->roadRevision())
         : session_.roadPaint_.revision();
     if (roadIndexRevision_ != revision) {
         roadIndex_ = useRoadLayout
-            ? terrainScene_->buildRoadGpuIndex()
+            ? terrainScene_->buildRoadGpuIndex(paintedTrails)
             : session_.roadPaint_.buildGpuIndex();
         roadIndexRevision_ = revision;
     }

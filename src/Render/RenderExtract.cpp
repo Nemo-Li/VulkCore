@@ -1,6 +1,8 @@
 #include "vulkcore/Render/RenderExtract.hpp"
 #include "vulkcore/Renderer/Frustum.hpp"
 #include <glm/gtc/matrix_transform.hpp>
+#include <unordered_map>
+#include <utility>
 
 namespace VulkCore {
 
@@ -11,6 +13,50 @@ bool isWaterShaderConfiguration(const ShaderConfiguration& configuration) {
 
 bool isTransparentMaterial(const MaterialData& material) {
     return material.blendMode != MaterialData::BlendMode::Opaque;
+}
+
+// Unknown vertex displacement must never eliminate a draw or its snapshot.
+static std::optional<TerrainChunkBounds> drawBounds(const MeshPart& part, const MaterialData& material) {
+    const auto& stages = material.shaderConfiguration;
+    if (!part.terrainBounds || !stages.shader(ShaderStage::TessellationControl).empty() ||
+        !stages.shader(ShaderStage::TessellationEvaluation).empty() ||
+        !stages.shader(ShaderStage::Geometry).empty()) return std::nullopt;
+    const auto& vertex = stages.shader(ShaderStage::Vertex);
+    if (vertex == "shader_terrain.vert") return part.terrainBounds;
+    if (vertex != "shader_water.vert" || !isWaterShaderConfiguration(stages)) return std::nullopt;
+
+    // shader_water.vert displaces along a unit normal. The three travelling
+    // waves sum to 1 and the clamped turbulence adds at most another 0.2.
+    const auto& water = material.waterShaderSettings;
+    const float height = material.customParameters ? material.shaderParameters1.z : water.waveHeight;
+    const float strength = material.customParameters ? material.shaderParameters0.w : water.flowStrength;
+    const float pad = 1.201f * std::max(height, 0.f) * std::max(strength, 0.f);
+    if (!std::isfinite(pad)) return std::nullopt;
+    return TerrainChunkBounds{part.terrainBounds->minimum - pad, part.terrainBounds->maximum + pad};
+}
+
+void RenderWorldView::bindSceneMesh(const MeshData& mesh) {
+    parts = mesh.parts;
+    materials = mesh.materials;
+    // Most scenes have few overrides. Only index the affected subtrees.
+    // Rebuild on extraction so edits and scene replacement need no invalidation.
+    std::unordered_map<std::uint32_t, std::uint32_t> overrides;
+    const auto visit = [&](const auto& self, const ModelNode& node, std::int32_t inherited) -> void {
+        if (node.materialOverride >= 0) inherited = node.materialOverride;
+        if (inherited >= 0 && static_cast<std::size_t>(inherited) < materials.size())
+            overrides.try_emplace(node.nodeId, static_cast<std::uint32_t>(inherited));
+        for (const auto& child : node.children) self(self, child, inherited);
+    };
+    visit(visit, mesh.hierarchy, -1);
+    for (const auto& root : mesh.additionalNodes) visit(visit, root, -1);
+    if (overrides.empty()) {
+        material = [](const MeshPart& part) { return part.materialIndex; };
+    } else {
+        material = [table = std::move(overrides)](const MeshPart& part) {
+            const auto it = table.find(part.nodeId);
+            return it == table.end() ? part.materialIndex : it->second;
+        };
+    }
 }
 
 static PreviewPacket extractPreview(const PreviewView& preview, FrameStorage& storage) {
@@ -39,6 +85,8 @@ static PreviewPacket extractPreview(const PreviewView& preview, FrameStorage& st
 RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& storage, RenderPacket packet) {
     packet.materials = world.materials;
     packet.patches = storage.patches;
+    packet.skinning = storage.skinning;
+    packet.skinMatrices = storage.skinMatrices;
     if (world.preview) packet.preview = extractPreview(*world.preview, storage);
     // Fade billboards from 45° to 60° below the horizon and skip their draw past the cutoff.
     // Both meadow styles use triangular blades at all viewing angles.
@@ -63,36 +111,45 @@ RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& 
         if (material.transitionOpacity && packet.transitionEnabled &&
             (packet.transitionProgress < material.transitionVisibleFrom ||
              packet.transitionProgress > material.transitionVisibleUntil)) continue;
-        const DrawItem item{part.indexRange(0), index, part.nodeId, world.transform(part.nodeId),
-            grassLod, part.terrainBounds};
+        DrawItem item{part.indexRange(0), index, part.nodeId, world.transform(part.nodeId),
+            grassLod, drawBounds(part, material)};
+        if (item.bounds && !part.terrainSections.empty() &&
+            material.shaderConfiguration.shader(ShaderStage::Vertex) == "shader_terrain.vert" &&
+            material.shaderConfiguration.shader(ShaderStage::Fragment) == "shader_terrain.frag") {
+            item.terrainSections = part.terrainSections;
+        }
         // The light sees off-camera geometry that can still occlude visible surfaces.
         // Skip dense vegetation and decorative ground cards in the shadow cascades.
         if (world.shadows && part.nodeId != world.sunNode && part.nodeId != world.roadNode &&
             (!grassLod || *grassLod == GrassLod::FlowerCard || *grassLod == GrassLod::YellowFlowerCard)) {
             storage.casters.push_back(item);
         }
-        if (const auto& bounds = part.terrainBounds) {
-            ++packet.terrainCandidates;
-            // The terrain shader applies the same transform as the CPU test.
-            // Other geometry stages may displace vertices beyond these bounds.
-            const auto& shaders = material.shaderConfiguration;
-            if (world.cullTerrain && packet.clipFromScene &&
-                shaders.shader(ShaderStage::Vertex) == "shader_terrain.vert" &&
-                shaders.shader(ShaderStage::TessellationControl).empty() &&
-                shaders.shader(ShaderStage::TessellationEvaluation).empty() &&
-                shaders.shader(ShaderStage::Geometry).empty() &&
-                isOutsideVulkanFrustum(
-                    *packet.clipFromScene * item.transform,
-                    bounds->minimum,
-                    bounds->maximum
-                )) {
-                ++packet.terrainCulled;
-                continue;
-            }
+        const bool terrain = part.terrainBounds &&
+            (part.nodeId < kWaterChunkNodeBase || part.nodeId >= kGrassSceneNodeId);
+        if (terrain) ++packet.terrainCandidates;
+        if (world.cullTerrain && packet.clipFromScene && item.bounds &&
+            isOutsideVulkanFrustum(*packet.clipFromScene * item.transform,
+                                   item.bounds->minimum, item.bounds->maximum)) {
+            if (terrain) ++packet.terrainCulled;
+            continue;
         }
         const bool readsOpaque = material.samplesOpaqueScene || waterShader;
-        packet.needsOpaqueSnapshot |= readsOpaque;
         auto& queue = readsOpaque || isTransparentMaterial(material) ? storage.transparent : storage.opaque;
+        if (!item.terrainSections.empty() && world.cullTerrain && packet.clipFromScene) {
+            // Reuse one visibility result for both the snapshot and HDR draws.
+            const auto clip = *packet.clipFromScene * item.transform;
+            const auto sections = item.terrainSections;
+            item.terrainSections = {};
+            visibleTerrainRanges(sections, [&](const TerrainChunkBounds& box) {
+                return isOutsideVulkanFrustum(clip, box.minimum, box.maximum);
+            }, [&](MeshIndexRange range) {
+                item.indices = range;
+                queue.push_back(item);
+                packet.needsOpaqueSnapshot |= readsOpaque;
+            });
+            continue;
+        }
+        packet.needsOpaqueSnapshot |= readsOpaque;
         queue.push_back(item);
         if (grassLod && item.transform == glm::mat4(1.0f)) {
             const auto slot = static_cast<std::size_t>(*grassLod);

@@ -147,6 +147,23 @@ add_custom_command(
 )
 list(APPEND VULKCORE_SHADER_BINARIES "${LEGACY_TERRAIN_BINARY}")
 
+# Render the common opaque prefix to HDR and the water snapshot in one draw.
+foreach(VARIANT IN ITEMS shader_base shader_terrain legacy/shader_terrain)
+    get_filename_component(NAME "${VARIANT}" NAME)
+    set(SOURCE "${VULKCORE_SHADER_SOURCE_DIR}/${NAME}.frag")
+    set(BINARY "${VULKCORE_SHADER_BINARY_DIR}/snapshot/${VARIANT}.frag.spv")
+    set(DEFINES -DVULKCORE_SNAPSHOT=1)
+    if(VARIANT MATCHES "^legacy/")
+        list(APPEND DEFINES -DVULKCORE_LEGACY_ROAD_BRUSH=1)
+    endif()
+    add_custom_command(OUTPUT "${BINARY}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${VULKCORE_SHADER_BINARY_DIR}/snapshot/legacy"
+        COMMAND "${VULKCORE_GLSLC_EXECUTABLE}" -O ${DEFINES} "${SOURCE}" -o "${BINARY}"
+        DEPENDS "${SOURCE}" ${VULKCORE_SHADER_INCLUDES}
+        VERBATIM)
+    list(APPEND VULKCORE_SHADER_BINARIES "${BINARY}")
+endforeach()
+
 # Compile depth-only forms of materials whose coverage is procedural. They reuse the
 # visible shader's discard and alpha rules without accessing the receiving shadow map.
 foreach(SHADOW_MATERIAL IN ITEMS grass grid particle surface_wipe tornado uv_ribbon)
@@ -410,6 +427,7 @@ add_library(vulkcore_render_vk OBJECT
     src/Renderer/Vulkan/Pipelines.cpp
     src/Renderer/Vulkan/MaterialBindings.cpp
     src/Renderer/Vulkan/MeshUploader.cpp
+    src/Renderer/Vulkan/Skinning.cpp
     src/Renderer/Vulkan/FrameScheduler.cpp
     src/Renderer/Vulkan/VulkanRenderer.cpp
     src/Renderer/Vulkan/Readback.cpp

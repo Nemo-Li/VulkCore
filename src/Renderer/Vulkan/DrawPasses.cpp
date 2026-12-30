@@ -2,6 +2,7 @@
 #include "ShaderInterface.hpp"
 #include "../HdrComposition.hpp"
 #include "vulkcore/Render/RenderExtract.hpp"
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 #include "vulkcore/Renderer/Frustum.hpp"
@@ -211,6 +212,7 @@ void VulkanRenderer::recordCommandBuffer(
     const auto& clipFromScene = packet.clipFromScene;
     VkCommandBufferBeginInfo beginInfo{};
     beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
         throw std::runtime_error("failed to begin recording command buffer!");
     }
@@ -237,7 +239,9 @@ void VulkanRenderer::recordCommandBuffer(
 
     const VkRect2D scissor{{0, 0}, extent};
 
-    const auto& vertices = uploads.residentVertices && !uploads.verticesPatched
+    recordVertexUpdates(commandBuffer);
+    recordSkinning(commandBuffer, packet);
+    const auto& vertices = uploads.residentVertices
         ? uploads.residentVertices : uploads.vertexBuffers_[frames.currentFrame_];
     // Both the clearing and tiled forests keep their prototype and instance
     // records in the scene buffer. The grass pass only rebinds slot zero.
@@ -317,12 +321,16 @@ void VulkanRenderer::recordCommandBuffer(
         boundSet = VK_NULL_HANDLE;
     };
 
-    const auto outsideShadow = [&](const DrawItem& item, int cascade) {
-        const auto& box = *item.bounds;
-        return targets.shadowReceivers[cascade].outside(item.transform, box.minimum, box.maximum) ||
-               isOutsideVulkanFrustum(targets.sunShadowClipFromWorld_[cascade] * item.transform,
-                                      box.minimum, box.maximum);
+    // The material table is immutable for one packet. Resolve each pipeline
+    // variant at most once, without retaining handles across reloads or resize.
+    struct MaterialPipelines {
+        std::optional<VkPipeline> shadow, shared;
+        std::optional<VkPipeline> blades[2][2];
+        std::optional<VkPipeline> color[2][2]; // SDR/HDR, first face/second face
     };
+    std::vector<MaterialPipelines> pipelines(materialCount);
+    std::optional<MaterialPushConstants> lastConstants;
+    bool drawingShared = false;
     bool usingDetailBuffer = false;
     const auto drawPart = [&](const DrawItem& item, bool hdr, int cascade = -1) {
         const bool shadow = cascade >= 0;
@@ -330,11 +338,12 @@ void VulkanRenderer::recordCommandBuffer(
         const MaterialData& material = packet.materials[materialIndex];
         const auto& shaders = material.shaderConfiguration;
         const auto& nodeTransform = item.transform;
-        if (shadow && item.tree && outsideShadow(item, cascade)) return;
-        if (shadow && !item.tree && item.bounds && shaders.shader(ShaderStage::Vertex) == "shader_terrain.vert" &&
-            shaders.shader(ShaderStage::TessellationControl).empty() &&
-            shaders.shader(ShaderStage::TessellationEvaluation).empty() &&
-            shaders.shader(ShaderStage::Geometry).empty() && outsideShadow(item, cascade)) return;
+        if (shadow && item.bounds) {
+            const auto& box = *item.bounds;
+            if (targets.shadowReceivers[cascade].outside(nodeTransform, box.minimum, box.maximum) ||
+                isOutsideVulkanFrustum(targets.sunShadowClipFromWorld_[cascade] * nodeTransform,
+                                       box.minimum, box.maximum)) return;
+        }
         const VkDescriptorSet set = descriptorSets_[frames.currentFrame_ * materialCount + materialIndex];
         if (set != boundSet) {
             vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -424,17 +433,28 @@ void VulkanRenderer::recordCommandBuffer(
                 materialPushConstants.waterFlow.x = material.alphaCutoff;
             }
         }
-        vkCmdPushConstants(
-            commandBuffer,
-            pipelineLayout_,
-            kMaterialPushConstantStageFlags,
-            0,
-            sizeof(MaterialPushConstants),
-            &materialPushConstants
-        );
-        const auto drawFaces = [&](VkCullModeFlags cullMode) {
-            const VkPipeline pipeline = shadow ? sunShadowPipelineForMaterial(material)
-                : graphicsPipelineForMaterial(material, hdr, cullMode);
+        // Adjacent terrain tiles and streamed batches often share all 128
+        // bytes. A descriptor change alone does not invalidate push constants.
+        if (!lastConstants || std::memcmp(&*lastConstants, &materialPushConstants, sizeof(materialPushConstants))) {
+            vkCmdPushConstants(commandBuffer, pipelineLayout_, kMaterialPushConstantStageFlags,
+                               0, sizeof(materialPushConstants), &materialPushConstants);
+            lastConstants = materialPushConstants;
+        }
+        const auto drawFaces = [&](VkCullModeFlags cullMode, bool secondFace = false) {
+            auto& entry = pipelines[materialIndex];
+            // A single grass material can also be used for flowers or woods.
+            // Keep their generic pipelines separate from the two blade LODs.
+            const bool blades = !shadow && packet.camera.paintedTerrain() &&
+                (item.grassLod == GrassLod::NearMesh || item.grassLod == GrassLod::CrossCard) &&
+                shaders.shader(ShaderStage::Vertex) == kGrassVertexShader && fragment == "shader_grass.frag" &&
+                shaders.shader(ShaderStage::Geometry).empty() &&
+                shaders.shader(ShaderStage::TessellationControl).empty() &&
+                shaders.shader(ShaderStage::TessellationEvaluation).empty();
+            auto& color = blades ? entry.blades : entry.color;
+            auto& cached = drawingShared ? entry.shared : (shadow ? entry.shadow : color[hdr][secondFace]);
+            if (!cached) cached = shadow ? sunShadowPipelineForMaterial(material)
+                                         : graphicsPipelineForMaterial(material, hdr, cullMode, blades);
+            const VkPipeline pipeline = *cached;
             if (pipeline == VK_NULL_HANDLE) return;
             if (pipeline != boundPipeline) {
                 vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
@@ -519,7 +539,7 @@ void VulkanRenderer::recordCommandBuffer(
             drawFaces(VK_CULL_MODE_NONE);
         } else if (material.doubleSided && material.drawBackFacesFirst && isTransparentMaterial(material)) {
             drawFaces(VK_CULL_MODE_FRONT_BIT);
-            drawFaces(VK_CULL_MODE_BACK_BIT);
+            drawFaces(VK_CULL_MODE_BACK_BIT, true);
         } else {
             drawFaces(material.doubleSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
         }
@@ -551,11 +571,13 @@ void VulkanRenderer::recordCommandBuffer(
         boundSet = VK_NULL_HANDLE;
     };
 
+    std::size_t sharedCount = 0;
     const auto drawOpaque = [&](bool hdr, bool snapshotOnly = false) {
         if (skyBeforeOpaque) drawSky(hdr);
         boundPipeline = VK_NULL_HANDLE;
         boundSet = VK_NULL_HANDLE;
-        for (const auto& item : opaque) {
+        lastConstants.reset();
+        for (const auto& item : opaque.subspan(sharedCount)) {
             if (!snapshotOnly || !item.grassLod) drawPart(item, hdr);
         }
         // Fill the remaining clear-depth pixels before capturing the scene for water.
@@ -614,7 +636,25 @@ void VulkanRenderer::recordCommandBuffer(
         boundPipeline = VK_NULL_HANDLE;
         boundSet = VK_NULL_HANDLE;
         vkCmdBindVertexBuffers(commandBuffer, 0, 1, buffers, offsets);
-        for (const auto& item : casters) drawPart(item, false, static_cast<int>(i));
+        lastConstants.reset();
+        for (const auto& item : casters) {
+            if (item.terrainSections.empty()) {
+                drawPart(item, false, static_cast<int>(i));
+                continue;
+            }
+            const auto clip = targets.sunShadowClipFromWorld_[i] * item.transform;
+            const auto outside = [&](const TerrainChunkBounds& box) {
+                return targets.shadowReceivers[i].outside(item.transform, box.minimum, box.maximum) ||
+                       isOutsideVulkanFrustum(clip, box.minimum, box.maximum);
+            };
+            if (outside(*item.bounds)) continue;
+            auto part = item;
+            part.bounds.reset();
+            visibleTerrainRanges(item.terrainSections, outside, [&](MeshIndexRange range) {
+                part.indices = range;
+                drawPart(part, false, static_cast<int>(i));
+            });
+        }
         drawParticles(false, true);
     });
     uniformOffset = 0;
@@ -632,10 +672,34 @@ void VulkanRenderer::recordCommandBuffer(
         : (isTornadoPreview ? glm::vec3(0.0015f, 0.0025f, 0.0100f)
                             : glm::vec3(0.015f, 0.02f, 0.03f));
 
+    // Share only the identical leading draws. Never move a draw across
+    // grass, the sky, an unsupported shader or a depth-write exception.
+    if (hdr && needsOpaqueSnapshot && !skyBeforeOpaque && sharedSnapshotEnabled_ &&
+        targets.hdrComposition_->sharedPass()) {
+        for (const auto& item : opaque) {
+            if (item.grassLod) break;
+            auto& entry = pipelines[item.materialIndex].shared;
+            if (!entry) entry = sharedSnapshotPipeline(packet.materials[item.materialIndex], packet.camera.paintedTerrain());
+            if (!*entry) break;
+            ++sharedCount;
+        }
+        if (sharedCount) {
+            targets.hdrComposition_->beginShared(commandBuffer, frames.currentFrame_, background);
+            bindSceneViewport();
+            boundPipeline = VK_NULL_HANDLE;
+            boundSet = VK_NULL_HANDLE;
+            lastConstants.reset();
+            drawingShared = true;
+            for (const auto& item : opaque.first(sharedCount)) drawPart(item, true);
+            drawingShared = false;
+            vkCmdEndRenderPass(commandBuffer);
+            targets.hdrComposition_->splitDepth(commandBuffer, frames.currentFrame_, sceneTarget);
+        }
+    }
     if (plan.offscreenOpaque) {
         VkRenderPassBeginInfo sceneRenderPassInfo{};
         sceneRenderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-        sceneRenderPassInfo.renderPass = targets.sceneRenderPass_;
+        sceneRenderPassInfo.renderPass = sharedCount ? targets.sceneLoadPass_ : targets.sceneRenderPass_;
         sceneRenderPassInfo.framebuffer = sceneTarget.framebuffer;
         sceneRenderPassInfo.renderArea.offset = {0, 0};
         sceneRenderPassInfo.renderArea.extent = extent;
@@ -674,7 +738,7 @@ void VulkanRenderer::recordCommandBuffer(
                 VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                 0, 0, nullptr, 0, nullptr, uint32_t(barriers.size()), barriers.data());
         }
-        targets.hdrComposition_->beginGeometry(commandBuffer, frames.currentFrame_, hdrSettings.clearColor);
+        targets.hdrComposition_->beginGeometry(commandBuffer, frames.currentFrame_, hdrSettings.clearColor, sharedCount != 0);
         bindSceneViewport();
         drawOpaque(true);
         for (const DrawItem& item : transparent) drawPart(item, true);
@@ -744,6 +808,7 @@ void VulkanRenderer::recordCommandBuffer(
 
         boundPipeline = VK_NULL_HANDLE;
         boundSet = VK_NULL_HANDLE;
+        lastConstants.reset();
         for (const DrawItem& item : transparent) drawPart(item, false);
         drawPlayerAfterimages(false);
         drawParticles(false);

@@ -424,6 +424,32 @@ void checkGameTrails() {
     terrain->setRoadLayout(loadTerrainRoadLayout(assets / "road_layouts/game.yml"));
     require(terrain->hasRoadLayout() && !terrain->hasRoadMesh() && terrain->buildRoadGpuIndex().at(0) > 0,
         "painted trails need a GPU distance index without a raised mesh");
+    // Match the GPU header, grid and seven-word segment records. Every
+    // segment must remain queryable up to the outer painted blend radius.
+    const auto index = terrain->buildRoadGpuIndex(true);
+    const auto value = [&](std::size_t i) { return std::bit_cast<float>(index.at(i)); };
+    const glm::vec2 origin(value(2), value(3));
+    const float cellSize = value(4);
+    require(cellSize > 0 && cellSize < std::bit_cast<float>(terrain->buildRoadGpuIndex().at(4)),
+        "painted trails must use a finer candidate grid");
+    const auto firstSegment = 5 + 2 * index[0] * index[1];
+    require(firstSegment < index.at(5), "expected painted trail segments");
+    for (auto offset = firstSegment; offset < index[5]; offset += 7) {
+        const glm::vec2 a(value(offset), value(offset + 1)), b(value(offset + 2), value(offset + 3));
+        const float reach = value(offset + 4) * 1.28f + 1.35f;
+        for (const auto point : {a, (a + b) * 0.5f, b}) {
+            for (const auto delta : {glm::vec2(reach, 0), glm::vec2(-reach, 0),
+                    glm::vec2(0, reach), glm::vec2(0, -reach)}) {
+                const glm::vec2 cell = glm::floor((point + delta - origin) / cellSize);
+                require(cell.x >= 0 && cell.y >= 0 && cell.x < index[0] && cell.y < index[1],
+                    "trail blend outside grid");
+                const auto header = 5 + 2 * (std::size_t(cell.y) * index[0] + std::size_t(cell.x));
+                const auto begin = index.begin() + index.at(header);
+                const auto end = begin + index.at(header + 1);
+                require(std::find(begin, end, offset) != end, "missing painted trail segment at blend edge");
+            }
+        }
+    }
     require(terrain->roadContains({-180, 420}), "the game spawn must be on the meadow trail");
     std::map<std::pair<float, float>, int> junctions;
     for (const auto& path : terrain->roadPaths()) {

@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
     $frames = (Resolve-Path $FrameDirectory).Path
-    if (!(Select-String -Quiet -Path "$frames/game.log" -Pattern '^Frame patches=[1-9]')) {
+    if (!(Select-String -Quiet -Path "$frames/game.log" -Pattern '^Frame patches=([1-9]|0 skinned=[1-9])')) {
         throw 'The game frame must include a dynamic vertex update'
     }
     $out = (New-Item -ItemType Directory -Path $OutputDirectory).FullName

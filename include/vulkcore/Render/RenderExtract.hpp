@@ -27,6 +27,8 @@ struct PreviewView {
 };
 
 struct RenderWorldView {
+    // Resolve inherited assignments once for this frame's mesh.
+    void bindSceneMesh(const MeshData& mesh);
     std::span<const MeshPart> parts;
     std::span<const MaterialData> materials;
     std::size_t materialSlots = SIZE_MAX;
@@ -46,6 +48,23 @@ struct RenderWorldView {
 
 bool isWaterShaderConfiguration(const ShaderConfiguration& configuration);
 bool isTransparentMaterial(const MaterialData& material);
+
+// Coalesce consecutive surviving ranges without changing primitive order.
+// Camera and light passes use different rejection tests on the same blocks.
+template<class Outside, class Emit>
+void visibleTerrainRanges(std::span<const MeshPart::Section> sections, Outside outside, Emit emit) {
+    MeshIndexRange run{};
+    for (const auto& section : sections) {
+        if (outside(section.bounds)) continue;
+        if (run.indexCount && run.firstIndex + run.indexCount == section.indices.firstIndex) {
+            run.indexCount += section.indices.indexCount;
+        } else {
+            if (run.indexCount) emit(run);
+            run = section.indices;
+        }
+    }
+    if (run.indexCount) emit(run);
+}
 
 class RenderExtract {
 public:

@@ -118,14 +118,19 @@ ShaderConfiguration VulkanRenderer::replaceShader(ShaderStage stage, const std::
     if (oldModule) vkDestroyShaderModule(device, oldModule, nullptr);
     if (oldCasterModule) vkDestroyShaderModule(device, oldCasterModule, nullptr);
     if (materialIndex) {
-        // Rebuild cached depth pipelines with the updated deformation and coverage shaders.
+        // Snapshot variants are compiled alongside the originals by CMake.
+        // A live edit only supplies the ordinary program, so use it for both passes.
+        if (stage != ShaderStage::Fragment || name == kDefaultFragmentShader || name == "shader_terrain.frag")
+            sharedSnapshotEnabled_ = false;
+        // Rebuild all shader-dependent variants from the new programs.
         std::erase_if(nodeGraphicsPipelines_, [device](const auto& entry) {
-            if (entry.first.find(";sunCaster;") == std::string::npos) return false;
+            if (entry.first.find(";sunCaster;") == std::string::npos &&
+                !entry.first.ends_with(";paintedBlades")) return false;
             vkDestroyPipeline(device, entry.second, nullptr);
             return true;
         });
         std::erase_if(failedNodeGraphicsPipelineKeys_, [](const std::string& key) {
-            return key.find(";sunCaster;") != std::string::npos;
+            return key.find(";sunCaster;") != std::string::npos || key.ends_with(";paintedBlades");
         });
     }
     return selectedConfiguration;

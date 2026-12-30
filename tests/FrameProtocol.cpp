@@ -51,6 +51,87 @@ void backendProtocol() {
     check(queue.completed() == 3, "serial regression");
 }
 
+void inheritedMaterials() {
+    MeshData mesh;
+    mesh.materials.resize(4);
+    mesh.parts = {{0, 3, 0, 3}, {3, 3, 1, 3}, {6, 3, 1, 4}, {9, 3, 0, 5}, {12, 3, 1, 6}};
+    mesh.hierarchy.nodeId = 1;
+    mesh.hierarchy.materialOverride = 2;
+    auto& child = mesh.hierarchy.children.emplace_back();
+    child.nodeId = 2;
+    child.materialOverride = 3;
+    child.children.emplace_back().nodeId = 3;
+    auto& invalid = child.children.emplace_back();
+    invalid.nodeId = 4;
+    invalid.materialOverride = 99;
+    auto& root = mesh.additionalNodes.emplace_back();
+    root.nodeId = 5;
+    root.children.emplace_back().nodeId = 6;
+    RenderWorldView world;
+    world.bindSceneMesh(mesh);
+    check(world.material(mesh.parts[0]) == 3 && world.material(mesh.parts[1]) == 3, "closest override wins");
+    check(world.material(mesh.parts[2]) == 1 && world.material(mesh.parts[3]) == 0, "invalid and independent roots");
+    child.materialOverride = -1;
+    root.materialOverride = 3;
+    world.bindSceneMesh(mesh);
+    check(world.material(mesh.parts[1]) == 2 && world.material(mesh.parts[4]) == 3, "live parent edits");
+    root.materialOverride = mesh.hierarchy.materialOverride = -1;
+    world.bindSceneMesh(mesh);
+    check(world.material(mesh.parts[0]) == 0 && world.material(mesh.parts[1]) == 1, "cleared overrides");
+}
+
+void visibility() {
+    MeshPart tile{0, 12, 0, kWaterChunkNodeBase};
+    const TerrainChunkBounds off{{1.1f, 0, 0.2f}, {1.2f, 0.4f, 0.8f}};
+    const TerrainChunkBounds on{{0, 0, 0.2f}, {0.4f, 0.4f, 0.8f}};
+    tile.terrainBounds = off;
+    MaterialData material;
+    auto& shader = material.shaderConfiguration;
+    shader.shader(ShaderStage::Vertex) = "shader_water.vert";
+    shader.shader(ShaderStage::Fragment) = "shader_water.frag";
+    material.waterShaderSettings.waveHeight = 0;
+    RenderWorldView world;
+    world.parts = {&tile, 1};
+    world.materials = {&material, 1};
+    world.shadows = true;
+    FrameStorage storage;
+    const auto extract = [&](bool effect = false) {
+        storage.clear();
+        RenderPacket packet;
+        packet.needsOpaqueSnapshot = effect;
+        packet.clipFromScene = glm::mat4(1);
+        return RenderExtract::extract(world, storage, packet);
+    };
+    auto packet = extract();
+    check(!packet.needsOpaqueSnapshot && packet.transparent.empty() && packet.terrainCandidates == 0 &&
+          packet.casters.size() == 1 && packet.casters[0].bounds, "offscreen water still casts");
+    check(extract(true).needsOpaqueSnapshot, "effect snapshot was lost");
+    material.waterShaderSettings.waveHeight = 0.1f;
+    material.waterShaderSettings.flowStrength = 1;
+    check(extract().needsOpaqueSnapshot, "wave can enter the frustum");
+    material.customParameters = true;
+    material.shaderParameters0.w = 0;
+    check(!extract().needsOpaqueSnapshot, "custom water amplitude");
+    shader.shader(ShaderStage::Geometry) = "custom.geom";
+    packet = extract();
+    check(packet.needsOpaqueSnapshot && !packet.casters[0].bounds, "unknown displacement must fail open");
+
+    material = MaterialData{};
+    shader.shader(ShaderStage::Vertex) = "shader_terrain.vert";
+    shader.shader(ShaderStage::Fragment) = "shader_terrain.frag";
+    tile.nodeId = 1;
+    tile.terrainBounds = TerrainChunkBounds{on.minimum, off.maximum};
+    tile.terrainSections = {{{0, 3}, on}, {{3, 3}, on}, {{6, 3}, off}, {{9, 3}, on}};
+    packet = extract();
+    check(packet.opaque.size() == 2 && packet.opaque[0].indices.indexCount == 6 &&
+          packet.opaque[1].indices.firstIndex == 9 && packet.opaque[1].indices.indexCount == 3 &&
+          packet.casters.size() == 1 && packet.casters[0].terrainSections.size() == 4,
+          "terrain section merging must keep independent shadow input");
+    world.cullTerrain = false;
+    packet = extract();
+    check(packet.opaque.size() == 1 && packet.opaque[0].indices.indexCount == 12, "culling disabled");
+}
+
 void extraction() {
     MeshData mesh;
     mesh.materials.resize(4);
@@ -81,6 +162,8 @@ void extraction() {
     mesh.vertices.resize(3);
     storage.patches.push_back({VertexTarget::Scene, 1, {mesh.vertices.data() + 1, 2}});
     storage.patches.push_back({VertexTarget::Preview, 0, mesh.vertices});
+    storage.skinning.push_back({0, 0});
+    storage.skinMatrices.push_back({glm::mat4(1), glm::mat4(1)});
     GrassDrawRange grass{};
     ParticleVertex vertex{};
     ParticleDrawRange batch{7, 0, 1};
@@ -98,6 +181,8 @@ void extraction() {
         packet.preview->camera.projection[1][1] < 0, "preview order/projection");
     check(packet.patches.size() == 2 && packet.patches[0].vertices.data() == &mesh.vertices[1] &&
         packet.patches[1].target == VertexTarget::Preview, "borrowed patches");
+    check(packet.skinning.size() == 1 && packet.skinMatrices.size() == 1 &&
+        packet.skinMatrices.data() == storage.skinMatrices.data(), "borrowed skin palette");
     check(packet.particles.front().nodeId == 7 && packet.particleVertices.data() == &vertex, "particle batch");
     tree.meadowCrown = glm::vec2(5.3f, 3.5f);
     tree.parts.front().instances = {25, 900};
@@ -138,7 +223,8 @@ void extraction() {
     check(!invalid.opaque.back().streamed && !invalid.casters.back().streamed, "invalid field instance range");
     storage.clear();
     const auto empty = RenderExtract::extract({}, storage);
-    check(empty.opaque.empty() && empty.patches.empty() && !empty.preview && empty.particles.empty(), "frame lifetime");
+    check(empty.opaque.empty() && empty.patches.empty() && empty.skinning.empty() && empty.skinMatrices.empty() &&
+        !empty.preview && empty.particles.empty(), "frame lifetime");
 }
 
 struct Harness {
@@ -204,6 +290,8 @@ void scheduling() {
 
 int main() {
     backendProtocol();
+    inheritedMaterials();
+    visibility();
     extraction();
     scheduling();
 }

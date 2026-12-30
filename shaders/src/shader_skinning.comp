@@ -1,0 +1,65 @@
+#version 450
+
+layout(local_size_x = 128) in;
+
+struct Source {
+    vec4 position;
+    vec4 normal;
+    uvec4 joints;
+    vec4 weights;
+};
+struct Bone {
+    mat4 position;
+    mat4 normal;
+};
+layout(std430, binding = 0) readonly buffer Sources { Source sources[]; };
+layout(std430, binding = 1) readonly buffer Palette { Bone bones[]; };
+// Vertex contains tightly packed vec3 fields. Only the first six floats change.
+layout(std430, binding = 2) writeonly buffer Scene { float vertices[]; };
+layout(push_constant) uniform Job {
+    uint firstSource;
+    uint firstMatrix;
+    uint firstFloat;
+    uint vertexCount;
+} job;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= job.vertexCount) return;
+    Source src = sources[job.firstSource + i];
+    precise vec3 position = vec3(0.0);
+    precise vec3 normal = vec3(0.0);
+    precise float total = 0.0;
+    for (int j = 0; j < 4; ++j) {
+        float weight = src.weights[j];
+        if (weight <= 0.0) continue;
+        Bone bone = bones[job.firstMatrix + src.joints[j]];
+        // Match GLM's grouping to avoid changing positions at triangle edges.
+        vec3 p = src.position.xyz;
+        vec3 n = src.normal.xyz;
+        precise vec3 point = (bone.position[0].xyz * p.x + bone.position[1].xyz * p.y)
+                           + (bone.position[2].xyz * p.z + bone.position[3].xyz);
+        precise vec3 direction = bone.normal[0].xyz * n.x + bone.normal[1].xyz * n.y
+                               + bone.normal[2].xyz * n.z;
+        position += point * weight;
+        normal += direction * weight;
+        total += weight;
+    }
+    if (total > 0.0) {
+        precise float scale = 1.0 / total;
+        position *= scale;
+        normal *= scale;
+        precise float lengthSquared = normal.x * normal.x + normal.y * normal.y + normal.z * normal.z;
+        normal *= 1.0 / sqrt(lengthSquared);
+    } else {
+        position = src.position.xyz;
+        normal = src.normal.xyz;
+    }
+    uint outputIndex = job.firstFloat + 24u * i;
+    vertices[outputIndex] = position.x;
+    vertices[outputIndex + 1] = position.y;
+    vertices[outputIndex + 2] = position.z;
+    vertices[outputIndex + 3] = normal.x;
+    vertices[outputIndex + 4] = normal.y;
+    vertices[outputIndex + 5] = normal.z;
+}

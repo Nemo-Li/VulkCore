@@ -18,6 +18,112 @@ void check(bool ok, const char* what) {
     if (!ok) throw std::runtime_error(what);
 }
 
+void exerciseSkinning(VulkanRenderer& gpu) {
+    if (!gpu.frames.context_->graphicsQueueSupportsCompute()) return;
+    MeshData mesh;
+    mesh.vertices.assign(kRectangleVertices.begin(), kRectangleVertices.end());
+    mesh.bindPoseVertices = mesh.skinSourceVertices = mesh.vertices;
+    mesh.skeletonBones.resize(6);
+    auto& actor = mesh.skeletalAnimationInstances.emplace_back();
+    actor.vertexStart = 1;
+    actor.vertexCount = 3;
+    actor.boneStart = 2;
+    actor.boneCount = 4;
+    actor.animationCount = 1;
+    auto& rigid = mesh.skinSourceVertices[1];
+    rigid.boneIndices.x = 2;
+    rigid.boneWeights.x = 1;
+    rigid.normal = {1, 1, 0};
+    auto& blended = mesh.skinSourceVertices[2];
+    blended.boneIndices = {2, 3, 4, 5};
+    blended.boneWeights = {0.1f, 0.1f, 0.1f, 0.2f};
+    mesh.skinSourceVertices[3].position.x = 100;
+    mesh.skinSourceVertices[3].boneWeights.x = 1; // Bone 0 belongs to another instance.
+
+    // Substitute a readable destination to verify actual shader output, including
+    // untouched attributes and vertices outside the actor's range.
+    auto& output = gpu.uploads.candidate.residentVertices;
+    gpu.uploads.candidate.vertices.resize(kMaxFramesInFlight);
+    output = std::make_unique<Buffer>(*gpu.frames.context_, sizeof(kRectangleVertices),
+        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    output->upload(mesh.vertices.data(), output->size());
+    gpu.prepareSkinning(mesh);
+    gpu.commitMesh(kRectangleIndices);
+    check(gpu.canSkin(actor), "Missing skinning pipeline");
+    std::array<SkinMatrix, 4> palette;
+    for (unsigned i = 0; i < palette.size(); ++i) {
+        palette[i] = {glm::mat4(1), glm::mat4(1)};
+        palette[i].position[3].x = float(i + 1);
+    }
+    palette[0].normal[0].x = 0.5f;
+    const SkinningJob job{1, 0};
+    RenderPacket packet;
+    packet.skinning = {&job, 1};
+    packet.skinMatrices = palette;
+    const auto cmd = gpu.frames.context_->beginSingleTimeCommands();
+    gpu.recordSkinning(cmd, packet);
+    VkMemoryBarrier readback{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    readback.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    readback.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+        0, 1, &readback, 0, nullptr, 0, nullptr);
+    gpu.frames.context_->endSingleTimeCommands(cmd);
+    std::array<Vertex, 4> result{};
+    gpu.uploads.residentVertices->download(result.data(), sizeof(result));
+    check(result[0].position == mesh.vertices[0].position && result[3].position == mesh.vertices[3].position &&
+        result[2].texCoord == blended.texCoord && result[1].position.x == rigid.position.x + 1 &&
+        glm::length(result[1].normal - glm::normalize(glm::vec3(0.5f, 1, 0))) < 1e-5f &&
+        std::abs(result[2].position.x - blended.position.x - 2.8f) < 1e-5f, "GPU skinning output");
+}
+
+void exerciseVertexUploads(GLFWwindow* window) {
+    VulkanRenderer gpu;
+    gpu.initialize(window);
+    exerciseSkinning(gpu);
+    const auto mesh = [&](bool local) {
+        for (unsigned i = 0; i < kMaxFramesInFlight; ++i)
+            gpu.uploadVertexSlot(i, kRectangleVertices, local);
+        gpu.commitMesh(kRectangleIndices);
+        check(bool(gpu.uploads.residentVertices) == local, "Unexpected vertex memory path");
+    };
+    mesh(true);
+    check(!gpu.uploads.vertexBuffers_.front(), "Static mesh retained full staging");
+
+    // Write vertex 3 before 0 and 1, leave 2 untouched and overwrite 0.
+    const std::span vertices{kRectangleVertices};
+    const std::array patches{
+        VertexPatch{VertexTarget::Scene, 3, vertices.first(1)},
+        VertexPatch{VertexTarget::Scene, 0, vertices.first(1)},
+        VertexPatch{VertexTarget::Scene, 1, vertices.last(1)},
+        VertexPatch{VertexTarget::Scene, 0, vertices.subspan(2, 1)},
+        VertexPatch{VertexTarget::Scene, 4, {}}
+    };
+    RenderPacket packet;
+    packet.patches = patches;
+    gpu.uploadFrame(packet);
+    const auto& copies = gpu.uploads.vertexCopies;
+    check(copies.size() == 2 && copies[0].dstOffset == 0 && copies[0].size == 2 * sizeof(Vertex) &&
+        copies[1].srcOffset == 2 * sizeof(Vertex) && copies[1].dstOffset == 3 * sizeof(Vertex) &&
+        copies[1].size == sizeof(Vertex), "Sparse vertex copy ranges");
+    std::array<Vertex, 3> packed{};
+    gpu.uploads.vertexBuffers_.front()->download(packed.data(), sizeof(packed));
+    check(packed[0].position == vertices[2].position && packed[1].position == vertices[3].position &&
+        packed[2].position == vertices[0].position, "Packed patch order");
+    const auto commands = gpu.frames.context_->beginSingleTimeCommands();
+    gpu.recordVertexUpdates(commands);
+    gpu.frames.context_->endSingleTimeCommands(commands);
+    gpu.uploadFrame({});
+    check(copies.empty(), "Stale vertex copies on a static frame");
+
+    mesh(false);
+    gpu.uploadFrame(packet);
+    std::array<Vertex, 4> host{};
+    gpu.uploads.vertexBuffers_.front()->download(host.data(), sizeof(host));
+    check(copies.empty() && host[0].position == packed[0].position && host[1].position == packed[1].position &&
+        host[2].position == vertices[2].position && host[3].position == packed[2].position, "Host vertex fallback");
+}
+
 // Reuse only resident geometry and material slots. Supply independent visibility,
 // camera, transform and dynamic vertices without ticking the scene simulation.
 struct SyntheticWorld {
@@ -44,6 +150,7 @@ struct SyntheticWorld {
 void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, const fs::path& model) {
     using Tool = DesktopEditor::SceneEditTool;
     check(fs::create_directories(out), "Choose a new output directory");
+    exerciseVertexUploads(window);
     {
         const auto effect = terrain.parent_path().parent_path() / "scenes/yasuo_high_noon_q3.scene";
         Renderer renderer(window, effect, true);

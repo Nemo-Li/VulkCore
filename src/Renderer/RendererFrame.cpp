@@ -78,7 +78,8 @@ PresentStatus Renderer::submitFrame(FrameTicket&& ticket, const RenderPacket& pa
                   << " generation=" << gpu_.swapchainGeneration << '\n';
         logCapture(plan.path == FramePath::Hdr, plan.path == FramePath::DirectSdr,
             plan.snapshot, plan.postEffect, static_cast<std::uint32_t>(packet.materials.size()));
-        std::cout << "Frame patches=" << packet.patches.size() << " particles=" << packet.particles.size()
+        std::cout << "Frame patches=" << packet.patches.size() << " skinned=" << packet.skinning.size()
+                  << " particles=" << packet.particles.size()
                   << " preview=" << (packet.preview ? packet.preview->draws.size() : 0) << '\n';
     }
     const auto result = gpu_.submitFrame(ticket, packet, plan);

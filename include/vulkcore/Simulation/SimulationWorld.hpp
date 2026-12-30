@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <random>
+#include <span>
 
 namespace VulkCore {
 
@@ -151,8 +152,11 @@ std::optional<std::uint32_t> findAnimationClip(const MeshData& mesh, const Skele
     std::string_view name);
 std::optional<std::uint32_t> patrolAnimationClip(const MeshData& mesh, const SkeletalAnimationInstance& instance,
     std::string_view name, bool walking);
+// A consumer returning true takes responsibility for deforming this instance.
+using SkinningSink = std::function<bool(const SkeletalAnimationInstance&, std::span<const SkinMatrix>)>;
+void materializePose(MeshData& mesh, const SkeletalAnimationInstance& instance);
 std::vector<VertexRange> updateSkeletalMesh(MeshData& mesh, float deltaSeconds, std::uint32_t frameCount,
-    const std::function<bool(SkeletalAnimationInstance&)>& configure = {});
+    const std::function<bool(SkeletalAnimationInstance&)>& configure = {}, const SkinningSink& skin = {});
 
 std::optional<glm::mat4> boneSocket(const MeshData& mesh, const SkeletalAnimationInstance& instance,
     std::string_view name);
@@ -174,7 +178,8 @@ public:
     // Only a successful editor translation dirties the document.
     bool updateTransforms(SceneDocument& document, const TransformInput& input);
     std::vector<VertexRange> updateAnimations(SceneDocument& document, float deltaSeconds,
-        std::uint32_t frameCount, const PlayerController& player, std::optional<std::uint32_t> preview);
+        std::uint32_t frameCount, const PlayerController& player, std::optional<std::uint32_t> preview,
+        const SkinningSink& skin = {});
 };
 
 } // namespace VulkCore

@@ -19,8 +19,9 @@ void check(VkResult result, const char* operation) {
 }
 
 VkRenderPass createPass(VkDevice device, VkFormat color, VkFormat depth,
-                        bool present = false, bool reusable = false) {
-    std::array<VkAttachmentDescription, 2> attachments{};
+                        bool present = false, bool reusable = false,
+                        VkFormat snapshot = VK_FORMAT_UNDEFINED, bool resume = false) {
+    std::array<VkAttachmentDescription, 3> attachments{};
     attachments[0].format = color;
     attachments[0].samples = VK_SAMPLE_COUNT_1_BIT;
     attachments[0].loadOp = present ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_CLEAR;
@@ -36,12 +37,25 @@ VkRenderPass createPass(VkDevice device, VkFormat color, VkFormat depth,
     attachments[1].storeOp = present ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
     attachments[1].finalLayout = present ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
                                          : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    const VkAttachmentReference colorRef{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    const bool shared = snapshot != VK_FORMAT_UNDEFINED;
+    if (shared) {
+        attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachments[1].finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        attachments[2] = attachments[0];
+        attachments[2].format = snapshot;
+    }
+    if (resume) {
+        attachments[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachments[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        attachments[0].loadOp = attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    }
+    const VkAttachmentReference colors[] = {{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
+                                            {2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}};
     const VkAttachmentReference depthRef{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
     VkSubpassDescription subpass{};
     subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    subpass.colorAttachmentCount = 1;
-    subpass.pColorAttachments = &colorRef;
+    subpass.colorAttachmentCount = shared ? 2u : 1u;
+    subpass.pColorAttachments = colors;
     subpass.pDepthStencilAttachment = depth != VK_FORMAT_UNDEFINED ? &depthRef : nullptr;
 
     std::array<VkSubpassDependency, 2> dependencies{};
@@ -73,9 +87,14 @@ VkRenderPass createPass(VkDevice device, VkFormat color, VkFormat depth,
         dependencies[1].dstStageMask |= VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
     }
 
+    if (shared) {
+        dependencies[1].dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        dependencies[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+                                        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    }
     VkRenderPassCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-    info.attachmentCount = depth == VK_FORMAT_UNDEFINED ? 1u : 2u;
+    info.attachmentCount = shared ? 3u : (depth == VK_FORMAT_UNDEFINED ? 1u : 2u);
     info.pAttachments = attachments.data();
     info.subpassCount = 1;
     info.pSubpasses = &subpass;
@@ -106,7 +125,8 @@ bool HdrComposition::supported(const VulkanContext& context) {
 HdrComposition::HdrComposition(VulkanContext& context, const SwapChain& swapChain,
                                const HdrSettings& settings,
                                const std::vector<std::unique_ptr<Buffer>>& sceneUniforms,
-                               const ShaderLookup& shader, bool realtimePost)
+                               const ShaderLookup& shader, bool realtimePost,
+                               std::span<const SceneRenderTarget> scenes)
     : context_(context), extent_(swapChain.extent()),
       encodeSrgb_(!surfaceEncodesSrgb(swapChain.imageFormat())) {
     try {
@@ -142,10 +162,26 @@ HdrComposition::HdrComposition(VulkanContext& context, const SwapChain& swapChai
             edges_ = createPipeline(aaPass_, shader, "shader_hdr_edges.frag");
             weights_ = createPipeline(aaPass_, shader, "shader_hdr_weights.frag");
         }
+        // D32 can be copied directly without separate stencil layout handling.
+        if (swapChain.depthFormat() == VK_FORMAT_D32_SFLOAT && scenes.size() == kMaxFramesInFlight) {
+            sharedPass_ = createPass(device, kHdr, swapChain.depthFormat(), false, false, swapChain.imageFormat());
+            resumePass_ = createPass(device, kHdr, swapChain.depthFormat(), false, false, VK_FORMAT_UNDEFINED, true);
+        }
         frames_.resize(kMaxFramesInFlight);
         for (std::size_t i = 0; i < frames_.size(); ++i) {
             Frame& frame = frames_[i];
             createTarget(frame.geometry, extent_, geometryPass_, kHdr, swapChain.depthFormat());
+            if (sharedPass_) {
+                const std::array views{frame.geometry.color.view, scenes[i].depthImageView, scenes[i].colorImageView};
+                VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+                info.renderPass = sharedPass_;
+                info.attachmentCount = static_cast<uint32_t>(views.size());
+                info.pAttachments = views.data();
+                info.width = extent_.width;
+                info.height = extent_.height;
+                info.layers = 1;
+                check(vkCreateFramebuffer(device, &info, nullptr, &frame.shared), "failed to create shared framebuffer");
+            }
             VkImageView source = frame.geometry.color.view;
             VkImageView bloom = source;
             VkImageView weights = source;
@@ -209,6 +245,7 @@ void HdrComposition::createImage(Image& image, VkExtent2D extent, VkFormat forma
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | (depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
                                                      : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+    if (depth && sharedPass_) info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     check(vkCreateImage(device, &info, nullptr, &image.image), "failed to create HDR target image");
     VkMemoryRequirements requirements{};
     vkGetImageMemoryRequirements(device, image.image, &requirements);
@@ -412,13 +449,58 @@ void HdrComposition::run(VkCommandBuffer commands, const Target& target, VkRende
     vkCmdEndRenderPass(commands);
 }
 
-void HdrComposition::beginGeometry(VkCommandBuffer commands, std::size_t frame, glm::vec3 background) const {
+void HdrComposition::beginShared(VkCommandBuffer commands, std::size_t frame, glm::vec3 background) const {
+    std::array<VkClearValue, 3> clear{};
+    clear[0].color = {{background.r, background.g, background.b, 1.f}};
+    clear[1].depthStencil = {1.f, 0};
+    clear[2] = clear[0];
+    VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    begin.renderPass = sharedPass_;
+    begin.framebuffer = frames_[frame].shared;
+    begin.renderArea.extent = extent_;
+    begin.clearValueCount = uint32_t(clear.size());
+    begin.pClearValues = clear.data();
+    vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
+}
+
+// The shared pass stores both color formats directly. Only depth must be
+// duplicated before the snapshot and HDR geometry diverge (e.g. grass).
+void HdrComposition::splitDepth(VkCommandBuffer commands, std::size_t frame, const SceneRenderTarget& scene) const {
+    VkImageMemoryBarrier dest{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    dest.srcQueueFamilyIndex = dest.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    dest.image = frames_[frame].geometry.depth.image;
+    dest.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+    dest.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    dest.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    dest.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         0, 0, nullptr, 0, nullptr, 1, &dest);
+    VkImageCopy copy{};
+    copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+    copy.extent = {extent_.width, extent_.height, 1};
+    vkCmdCopyImage(commands, scene.depthImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                   dest.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    dest.oldLayout = dest.newLayout;
+    dest.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    dest.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    dest.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    auto source = dest;
+    source.image = scene.depthImage;
+    source.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    source.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    const std::array barriers{source, dest};
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                         0, 0, nullptr, 0, nullptr, uint32_t(barriers.size()), barriers.data());
+}
+
+void HdrComposition::beginGeometry(VkCommandBuffer commands, std::size_t frame, glm::vec3 background, bool resume) const {
     std::array<VkClearValue, 2> clear{};
     clear[0].color = {{background.r, background.g, background.b, 1.0f}};
     clear[1].depthStencil = {1.0f, 0};
     VkRenderPassBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    begin.renderPass = geometryPass_;
+    begin.renderPass = resume ? resumePass_ : geometryPass_;
     begin.framebuffer = frames_[frame].geometry.framebuffer;
     begin.renderArea.extent = extent_;
     begin.clearValueCount = uint32_t(clear.size());
@@ -527,6 +609,7 @@ void HdrComposition::cleanup() {
     const auto device = context_.device();
     vkDestroyDescriptorPool(device, pool_, nullptr);
     for (Frame& frame : frames_) {
+        vkDestroyFramebuffer(device, frame.shared, nullptr);
         destroyTarget(frame.geometry);
         for (auto& target : frame.effectTargets) destroyTarget(target);
         destroyTarget(frame.luminance);
@@ -538,7 +621,7 @@ void HdrComposition::cleanup() {
     for (VkPipeline pipeline : {extract_, down_, up_, edges_, weights_, composite_, mergeBloom_}) {
         vkDestroyPipeline(device, pipeline, nullptr);
     }
-    for (VkRenderPass pass : {geometryPass_, filterPass_, aaPass_, presentationPass_, effectPostPass_}) {
+    for (VkRenderPass pass : {geometryPass_, sharedPass_, resumePass_, filterPass_, aaPass_, presentationPass_, effectPostPass_}) {
         vkDestroyRenderPass(device, pass, nullptr);
     }
     vkDestroySampler(device, linearSampler_, nullptr);

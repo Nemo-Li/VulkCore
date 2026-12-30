@@ -90,7 +90,7 @@ void Renderer::updateSunShadowUniforms(UniformBufferObject& frame) {
     for (std::size_t i = 0; i < kSunShadowCascadeCount; ++i) {
         frame.sunShadowMatrices[i] = projections[i] * lightView;
         gpu_.targets.sunShadowClipFromWorld_[i] = frame.sunShadowMatrices[i] * frame.model;
-        gpu_.targets.shadowReceivers[i] = frame.terrainStyle.x > 0.5f
+        gpu_.targets.shadowReceivers[i] = std::abs(frame.terrainStyle.x) > 0.5f
             ? ShadowReceiver(frame, i) : ShadowReceiver{};
         // Reuse material vertex stages with the light's projection. The actual camera
         // position stays intact for grass LOD and other view-dependent geometry.

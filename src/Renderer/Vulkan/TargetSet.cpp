@@ -152,6 +152,15 @@ void VulkanRenderer::createSceneRenderResources() {
     }
 
     try {
+        // Compatible with the normal snapshot pass, but continue from the
+        // shared opaque color and the depth preserved by splitDepth().
+        auto loaded = attachments;
+        loaded[0].initialLayout = colorReference.layout;
+        loaded[1].initialLayout = depthReference.layout;
+        loaded[0].loadOp = loaded[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        renderPassInfo.pAttachments = loaded.data();
+        if (vkCreateRenderPass(frames.context_->device(), &renderPassInfo, nullptr, &targets.sceneLoadPass_) != VK_SUCCESS)
+            throw std::runtime_error("failed to create snapshot continuation pass");
         targets.sceneRenderTargets_.resize(kMaxFramesInFlight);
         for (auto& target : targets.sceneRenderTargets_) {
             createSceneRenderTarget(target, frames.swapChain_->extent(), true);
@@ -166,6 +175,8 @@ void VulkanRenderer::destroySceneRenderResources() {
     if (!frames.context_) return;
     for (auto& target : targets.sceneRenderTargets_) destroySceneRenderTarget(target);
     targets.sceneRenderTargets_.clear();
+    vkDestroyRenderPass(frames.context_->device(), targets.sceneLoadPass_, nullptr);
+    targets.sceneLoadPass_ = VK_NULL_HANDLE;
     if (targets.sceneRenderPass_ != VK_NULL_HANDLE) {
         vkDestroyRenderPass(frames.context_->device(), targets.sceneRenderPass_, nullptr);
         targets.sceneRenderPass_ = VK_NULL_HANDLE;
@@ -507,7 +518,7 @@ void VulkanRenderer::configureHdrComposition(const HdrSettings& settings, bool r
     }
     targets.hdrComposition_ = std::make_unique<HdrComposition>(
         *frames.context_, *frames.swapChain_, settings, uploads.uniformBuffers_,
-        [this](const char* name) { return shaderModule(name); }, realtimePost
+        [this](const char* name) { return shaderModule(name); }, realtimePost, targets.sceneRenderTargets_
     );
     if (hdrSkyboxPipeline_ == VK_NULL_HANDLE) {
         const VkRenderPass pass = targets.hdrComposition_->geometryPass();

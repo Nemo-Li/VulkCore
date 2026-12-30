@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#define VULKCORE_PAINTED_SPECIALIZATION
 
 // 草叶和花卡的实例化顶点阶段。从少量实例属性重建轮廓、风动和踩踏。
 
@@ -160,7 +161,7 @@ void main() {
     float lod = material.waterSurface.w;
     bool nearBlade = lod < 0.5;
     bool billboard = lod > 0.5 && lod < 1.5;
-    bool vegetation = nearBlade || billboard;
+    bool vegetation = paintedVariant || nearBlade || billboard;
     bool terrainDetail = lod > 4.5;
     vec3 root = inRootHeight.xyz;
     mat4 model = ubo.model * material.nodeTransform;
@@ -179,7 +180,7 @@ void main() {
     fragClumpTint = 0.5;
     if (fadeOut <= 0.0 || visibility <= dither) return;
 
-    if (lod > 5.5) { // DistantWoods, far silhouettes from field_woods.vert.
+    if (!paintedVariant && lod > 5.5) { // DistantWoods, far silhouettes from field_woods.vert.
         float size = smoothstep(fade.x, fade.y, distanceWorld);
         if (size <= 0.0) return;
         vec3 toward = inverse(mat3(model)) * cameraDelta;

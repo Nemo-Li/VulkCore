@@ -38,7 +38,6 @@ constexpr VkShaderStageFlags kMaterialPushConstantStageFlags =
     VK_SHADER_STAGE_GEOMETRY_BIT |
     VK_SHADER_STAGE_FRAGMENT_BIT |
     VK_SHADER_STAGE_COMPUTE_BIT;
-constexpr std::uint32_t kWaterChunkNodeBase = 0xE4000000u;
 #ifdef VULKCORE_OHOS
 constexpr bool kWaterRenderingEnabled = false;
 constexpr bool kHdrCompositionEnabled = false;

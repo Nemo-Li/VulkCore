@@ -455,9 +455,10 @@ void Renderer::createVertexBuffer() {
 
 SceneLoadTask Renderer::createVertexBufferSteps() {
     for (std::size_t slot = 0; slot < kMaxFramesInFlight; ++slot) {
-        gpu_.uploadVertexSlot(slot, session_.document_.mesh.vertices, terrainScene_ && terrainScene_->isMeadow());
+        gpu_.uploadVertexSlot(slot, session_.document_.mesh.vertices);
         co_yield 0;
     }
+    if (mode_ == Mode::Scene) gpu_.prepareSkinning(session_.document_.mesh);
     co_return true;
 }
 
@@ -528,9 +529,11 @@ void Renderer::updateParticleSystems(
         }
     };
 
-    updateNode(updateNode, session_.document_.mesh.hierarchy);
-    for (const ModelNode& node : session_.document_.mesh.additionalNodes) {
-        updateNode(updateNode, node);
+    if (!particleSystems_.empty()) {
+        updateNode(updateNode, session_.document_.mesh.hierarchy);
+        for (const ModelNode& node : session_.document_.mesh.additionalNodes) {
+            updateNode(updateNode, node);
+        }
     }
 
     appendEnemyStones(cameraRight, cameraUp, maximumVertices);

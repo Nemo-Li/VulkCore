@@ -277,7 +277,7 @@ public:
     bool hasRoadMesh() const { return !roadCells_.empty(); }
     bool roadContains(glm::vec2 worldPosition) const;
     TerrainRoadInfo roadInfoAtWorld(glm::vec2 worldPosition) const;
-    std::vector<std::uint32_t> buildRoadGpuIndex() const;
+    std::vector<std::uint32_t> buildRoadGpuIndex(bool paintedTrails = false) const;
     std::uint64_t roadRevision() const { return roadRevision_; }
     const std::vector<TerrainRoadPath>& roadPaths() const { return roadPaths_; }
     std::optional<glm::vec3> materialWeightsAtWorld(

@@ -81,6 +81,12 @@ struct SkeletalAnimationClip {
 // into MeshData's flattened vertex, skeleton, and animation arrays after
 // scene instances have been appended. Keeping the vertex range here lets CPU
 // skinning update only this model instead of copying the entire scene.
+// Column-major matrices, including padding for the inverse transpose in std430.
+struct SkinMatrix {
+    glm::mat4 position;
+    glm::mat4 normal;
+};
+
 struct SkeletalAnimationInstance {
     std::uint32_t rootNodeId = 0;
     std::uint32_t ownerNodeId = 0; // Scene instance root, which can contain a nested skeleton.
@@ -223,6 +229,14 @@ struct MeshPart {
     std::array<MeshIndexRange, 2> lowerLods{};
     MeshInstanceRange instances{};
     bool castsShadow = true;
+
+    // Optional contiguous ranges within a large static terrain chunk.
+    // Keep node and material identity intact for editing and overrides.
+    struct Section {
+        MeshIndexRange indices;
+        TerrainChunkBounds bounds;
+    };
+    std::vector<Section> terrainSections{};
 
     MeshIndexRange indexRange(std::size_t lod) const {
         lod = std::min(lod, lowerLods.size());

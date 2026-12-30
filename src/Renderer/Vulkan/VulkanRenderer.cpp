@@ -183,8 +183,8 @@ void VulkanRenderer::recreateSwapChain() {
     frames.submissions.idle();
     collectRetiredMeshes();
     hooks.beforeResize();
-    destroySceneRenderResources();
     targets.hdrComposition_.reset();
+    destroySceneRenderResources();
     frames.swapChain_->recreate(targets.renderPass_);
     frames.recreatePresentSemaphores();
     createSceneRenderResources();

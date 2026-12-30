@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#define VULKCORE_PAINTED_SPECIALIZATION
 
 #include "scene_fog.glsl"
 #include "sky_clouds.glsl"
@@ -17,6 +18,9 @@ layout(location = 4) in vec3 fragTerrainPosition;
 layout(location = 5) flat in int fragMapLayer;
 layout(location = 6) in vec2 fragMacroUv;
 layout(location = 0) out vec4 outColor;
+#ifdef VULKCORE_SNAPSHOT
+layout(location = 1) out vec4 snapshotColor;
+#endif
 
 layout(set = 0, binding = 1) uniform sampler2D macroAlbedo;
 layout(set = 0, binding = 3) uniform sampler2D rockCoverage;
@@ -67,8 +71,17 @@ vec3 sampleAlbedo(uint layer, TerrainProjection projection) {
     return color;
 }
 
-vec3 sampleMaterial(ivec2 coordinate, TerrainProjection projection) {
-    uvec3 sampleBytes = uvec3(round(texelFetch(materialMaps, ivec3(coordinate, fragMapLayer), 0).rgb * 255.0));
+uvec3 readMaterial(ivec2 coordinate) {
+    return uvec3(round(texelFetch(materialMaps, ivec3(coordinate, fragMapLayer), 0).rgb * 255.0));
+}
+
+vec3 blendLayers(vec3 first, vec3 second, uint weight) {
+    if (weight == 255u) return first;
+    if (weight == 0u) return second;
+    return mix(second, first, float(weight) / 255.0);
+}
+
+vec3 sampleMaterial(uvec3 sampleBytes, TerrainProjection projection) {
     if (sampleBytes.z == 255u || sampleBytes.x == sampleBytes.y) return sampleAlbedo(sampleBytes.x, projection);
     if (sampleBytes.z == 0u) return sampleAlbedo(sampleBytes.y, projection);
     vec3 first = sampleAlbedo(sampleBytes.x, projection);
@@ -86,8 +99,26 @@ vec3 sampleDetail(TerrainProjection projection) {
     vec2 fraction = fract(grid);
 
     // Blend each categorical sample before applying spatial interpolation.
-    vec3 row0 = mix(sampleMaterial(low, projection), sampleMaterial(ivec2(high.x, low.y), projection), fraction.x);
-    vec3 row1 = mix(sampleMaterial(ivec2(low.x, high.y), projection), sampleMaterial(high, projection), fraction.x);
+    uvec3 a = readMaterial(low);
+    uvec3 b = readMaterial(ivec2(high.x, low.y));
+    uvec3 c = readMaterial(ivec2(low.x, high.y));
+    uvec3 d = readMaterial(high);
+    // Identical layer pairs share UVs and explicit gradients. Keep all four
+    // blend weights and the original interpolation order, including endpoints.
+    vec3 row0, row1;
+    if (a.xy == b.xy && a.xy == c.xy && a.xy == d.xy) {
+        vec3 first = sampleAlbedo(a.x, projection);
+        if (a.x == a.y || (a.z == 255u && b.z == 255u && c.z == 255u && d.z == 255u)) {
+            row0 = row1 = mix(first, first, fraction.x);
+        } else {
+            vec3 second = sampleAlbedo(a.y, projection);
+            row0 = mix(blendLayers(first, second, a.z), blendLayers(first, second, b.z), fraction.x);
+            row1 = mix(blendLayers(first, second, c.z), blendLayers(first, second, d.z), fraction.x);
+        }
+    } else {
+        row0 = mix(sampleMaterial(a, projection), sampleMaterial(b, projection), fraction.x);
+        row1 = mix(sampleMaterial(c, projection), sampleMaterial(d, projection), fraction.x);
+    }
     return mix(row0, row1, fraction.y);
 }
 
@@ -277,6 +308,9 @@ void main() {
             layoutRoadCanopyClear, roadSample, visibility, effectPointLighting(fragWorldPosition, normal));
         paint *= mix(vec3(1.0), vec3(0.70, 0.78, 0.86), contactShadow);
         outColor = vec4(applySceneFog(paint * material.baseColor.rgb, sceneFogAt(fragWorldPosition, true)), material.opacity);
+#ifdef VULKCORE_SNAPSHOT
+        snapshotColor = outColor;
+#endif
         return;
     }
     visibility *= skyCloudSunTransmission(fragWorldPosition);
@@ -330,4 +364,7 @@ void main() {
         ? distanceFogAt(cameraRay / max(length(cameraRay), 1e-8), worldDistance, true)
         : sceneFogAt(fragWorldPosition, true);
     outColor = vec4(applySceneFog(groundColor * material.baseColor.rgb, fog), material.opacity);
+#ifdef VULKCORE_SNAPSHOT
+    snapshotColor = outColor;
+#endif
 }

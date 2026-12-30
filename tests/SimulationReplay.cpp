@@ -479,7 +479,18 @@ void replaySkinning() {
     patrol.swing.reset();
     mesh.skeletalAnimations[0].name = "Walk";
     patrol.walking = true;
-    tick();
+    mesh.vertices[1].position.x = -7;
+    bool accepted = false;
+    ranges = world.updateAnimations(doc, 0.25f, 2, player, std::nullopt,
+        [&](const SkeletalAnimationInstance& actor, std::span<const SkinMatrix> palette) {
+            accepted = actor.vertexStart == 1 && palette.size() == 2 && near(palette[0].position[3].x, 2);
+            return true;
+        });
+    check(accepted && ranges.empty() && near(mesh.vertices[1].position.x, -7) &&
+        near(mesh.skeletonBones[0].animatedSocket[3].x, 2), "Deferred skinning must still evaluate sockets");
+    materializePose(mesh, instance);
+    check(near(mesh.vertices[1].position.x, 3) && near(mesh.vertices[2].position.x, 1.5f) &&
+        near(instance.timeSeconds, 0.125f), "Afterimage snapshot changed the pose or animation clock");
     doc.patrols[0].walkClip = "-";
     check(tick().size() == 1 && near(mesh.vertices[1].position.x, 1), "bind pose restore");
     check(tick().size() == 1 && tick().empty(), "bind pose upload across two frames");

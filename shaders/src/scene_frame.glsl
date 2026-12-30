@@ -40,8 +40,15 @@ layout(set = 0, binding = VULKCORE_SCENE_FRAME_BINDING) uniform UniformBufferObj
     vec4 effectLightColor[8];
 } ubo;
 
-bool paintedTerrain() { return ubo.terrainStyle.x < -0.5; }
-bool meadowLightingEnabled() { return abs(ubo.terrainStyle.x) > 0.5; }
+// The renderer can specialize the tiled meadow terrain and its two blade
+// LODs. All other draws retain the per-frame style selection.
+#ifdef VULKCORE_PAINTED_SPECIALIZATION
+layout(constant_id = 1) const bool paintedVariant = false;
+#else
+const bool paintedVariant = false;
+#endif
+bool paintedTerrain() { return paintedVariant || ubo.terrainStyle.x < -0.5; }
+bool meadowLightingEnabled() { return paintedVariant || abs(ubo.terrainStyle.x) > 0.5; }
 
 // 撤销场景归一化中的平移和统一缩放，供世界空间的云和雾使用。
 vec3 daylightWorldPosition(vec3 scenePosition) {

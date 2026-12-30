@@ -1856,20 +1856,25 @@ bool TerrainScene::roadContains(glm::vec2 worldPosition) const {
     return false;
 }
 
-std::vector<std::uint32_t> TerrainScene::buildRoadGpuIndex() const {
+std::vector<std::uint32_t> TerrainScene::buildRoadGpuIndex(bool paintedTrails) const {
     if (roadSegments_.empty()) return std::vector<std::uint32_t>(kRoadGpuHeaderSize, 0);
+    // paintedLand() finishes blending at 1.35 m from the perturbed edge.
+    // Leave a margin for FP rounding and keep the full verge for other styles.
+    const float verge = paintedTrails ? 1.5f : kRoadLayoutVergePadding;
+    const float minimumCell = paintedTrails ? 3.f : kRoadGpuCellSizeMin;
+    const int maxCells = paintedTrails ? 512 : kRoadGpuMaxCellsPerAxis;
     glm::vec2 minimum(1e9f);
     glm::vec2 maximum(-1e9f);
     for (const auto& seg : roadSegments_) {
-        const glm::vec2 pad(seg.halfWidth * kRoadLayoutMaxWidthScale + kRoadLayoutVergePadding);
+        const glm::vec2 pad(seg.halfWidth * kRoadLayoutMaxWidthScale + verge);
         minimum = glm::min(minimum, glm::min(seg.a, seg.b) - pad);
         maximum = glm::max(maximum, glm::max(seg.a, seg.b) + pad);
     }
     const glm::vec2 extent = glm::max(maximum - minimum, glm::vec2(1.0f));
-    const float cellSize = std::max(kRoadGpuCellSizeMin,
-        std::max(extent.x, extent.y) / static_cast<float>(kRoadGpuMaxCellsPerAxis));
+    const float cellSize = std::max(minimumCell,
+        std::max(extent.x, extent.y) / static_cast<float>(maxCells));
     const glm::ivec2 dimensions = glm::clamp(glm::ivec2(glm::ceil(extent / cellSize)),
-        glm::ivec2(1), glm::ivec2(kRoadGpuMaxCellsPerAxis));
+        glm::ivec2(1), glm::ivec2(maxCells));
     const auto cellAt = [&](glm::vec2 point) {
         return glm::clamp(glm::ivec2(glm::floor((point - minimum) / cellSize)),
             glm::ivec2(0), dimensions - 1);
@@ -1883,7 +1888,7 @@ std::vector<std::uint32_t> TerrainScene::buildRoadGpuIndex() const {
     data[3] = roadFloatBits(minimum.y);
     data[4] = roadFloatBits(cellSize);
     for (const auto& seg : roadSegments_) {
-        const glm::vec2 pad(seg.halfWidth * kRoadLayoutMaxWidthScale + kRoadLayoutVergePadding);
+        const glm::vec2 pad(seg.halfWidth * kRoadLayoutMaxWidthScale + verge);
         const auto start = cellAt(glm::min(seg.a, seg.b) - pad);
         const auto end = cellAt(glm::max(seg.a, seg.b) + pad);
         const auto offset = static_cast<std::uint32_t>(data.size());

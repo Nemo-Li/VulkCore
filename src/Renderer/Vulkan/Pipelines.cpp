@@ -125,7 +125,7 @@ void VulkanRenderer::discoverShaderBinaries() {
             shaderName == "shader_hdr_composite.frag" ||
             shaderName == "shader_skybox.vert" ||
             shaderName == "shader_skybox.frag" ||
-            shaderName == "shader_grass_cull.comp") {
+            shaderName == "shader_grass_cull.comp" || shaderName == "shader_skinning.comp") {
             continue;
         }
         availableShaders_[static_cast<std::size_t>(stage)].push_back(std::move(shaderName));
@@ -180,7 +180,7 @@ VkPipeline VulkanRenderer::createMaterialGraphicsPipeline(
     const ShaderConfiguration& configuration,
     const MaterialData& material,
     VkRenderPass pass,
-    VkCullModeFlags cullMode
+    VkCullModeFlags cullMode, bool paintedVariant
 ) {
     const bool hasTessellationControl =
         !configuration.shader(ShaderStage::TessellationControl).empty();
@@ -193,6 +193,7 @@ VkPipeline VulkanRenderer::createMaterialGraphicsPipeline(
     }
     const bool isWaterShader = isWaterShaderConfiguration(configuration);
     const bool shadow = pass == targets.sunShadowRenderPass_;
+    const bool shared = targets.hdrComposition_ && pass == targets.hdrComposition_->sharedPass();
     const auto casterFragment = [&]() -> std::string {
         const auto& fragment = configuration.shader(ShaderStage::Fragment);
         if (fragment == "field_foliage.frag") return "sun_caster_foliage.frag";
@@ -215,9 +216,13 @@ VkPipeline VulkanRenderer::createMaterialGraphicsPipeline(
     std::vector<VkPipelineShaderStageCreateInfo> shaderStages;
     shaderStages.reserve(graphicsStages.size());
     
-    constexpr VkBool32 noLegacyBrush = VK_FALSE;
-    constexpr VkSpecializationMapEntry legacyGrassEntry{0, 0, sizeof(noLegacyBrush)};
-    const VkSpecializationInfo meshRoadGrassInfo{1, &legacyGrassEntry, sizeof(noLegacyBrush), &noLegacyBrush};
+    // Grass vertex programs also carry the legacy road-brush switch at ID 0.
+    const VkBool32 flags[] = {static_cast<VkBool32>(!usesRoadMesh), VK_TRUE};
+    constexpr VkSpecializationMapEntry entries[] = {
+        {0, 0, sizeof(VkBool32)}, {1, sizeof(VkBool32), sizeof(VkBool32)}
+    };
+    const VkSpecializationInfo grassVertex{paintedVariant ? 2u : 1u, entries, sizeof(flags), flags};
+    const VkSpecializationInfo paintedFragment{1, entries + 1, sizeof(flags), flags};
     for (const ShaderStage stage : graphicsStages) {
         const bool casterStage = shadow && stage == ShaderStage::Fragment;
         std::string shaderName = casterStage ? casterFragment() : configuration.shader(stage);
@@ -241,10 +246,13 @@ VkPipeline VulkanRenderer::createMaterialGraphicsPipeline(
         if (legacyTerrain && shaderName == "shader_terrain.frag" && !usesRoadMesh) {
             shaderName = "legacy/shader_terrain.frag";
         }
+        if (shared && stage == ShaderStage::Fragment) shaderName = "snapshot/" + shaderName;
         stageInfo.module = shaderModule(shaderName);
         stageInfo.pName = "main";
-        if (shaderName == kGrassVertexShader && usesRoadMesh) {
-            stageInfo.pSpecializationInfo = &meshRoadGrassInfo;
+        if (shaderName == kGrassVertexShader && (usesRoadMesh || paintedVariant)) {
+            stageInfo.pSpecializationInfo = &grassVertex;
+        } else if (paintedVariant && stage == ShaderStage::Fragment) {
+            stageInfo.pSpecializationInfo = &paintedFragment;
         }
         shaderStages.push_back(stageInfo);
     }
@@ -346,8 +354,9 @@ VkPipeline VulkanRenderer::createMaterialGraphicsPipeline(
     colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     colorBlending.logicOpEnable = VK_FALSE;
     colorBlending.logicOp = VK_LOGIC_OP_COPY;
-    colorBlending.attachmentCount = 1;
-    colorBlending.pAttachments = &colorBlendAttachment;
+    const std::array blendAttachments{colorBlendAttachment, colorBlendAttachment};
+    colorBlending.attachmentCount = shared ? 2u : 1u;
+    colorBlending.pAttachments = blendAttachments.data();
 
     const std::vector<VkDynamicState> dynamicStates = {
         VK_DYNAMIC_STATE_VIEWPORT,
@@ -398,7 +407,7 @@ VkPipeline VulkanRenderer::createMaterialGraphicsPipeline(
 }
 
 VkPipeline VulkanRenderer::graphicsPipelineForMaterial(
-    const MaterialData& material, bool hdr, VkCullModeFlags cullMode
+    const MaterialData& material, bool hdr, VkCullModeFlags cullMode, bool paintedBlades
 ) {
     const bool isDefaultState = material.blendMode == MaterialData::BlendMode::Opaque &&
         material.depthWrite && !material.depthLessEqual &&
@@ -408,18 +417,20 @@ VkPipeline VulkanRenderer::graphicsPipelineForMaterial(
     }
 
     auto key = graphicsPipelineKey(material.shaderConfiguration, material, hdr, cullMode);
+    if (paintedBlades) key += ";paintedBlades";
     if (const auto existing = nodeGraphicsPipelines_.find(key); existing != nodeGraphicsPipelines_.end()) {
         return existing->second;
     }
     const bool instancedGrass = material.shaderConfiguration.shader(ShaderStage::Vertex).starts_with("shader_grass");
     if (failedNodeGraphicsPipelineKeys_.contains(key)) {
+        if (paintedBlades) return graphicsPipelineForMaterial(material, hdr, cullMode);
         return hdr || instancedGrass ? VK_NULL_HANDLE : graphicsPipeline_;
     }
 
     const VkRenderPass pass = hdr ? targets.hdrComposition_->geometryPass() : targets.renderPass_;
     try {
         const VkPipeline pipeline = createMaterialGraphicsPipeline(
-            material.shaderConfiguration, material, pass, cullMode
+            material.shaderConfiguration, material, pass, cullMode, paintedBlades
         );
         nodeGraphicsPipelines_.emplace(key, pipeline);
         return pipeline;
@@ -427,11 +438,35 @@ VkPipeline VulkanRenderer::graphicsPipelineForMaterial(
         failedNodeGraphicsPipelineKeys_.insert(key);
         std::cerr << "warning: material '" << material.name
                   << "' shader pipeline failed: " << error.what() << '\n';
+        if (paintedBlades) return graphicsPipelineForMaterial(material, hdr, cullMode);
         if (instancedGrass) return VK_NULL_HANDLE;
         if (!hdr) return graphicsPipeline_;
         const VkPipeline fallback = createMaterialGraphicsPipeline({}, material, pass, cullMode);
         nodeGraphicsPipelines_.emplace(key, fallback);
         return fallback;
+    }
+}
+
+VkPipeline VulkanRenderer::sharedSnapshotPipeline(const MaterialData& material, bool paintedTerrain) {
+    const auto& config = material.shaderConfiguration;
+    const auto& fragment = config.shader(ShaderStage::Fragment);
+    if (!material.depthWrite || isTransparentMaterial(material) ||
+        (!fragment.empty() && fragment != kDefaultFragmentShader && fragment != "shader_terrain.frag"))
+        return VK_NULL_HANDLE;
+    const auto cull = material.doubleSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT;
+    const bool painted = paintedTerrain && fragment == "shader_terrain.frag";
+    auto key = graphicsPipelineKey(config, material, true, cull) + ";sharedSnapshot";
+    if (painted) key += ";paintedTerrain";
+    if (const auto found = nodeGraphicsPipelines_.find(key); found != nodeGraphicsPipelines_.end())
+        return found->second;
+    try {
+        const auto pipeline = createMaterialGraphicsPipeline(config, material, targets.hdrComposition_->sharedPass(), cull, painted);
+        nodeGraphicsPipelines_.emplace(std::move(key), pipeline);
+        return pipeline;
+    } catch (const std::runtime_error& error) {
+        sharedSnapshotEnabled_ = false;
+        std::cerr << "Using independent opaque passes: " << error.what() << '\n';
+        return VK_NULL_HANDLE;
     }
 }
 

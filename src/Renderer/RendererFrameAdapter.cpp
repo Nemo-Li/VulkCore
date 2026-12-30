@@ -141,12 +141,10 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
         selection && selection->hasBounds) packet.boundingBox = boundingBoxVertices_;
 
     RenderWorldView world;
-    world.parts = session_.document_.mesh.parts;
-    world.materials = session_.document_.mesh.materials;
+    world.bindSceneMesh(session_.document_.mesh);
     world.materialSlots = gpu_.uploads.materialTextures_.size();
     world.visible = [this](auto id) { return isSceneNodeRenderEnabled(id); };
     world.transform = [this](auto id) { return transformForSceneNode(id); };
-    world.material = [this](const auto& part) { return materialIndexForPart(part); };
     world.models = forestModels_;
     if (meadowDetailModel_) {
         world.detailParts = forestModels_[*meadowDetailModel_].parts;

@@ -639,9 +639,87 @@ std::optional<std::uint32_t> patrolAnimationClip(
     return std::nullopt;
 }
 
+static SkinMatrix skinMatrix(const SkeletonBone& bone) {
+    const auto position = bone.animatedSocket * bone.offsetMatrix;
+    return {position, glm::mat4(glm::transpose(glm::inverse(glm::mat3(position))))};
+}
+
+static void skinVertices(MeshData& mesh, const SkeletalAnimationInstance& instance,
+                         std::span<const SkinMatrix> palette) {
+    const std::size_t vertexStart = instance.vertexStart;
+    const auto vertexEnd = vertexStart + instance.vertexCount;
+    const std::size_t boneStart = instance.boneStart;
+    const auto boneEnd = boneStart + palette.size();
+    for (std::size_t vertexIndex = vertexStart;
+         vertexIndex < vertexEnd;
+         ++vertexIndex) {
+        Vertex& vertex = mesh.vertices[vertexIndex];
+        const Vertex& sourceVertex = mesh.skinSourceVertices[vertexIndex];
+        const float w0 = sourceVertex.boneWeights.x;
+        const int b0 = sourceVertex.boneIndices.x;
+        if (w0 >= 0.999f && sourceVertex.boneWeights.y <= 0.0f &&
+            sourceVertex.boneWeights.z <= 0.0f && sourceVertex.boneWeights.w <= 0.0f &&
+            b0 >= 0) {
+            const std::size_t boneIndex = static_cast<std::size_t>(b0);
+            if (boneIndex >= boneStart && boneIndex < boneEnd) {
+                const std::size_t localBoneIndex = boneIndex - boneStart;
+                vertex.position = glm::vec3(
+                    palette[localBoneIndex].position * glm::vec4(sourceVertex.position, 1.0f)
+                );
+                vertex.normal = glm::normalize(
+                    glm::mat3(palette[localBoneIndex].normal) * sourceVertex.normal
+                );
+                continue;
+            }
+        }
+        glm::vec4 skinnedPosition(0.0f);
+        glm::vec3 skinnedNormal(0.0f);
+        float totalWeight = 0.0f;
+        for (int influenceIndex = 0; influenceIndex < 4; ++influenceIndex) {
+            const float weight = sourceVertex.boneWeights[influenceIndex];
+            const int signedBoneIndex = sourceVertex.boneIndices[influenceIndex];
+            if (weight <= 0.0f || signedBoneIndex < 0) {
+                continue;
+            }
+            const std::size_t boneIndex = static_cast<std::size_t>(signedBoneIndex);
+            if (boneIndex < boneStart || boneIndex >= boneEnd) {
+                continue;
+            }
+            const std::size_t localBoneIndex = boneIndex - boneStart;
+            skinnedPosition += palette[localBoneIndex].position * glm::vec4(
+                sourceVertex.position,
+                1.0f
+            ) * weight;
+            skinnedNormal += glm::mat3(palette[localBoneIndex].normal) *
+                sourceVertex.normal * weight;
+            totalWeight += weight;
+        }
+        if (totalWeight > std::numeric_limits<float>::epsilon()) {
+            const float invTotalWeight = 1.0f / totalWeight;
+            vertex.position = glm::vec3(skinnedPosition) * invTotalWeight;
+            vertex.normal = glm::normalize(skinnedNormal * invTotalWeight);
+        } else {
+            const Vertex& bindVertex = mesh.bindPoseVertices[vertexIndex];
+            vertex.position = bindVertex.position;
+            vertex.normal = bindVertex.normal;
+        }
+    }
+}
+
+// Reconstruct a CPU snapshot without advancing the clip or changing socket state.
+void materializePose(MeshData& mesh, const SkeletalAnimationInstance& instance) {
+    if (instance.bindPoseApplied || instance.boneStart >= mesh.skeletonBones.size() ||
+        instance.vertexStart > mesh.vertices.size() || instance.vertexCount > mesh.vertices.size() - instance.vertexStart ||
+        mesh.skinSourceVertices.size() != mesh.vertices.size() || mesh.bindPoseVertices.size() != mesh.vertices.size()) return;
+    const auto count = std::min<std::size_t>(instance.boneCount, mesh.skeletonBones.size() - instance.boneStart);
+    std::vector<SkinMatrix> palette(count);
+    for (std::size_t i = 0; i < count; ++i) palette[i] = skinMatrix(mesh.skeletonBones[instance.boneStart + i]);
+    skinVertices(mesh, instance, palette);
+}
+
 std::vector<VertexRange> updateSkeletalMesh(
     MeshData& mesh, float deltaSeconds, std::uint32_t frameCount,
-    const std::function<bool(SkeletalAnimationInstance&)>& configure
+    const std::function<bool(SkeletalAnimationInstance&)>& configure, const SkinningSink& skin
 ) {
     if (mesh.skeletalAnimationInstances.empty() ||
         mesh.bindPoseVertices.size() != mesh.vertices.size() ||
@@ -651,6 +729,7 @@ std::vector<VertexRange> updateSkeletalMesh(
 
     std::vector<VertexRange> updatedVertexRanges;
     updatedVertexRanges.reserve(mesh.skeletalAnimationInstances.size());
+    std::vector<SkinMatrix> palette;
     for (SkeletalAnimationInstance& instance : mesh.skeletalAnimationInstances) {
         auto playback = instance;
         const bool overridden = configure && configure(playback);
@@ -660,7 +739,6 @@ std::vector<VertexRange> updateSkeletalMesh(
             vertexCount > mesh.vertices.size() - vertexStart) {
             continue;
         }
-        const std::size_t vertexEnd = vertexStart + vertexCount;
         const auto restoreBindPose = [&]() {
             if (!instance.bindPoseApplied) {
                 std::copy_n(
@@ -773,10 +851,7 @@ std::vector<VertexRange> updateSkeletalMesh(
             mesh.skeletonBones.size(),
             boneStart + instance.boneCount
         );
-        const std::size_t boneMatrixCount = boneEnd - boneStart;
-        std::vector<glm::mat4> boneMatrices(boneMatrixCount, glm::mat4(1.0f));
-        std::vector<glm::mat3> boneNormalMatrices(boneMatrixCount, glm::mat3(1.0f));
-        std::vector<bool> validBoneMatrices(boneMatrixCount, false);
+        palette.resize(boneEnd - boneStart);
         for (std::size_t boneIndex = boneStart; boneIndex < boneEnd; ++boneIndex) {
             auto& bone = mesh.skeletonBones[boneIndex];
             const auto globalIt = animatedGlobals.find(bone.nodeId);
@@ -784,75 +859,13 @@ std::vector<VertexRange> updateSkeletalMesh(
                 ? bone.bindPoseGlobalTransform
                 : globalIt->second;
             bone.animatedSocket = instance.globalInverseTransform * animatedGlobal;
-            const std::size_t localBoneIndex = boneIndex - boneStart;
-            boneMatrices[localBoneIndex] =
-                bone.animatedSocket * bone.offsetMatrix;
-            boneNormalMatrices[localBoneIndex] = glm::transpose(
-                glm::inverse(glm::mat3(boneMatrices[localBoneIndex]))
-            );
-            validBoneMatrices[localBoneIndex] = true;
+            palette[boneIndex - boneStart] = skinMatrix(bone);
         }
 
-        for (std::size_t vertexIndex = vertexStart;
-             vertexIndex < vertexEnd;
-             ++vertexIndex) {
-            Vertex& vertex = mesh.vertices[vertexIndex];
-            const Vertex& sourceVertex = mesh.skinSourceVertices[vertexIndex];
-            const float w0 = sourceVertex.boneWeights.x;
-            const int b0 = sourceVertex.boneIndices.x;
-            if (w0 >= 0.999f && sourceVertex.boneWeights.y <= 0.0f &&
-                sourceVertex.boneWeights.z <= 0.0f && sourceVertex.boneWeights.w <= 0.0f &&
-                b0 >= 0) {
-                const std::size_t boneIndex = static_cast<std::size_t>(b0);
-                if (boneIndex >= boneStart && boneIndex < boneEnd) {
-                    const std::size_t localBoneIndex = boneIndex - boneStart;
-                    if (validBoneMatrices[localBoneIndex]) {
-                        vertex.position = glm::vec3(
-                            boneMatrices[localBoneIndex] * glm::vec4(sourceVertex.position, 1.0f)
-                        );
-                        vertex.normal = glm::normalize(
-                            boneNormalMatrices[localBoneIndex] * sourceVertex.normal
-                        );
-                        continue;
-                    }
-                }
-            }
-            glm::vec4 skinnedPosition(0.0f);
-            glm::vec3 skinnedNormal(0.0f);
-            float totalWeight = 0.0f;
-            for (int influenceIndex = 0; influenceIndex < 4; ++influenceIndex) {
-                const float weight = sourceVertex.boneWeights[influenceIndex];
-                const int signedBoneIndex = sourceVertex.boneIndices[influenceIndex];
-                if (weight <= 0.0f || signedBoneIndex < 0) {
-                    continue;
-                }
-                const std::size_t boneIndex = static_cast<std::size_t>(signedBoneIndex);
-                if (boneIndex < boneStart || boneIndex >= boneEnd) {
-                    continue;
-                }
-                const std::size_t localBoneIndex = boneIndex - boneStart;
-                if (!validBoneMatrices[localBoneIndex]) {
-                    continue;
-                }
-                skinnedPosition += boneMatrices[localBoneIndex] * glm::vec4(
-                    sourceVertex.position,
-                    1.0f
-                ) * weight;
-                skinnedNormal += boneNormalMatrices[localBoneIndex] *
-                    sourceVertex.normal * weight;
-                totalWeight += weight;
-            }
-            if (totalWeight > std::numeric_limits<float>::epsilon()) {
-                const float invTotalWeight = 1.0f / totalWeight;
-                vertex.position = glm::vec3(skinnedPosition) * invTotalWeight;
-                vertex.normal = glm::normalize(skinnedNormal * invTotalWeight);
-            } else {
-                const Vertex& bindVertex = mesh.bindPoseVertices[vertexIndex];
-                vertex.position = bindVertex.position;
-                vertex.normal = bindVertex.normal;
-            }
+        if (!skin || !skin(instance, palette)) {
+            skinVertices(mesh, instance, palette);
+            updatedVertexRanges.push_back({vertexStart, vertexCount});
         }
-        updatedVertexRanges.push_back({vertexStart, vertexCount});
         instance.bindPoseApplied = false;
         instance.bindPoseUploadFramesRemaining = 0;
     }
@@ -914,7 +927,8 @@ void PlayerIdle::update(bool resting, float deltaSeconds) {
 }
 
 std::vector<VertexRange> SimulationWorld::updateAnimations(SceneDocument& document, float deltaSeconds,
-    std::uint32_t frameCount, const PlayerController& player, std::optional<std::uint32_t> preview) {
+    std::uint32_t frameCount, const PlayerController& player, std::optional<std::uint32_t> preview,
+    const SkinningSink& skin) {
     auto& mesh = document.mesh;
     const auto configure = [&](SkeletalAnimationInstance& instance) {
         if (preview == instance.ownerNodeId) return false;
@@ -991,7 +1005,7 @@ std::vector<VertexRange> SimulationWorld::updateAnimations(SceneDocument& docume
         instance.timeSeconds = state.animationTime;
         return true;
     };
-    auto ranges = updateSkeletalMesh(mesh, deltaSeconds, frameCount, configure);
+    auto ranges = updateSkeletalMesh(mesh, deltaSeconds, frameCount, configure, skin);
     // Apply after both patrol contact correction and this frame's pose evaluation.
     for (const auto& a : document.attachments) {
         const auto* model = document.resolve(document.reference(a.model));

@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#define VULKCORE_PAINTED_SPECIALIZATION
 
 // 草叶与花卡的片元阶段。按实例渐隐，用草甸共享色调、透光近似和场景雾为植被着色。
 
@@ -78,7 +79,7 @@ vec3 yellowFlower(vec2 uv) {
 
 void main() {
     vec3 shadowNormal = sunReceiverNormal(fragWorldPosition);
-    if (fragLod > 5.5) {
+    if (!paintedVariant && fragLod > 5.5) {
         float light;
         float edge = woodlandEdge(fragBladeUv, fragVariation, light);
         if (edge > 0.0) discard;
@@ -103,7 +104,7 @@ void main() {
     vec3 ambient = max(ubo.ambientLight.rgb, vec3(0.0)) * max(ubo.ambientLight.a, 0.0);
     vec3 sunlight = max(ubo.sunLightColor.rgb, vec3(0.0)) * max(ubo.sunLightDirection.w, 0.0);
 
-    if (fragLod > 4.5) { // GrassLod::TerrainDetail
+    if (!paintedVariant && fragLod > 4.5) { // GrassLod::TerrainDetail
         if (fragCanopyBlend == 5.0) {
             vec3 foot, tip, heart;
             flowerColors(variation, fragMapColor.x, foot, tip, heart);
@@ -172,7 +173,7 @@ void main() {
         return;
     }
 
-    if (nearBlade || billboard) {
+    if (paintedVariant || nearBlade || billboard) {
         if (paintedTerrain()) {
             // Sample light at the foot for a consistent silhouette from root to tip.
             float light = sunVisibility(fragFoot.xyz, normal) * smoothstep(0.03, 0.61, facing);

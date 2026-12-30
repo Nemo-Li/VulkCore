@@ -30,6 +30,9 @@ layout(push_constant) uniform MaterialPushConstants {
 } material;
 
 layout(location = 0) out vec4 outColor;
+#ifdef VULKCORE_SNAPSHOT
+layout(location = 1) out vec4 snapshotColor;
+#endif
 
 // 对 P(u,v) 应用链式法则，由屏幕上的位置和 UV 差分解出 ∂P/∂u，省去顶点切线属性。
 // UV 雅可比接近奇异时无法稳定求逆，此时回退到插值几何法线。
@@ -105,4 +108,7 @@ void main() {
     litColor += specularLight * specularFactor * mix(0.12, 0.5, metallic) * specularMapFactor * sunlightVisibility;
     litColor += max(material.waterSurface.rgb, vec3(0.0)) * max(material.waterSurface.a, 0.0);
     outColor = vec4(applySceneFog(litColor, sceneFogAt(fragWorldPosition)), baseColor.a * opacity);
+#ifdef VULKCORE_SNAPSHOT
+    snapshotColor = outColor;
+#endif
 }

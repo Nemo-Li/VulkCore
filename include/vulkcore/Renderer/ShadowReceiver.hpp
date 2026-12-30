@@ -33,8 +33,11 @@ public:
         // field_foliage.vert samples at the spray centre + 0.25 m along the
         // normal, then up to 3.3 * 1.5 * 1.9 m toward the sun. The largest
         // thinned card has a half-diagonal of 2 * 1.16 * 1.5 / sqrt(2 * 0.42).
-        const bool meadow = frame.terrainStyle.x > 0.5f;
-        const float lateralPad = meadow ? 4.1f : 3.0f;
+        // Painted tiles also sample at leaf anchors and at the roots of
+        // displaced grass blades. Include their full reach at the current scale.
+        const bool meadow = std::abs(frame.terrainStyle.x) > 0.5f;
+        const float lateralPad = frame.paintedTerrain() ? 4.1f * std::max(1.f, frame.terrainStyle.y)
+                                                        : (meadow ? 4.1f : 3.0f);
         const float sunOffset = meadow ? 3.3f * 1.5f * 1.9f : 0.0f;
         // The furthest 3x3 PCF tap is 1.5 texels away on each axis. Its
         // receiver-plane depth adjustment divides by a cosine of at least 0.13.

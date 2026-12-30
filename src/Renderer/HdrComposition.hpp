@@ -3,6 +3,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include <vulkan/vulkan.h>
@@ -11,6 +12,7 @@
 
 namespace VulkCore {
 
+struct SceneRenderTarget;
 class Buffer;
 class SwapChain;
 class Texture;
@@ -26,14 +28,17 @@ public:
     HdrComposition(VulkanContext& context, const SwapChain& swapChain,
                    const HdrSettings& settings,
                    const std::vector<std::unique_ptr<Buffer>>& sceneUniforms,
-                   const ShaderLookup& shader, bool realtimePost = false);
+                   const ShaderLookup& shader, bool realtimePost, std::span<const SceneRenderTarget> scenes);
     ~HdrComposition();
 
     HdrComposition(const HdrComposition&) = delete;
     HdrComposition& operator=(const HdrComposition&) = delete;
 
     VkRenderPass geometryPass() const { return geometryPass_; }
-    void beginGeometry(VkCommandBuffer commands, std::size_t frame, glm::vec3 background) const;
+    VkRenderPass sharedPass() const { return sharedPass_; }
+    void beginShared(VkCommandBuffer commands, std::size_t frame, glm::vec3 background) const;
+    void splitDepth(VkCommandBuffer commands, std::size_t frame, const SceneRenderTarget& scene) const;
+    void beginGeometry(VkCommandBuffer commands, std::size_t frame, glm::vec3 background, bool resume = false) const;
     using PostDraw = std::function<unsigned(unsigned)>;
     void beginPresentation(VkCommandBuffer commands, std::size_t frame,
                            VkFramebuffer framebuffer, const HdrSettings& settings,
@@ -57,6 +62,7 @@ private:
     };
     struct Frame {
         Target geometry;
+        VkFramebuffer shared = VK_NULL_HANDLE;
         Target luminance;
         std::vector<Target> down;
         std::vector<Target> up;
@@ -90,6 +96,8 @@ private:
     VkExtent2D extent_{};
     bool encodeSrgb_ = false;
     VkRenderPass geometryPass_ = VK_NULL_HANDLE;
+    VkRenderPass sharedPass_ = VK_NULL_HANDLE;
+    VkRenderPass resumePass_ = VK_NULL_HANDLE;
     VkRenderPass filterPass_ = VK_NULL_HANDLE;
     VkRenderPass effectPostPass_ = VK_NULL_HANDLE;
     VkRenderPass aaPass_ = VK_NULL_HANDLE;

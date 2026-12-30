@@ -72,6 +72,7 @@ struct TargetSet {
     VkRenderPass renderPass_ = VK_NULL_HANDLE;
     VkRenderPass directSdrRenderPass_ = VK_NULL_HANDLE;
     VkRenderPass sceneRenderPass_ = VK_NULL_HANDLE;
+    VkRenderPass sceneLoadPass_ = VK_NULL_HANDLE;
     std::unique_ptr<HdrComposition> hdrComposition_;
     std::vector<SceneRenderTarget> sceneRenderTargets_;
     struct SunShadowTarget {
@@ -91,10 +92,12 @@ struct TargetSet {
     bool sunShadowsActive_ = false;
 };
 
+struct SkinningResources;
 struct MeshBuffers {
     std::vector<std::unique_ptr<Buffer>> vertices;
     std::unique_ptr<Buffer> indices;
     std::unique_ptr<Buffer> residentVertices;
+    std::shared_ptr<SkinningResources> skinning;
 };
 
 struct UploadCache {
@@ -148,10 +151,12 @@ struct UploadCache {
     std::unique_ptr<Buffer> grassIndexBuffer_;
     std::unique_ptr<Buffer> grassIndirectReadbackBuffer_;
     std::array<std::unique_ptr<Buffer>, kMaxFramesInFlight> playerAfterimageBuffers_;
+    // Per-slot staging for animated ranges, or full vertex buffers on the host fallback.
     std::vector<std::unique_ptr<Buffer>> vertexBuffers_;
     std::unique_ptr<Buffer> indexBuffer_;
     std::unique_ptr<Buffer> residentVertices;
-    bool verticesPatched = false;
+    std::shared_ptr<SkinningResources> skinning;
+    std::vector<VkBufferCopy> vertexCopies;
     std::vector<std::unique_ptr<Buffer>> particleVertexBuffers_;
     std::vector<std::unique_ptr<Buffer>> boundingBoxVertexBuffers_;
     std::vector<std::unique_ptr<Texture>> materialTextures_;
@@ -223,7 +228,11 @@ public:
     void initialize(Window* window);
     void configureHdrComposition(const HdrSettings& settings, bool realtimePost);
     void collectRetiredMeshes();
-    void uploadVertexSlot(std::size_t slot, std::span<const Vertex> vertices, bool cacheStatic = false);
+    void uploadVertexSlot(std::size_t slot, std::span<const Vertex> vertices, bool preferDeviceLocal = true);
+    void recordVertexUpdates(VkCommandBuffer commandBuffer) const;
+    void prepareSkinning(const MeshData& mesh);
+    bool canSkin(const SkeletalAnimationInstance& instance) const;
+    void recordSkinning(VkCommandBuffer commands, const RenderPacket& packet);
     void prepareReadback(bool diagnostics);
     FramePlan plan(const RenderPacket& packet, bool capture) const;
     PresentStatus submitFrame(const FrameTicket&, const RenderPacket&, const FramePlan&);
@@ -281,11 +290,14 @@ public:
         const ShaderConfiguration& configuration,
         const MaterialData& material,
         VkRenderPass pass,
-        VkCullModeFlags cullMode
+        VkCullModeFlags cullMode, bool paintedVariant = false
     );
     VkPipeline graphicsPipelineForMaterial(
-        const MaterialData& material, bool hdr, VkCullModeFlags cullMode
+        const MaterialData& material, bool hdr, VkCullModeFlags cullMode, bool paintedBlades = false
     );
+    // Live shader edits use the two independent passes until the next build.
+    bool sharedSnapshotEnabled_ = true;
+    VkPipeline sharedSnapshotPipeline(const MaterialData& material, bool paintedTerrain);
     VkPipeline computePipelineForMaterial(const MaterialData& material);
     std::string graphicsPipelineKey(
         const ShaderConfiguration& configuration,

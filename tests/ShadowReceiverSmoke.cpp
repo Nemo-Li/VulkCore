@@ -59,6 +59,13 @@ void check(float scale) {
     require(canopy.uvBounds().x <= u - margin && canopy.uvBounds().z >= u + margin,
             "Scissor clipped the sunward canopy sample");
 
+    frame.terrainStyle = {-1, 2, 0, 0};
+    const ShadowReceiver painted(frame, 0);
+    require(!painted.outside(identity, edgeCaster, edgeCaster), "Painted canopy anchor lost");
+    require(painted.uvBounds().x <= u - margin && painted.uvBounds().z >= u + margin,
+            "Painted canopy PCF clipped");
+    require(!painted.outside(identity, {0, 6, -1}, {0, 6, -1}), "Tall grass root lost");
+
     // Sweep a slanted sun over samples on all frustum edges. The camera
     // moves independently of the terrain's origin and normalization scale.
     const auto sun = glm::normalize(glm::vec3(-0.60f, 0.70f, 0.38f));
