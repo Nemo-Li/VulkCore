@@ -178,16 +178,24 @@ void main() {
     gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
     fragWindGust = 0.0;
     fragClumpTint = 0.5;
-    if (fadeOut <= 0.0 || visibility <= dither) return;
-
-    if (!paintedVariant && lod > 5.5) { // DistantWoods, far silhouettes from field_woods.vert.
-        float size = smoothstep(fade.x, fade.y, distanceWorld);
-        if (size <= 0.0) return;
+    if (!paintedVariant && lod > 5.5) {
+        // Stagger the inner edge of each grove so it doesn't form a ring
+        // of identical saplings. Planted trees replace their mesh at full size.
+        bool planted = inMotion.x > 0.0;
+        if ((material.textureFlags & 1u) == 0u) return;
+        float start = mix(fade.x, fade.y - 32.0, inMotion.w);
+        float size = planted ? step(inMotion.x, distanceWorld) : smoothstep(start, start + 32.0, distanceWorld);
+        if (size <= 0.0 || (!planted && visibility <= dither)) return;
         vec3 toward = inverse(mat3(model)) * cameraDelta;
         vec3 side = normalize(vec3(toward.z, 0.0, -toward.x));
-        fragBladeUv = vec2(float(gl_VertexIndex & 1) * 1.16 - 0.58, float(gl_VertexIndex / 2) * 1.08);
-        float width = inMotion.w > 0.72 ? 0.62 : 1.05;
-        vec3 local = side * (fragBladeUv.x * width) + vec3(0.0, fragBladeUv.y, 0.0);
+        vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex / 2);
+        int tile = int(inMotion.y);
+        vec2 cell = vec2(tile & 1, tile / 2);
+        // All four trunks end at ~95% of the cell. Keep that point just
+        // below the terrain and reserve a gutter for the neighbouring crown.
+        fragBladeUv = (cell + vec2(mix(0.015, 0.985, corner.x), mix(0.965, 0.025, corner.y))) * 0.5;
+        float width = mix(1.0, 1.16, inMotion.w);
+        vec3 local = side * ((corner.x - 0.5) * width) + vec3(0.0, corner.y - 0.03, 0.0);
         vec3 tree = root + local * (inRootHeight.w * size);
         fragWorldPosition = (model * vec4(tree, 1.0)).xyz;
         gl_Position = ubo.projection * ubo.view * vec4(fragWorldPosition, 1.0);
@@ -195,6 +203,7 @@ void main() {
         fragVariation = inMotion.w;
         return;
     }
+    if (fadeOut <= 0.0 || visibility <= dither) return;
 
     float shortGrass = 0.0;
     if (legacyRoadBrush) {

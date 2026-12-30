@@ -69,7 +69,20 @@ std::size_t Renderer::meadowTreeModel(const std::filesystem::path& recipe, std::
         if (found != placementModels_.end()) return found->second;
     }
     const auto index = appendStaticModel(MeadowTrees::treeMesh(Meadow::readSettings(resolved), *tree));
-    forestModels_[index].meadowCrown = MeadowTrees::crown(MeadowTrees::clearingTrees[*tree]);
+    const auto& plant = MeadowTrees::clearingTrees[*tree];
+    auto& model = forestModels_[index];
+    model.meadowCrown = MeadowTrees::crown(plant);
+    // Match the crown tops before wind/culling padding. Leave unmatched
+    // species (notably conifers) on their native geometry.
+    if (terrainMeadowShading_ && kGrassCrossCardsEnabled) {
+        const float size = static_cast<float>(plant.size);
+        switch (plant.kind) {
+        case 0: model.billboard = ForestModel::Billboard{0, 8.3f * size}; break;
+        case 1: model.billboard = ForestModel::Billboard{1, 8.95f * size}; break;
+        case 3: model.billboard = ForestModel::Billboard{2, 8.75f * size}; break;
+        case 5: model.billboard = ForestModel::Billboard{3, 9.08f * size}; break;
+        }
+    }
     if (group == MeadowTrees::defaultGroup) placementModels_.emplace(resolved, index);
     return index;
 }
@@ -93,7 +106,7 @@ void Renderer::buildForest(const TerrainScene& terrain) {
         }
         try {
             if (MeadowTrees::isRecipe(config.model)) {
-                // The distant canopy uses a progressively thinned spray stream.
+                // Meadow trees support both thinned sprays and distant cards.
                 species.push_back({&config, meadowTreeModel(config.model, config.group), true});
                 weights.push_back(config.weight);
                 continue;

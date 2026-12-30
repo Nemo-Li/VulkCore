@@ -161,6 +161,7 @@ public:
     void setTerrainDetails(std::vector<TerrainDetailVariant> variants);
     void setDetailSurfaceMaterials(const std::array<glm::vec3, 256>& materials);
     void setDetailTrees(std::vector<TerrainDetailTree> trees);
+    void setTreeBillboards(std::vector<GrassInstance> trees);
 
     const std::vector<GrassInstance>& instances() const { return instances_; }
     const std::vector<GrassDrawRange>& ranges() const { return ranges_; }
@@ -190,6 +191,7 @@ private:
     std::array<std::vector<std::size_t>, static_cast<std::size_t>(TerrainDetailHabitat::Count)> detailLayers_;
     std::array<glm::vec3, 256> detailMaterials_{}; // Exposed rock or snow, beach sand, and stony ground.
     std::map<CellCoordinate, std::vector<TerrainDetailTree>> detailTrees_;
+    Cell plantedWoods_;
     std::optional<CellCoordinate> anchor_;
     std::optional<std::uint32_t> meadowSeed_;
     std::uint64_t generation_ = 0;

@@ -177,6 +177,7 @@ private:
         std::vector<std::uint8_t> missingIds;
         std::array<glm::vec3, 256> detailMaterials{};
         glm::ivec3 roadMaterialLayers{-1}; // x = dirt/mud, y = gravel/soil+stone, z = grass
+        glm::ivec3 meadowRockLayers{-1}; // cliff, grass-covered cliff, mossy rock
     };
     static TerrainMaterialImages decodeTerrainMaterials(const TerrainScene& terrain,
         const std::filesystem::path& terrainRoot, const std::atomic<bool>* cancelled);

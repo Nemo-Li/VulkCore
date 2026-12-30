@@ -1,4 +1,5 @@
 #include "vulkcore/Renderer/Frustum.hpp"
+#include "vulkcore/Terrain/CliffMaterial.hpp"
 #include "vulkcore/Terrain/Grass.hpp"
 #include "vulkcore/Terrain/MeadowDetails.hpp"
 #include <cstring>
@@ -234,6 +235,20 @@ void checkArchiveMaterialLayers() {
             files[17] == "Rock_LargeCliff_A" && files[17] == files[29] &&
             files[87] == "Rock_RockBeachCoral_A",
             "terrain archive rock classification must follow file metadata in material ID order");
+        using VulkCore::CliffMaterial;
+        using VulkCore::cliffMaterial;
+        require(cliffMaterial(files[34]) == CliffMaterial::Volcanic &&
+            cliffMaterial(files[35]) == CliffMaterial::Volcanic &&
+            cliffMaterial(files[8]) == CliffMaterial::Snow &&
+            cliffMaterial(files[49]) == CliffMaterial::Snow &&
+            cliffMaterial(files[53]) == CliffMaterial::Snow &&
+            cliffMaterial(files[19]) == CliffMaterial::RedRock &&
+            cliffMaterial(files[70]) == CliffMaterial::RedRock &&
+            cliffMaterial(files[68]) == CliffMaterial::Stone &&
+            cliffMaterial(files[16]) == CliffMaterial::Meadow &&
+            cliffMaterial(files[17]) == CliffMaterial::Meadow &&
+            cliffMaterial(files[84]) == CliffMaterial::Meadow,
+            "regional cliffs must keep their mapped textures without replacing meadow ledges");
     }
 }
 
@@ -291,6 +306,16 @@ void checkMaterialMaps() {
         "both sides of a shared edge must include the neighboring sample");
     require(std::equal(firstSample.begin(), firstSample.end(), sample(0, 0, padded / 2)),
         "an outer edge must clamp to its nearest sample");
+
+    auto upload = complete.pixels;
+    std::array<CliffMaterial, 256> cliffs{};
+    cliffs[0] = CliffMaterial::Snow;
+    cliffs[1] = CliffMaterial::Volcanic;
+    encodeCliffMaterials(upload, cliffs);
+    const auto shared = sample(1, 0, padded / 2) - complete.pixels.begin();
+    require(upload[shared] == 1 && upload[shared + 1] == 0 && upload[shared + 2] == 64 &&
+        upload[shared + 3] == (3 | (2 << 4)) && complete.pixels[shared + 3] == 17,
+        "cliff metadata must follow compact layers through gutters without changing IDs or weights");
 
     std::array<glm::vec4, 256> palette;
     palette.fill(glm::vec4(0.0f));
@@ -939,6 +964,18 @@ void checkGrassCoverage() {
     const auto* grove = nearest(bladeProbe, GrassLod::DistantWoods);
     require(grove && grove->rootHeight.w > 0.0f, "painted terrain must place distant woods on the grass map");
     const auto stableTree = grove->rootHeight;
+    const auto stableSprite = grove->motion;
+    std::array<bool, 4> treeTypes{};
+    for (const auto& range : grass.ranges()) {
+        if (range.lod != GrassLod::DistantWoods) continue;
+        for (std::uint32_t i = 0; i < range.instanceCount; ++i) {
+            const auto motion = grass.instances()[range.firstInstance + i].motion;
+            require(motion.x == 0 && motion.y >= 0 && motion.y < 4 && motion.y == std::floor(motion.y),
+                "decorative trees must select a valid atlas tile");
+            treeTypes[static_cast<unsigned>(motion.y)] = true;
+        }
+    }
+    require(std::count(treeTypes.begin(), treeTypes.end(), true) > 1, "a hillside needs varied tree silhouettes");
     const auto treeGrass = scene->grassAtWorld({stableTree.x, stableTree.z});
     require(treeGrass && treeGrass->height > 0.0f, "trees must stay on vegetated ground");
     grass.setMeadowShading(false);
@@ -947,7 +984,14 @@ void checkGrassCoverage() {
     grass.setMeadowShading(true);
     grass.update(*scene, bladeProbe);
     grove = nearest(bladeProbe, GrassLod::DistantWoods);
-    require(grove && grove->rootHeight == stableTree, "rebuilding the same hillside must preserve its silhouettes");
+    require(grove && grove->rootHeight == stableTree && grove->motion == stableSprite,
+        "rebuilding the same hillside must preserve its silhouettes");
+    const GrassInstance planted{{bladeProbe.x, 0, bladeProbe.y, 8}, {0, 1, 0, 0}, {145, 2, 0, 0.5f}};
+    grass.setTreeBillboards({planted});
+    require(grass.update(*scene, bladeProbe), "planted tree changes must refresh the instance stream");
+    grove = nearest(bladeProbe, GrassLod::DistantWoods);
+    require(grove && grove->rootHeight == planted.rootHeight && grove->motion == planted.motion,
+        "planted trees must retain their own switch distance and species");
 
     std::filesystem::resize_file(greenPath, 100);
     bool rejected = false;

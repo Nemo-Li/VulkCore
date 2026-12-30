@@ -76,9 +76,13 @@ void main() {
     float fadeIn = billboard ? smoothstep(fade.x, fade.y, distanceWorld) : 1.0;
     float fadeOut = 1.0 - smoothstep(fade.z, fade.w, distanceWorld);
     float visibility = billboard ? fadeIn * cull.screenParams.w : fadeOut;
-    if (slot == 6u && distanceWorld <= fade.x) return;
-    float dither = bladeDither(root.xz);
-    if (fadeOut <= 0.0 || visibility <= dither) return;
+    if (slot == 6u && inst.mx > 0.0) {
+        // Persistent forest trees have their own mesh-to-card distance.
+        if (distanceWorld < inst.mx) return;
+    } else {
+        if (slot == 6u && distanceWorld <= mix(fade.x, fade.y - 32.0, inst.mw)) return;
+        if (fadeOut <= 0.0 || visibility <= bladeDither(root.xz)) return;
+    }
 
     // 2. CrossCard (slot 1) screen coverage culling (matches shader_grass.vert)
     if (billboard) {

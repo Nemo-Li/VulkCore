@@ -224,6 +224,14 @@ void GrassCoverage::setDetailTrees(std::vector<TerrainDetailTree> trees) {
     invalidate();
 }
 
+void GrassCoverage::setTreeBillboards(std::vector<GrassInstance> trees) {
+    plantedWoods_ = {};
+    plantedWoods_.minimum = glm::vec3(std::numeric_limits<float>::max());
+    plantedWoods_.maximum = glm::vec3(std::numeric_limits<float>::lowest());
+    for (const auto& tree : trees) plantedWoods_.append(tree, 0.0f);
+    anchor_.reset();
+}
+
 void GrassCoverage::invalidate() {
     anchor_.reset();
     meadowSeed_.reset();
@@ -312,7 +320,10 @@ void GrassCoverage::appendCell(
                 if (road.valid && road.normalized < 1.48f) continue;
                 const float height = std::lerp(5.0f, 13.5f, hash01(seed + 3u));
                 const glm::vec4 foot(point.x, *ground - 0.35f, point.y, height);
-                cell.append({foot, {0, 1, 0, 0}, {0, 0, 0, hash01(seed + 4u)}}, 0.0f);
+                // Row-major atlas: spreading green, dark oak, gold, upright green.
+                const float pick = hash01(seed + 4u);
+                const float tile = pick < 0.40f ? 0.f : pick < 0.72f ? 1.f : pick < 0.82f ? 2.f : 3.f;
+                cell.append({foot, {0, 1, 0, 0}, {0, tile, 0, hash01(seed + 5u)}}, 0.0f);
                 continue;
             }
             if (flower && hash01(seed) > flowerChance) continue;
@@ -763,6 +774,14 @@ bool GrassCoverage::update(const TerrainScene& terrain, glm::vec2 center) {
         }
         if (lod == GrassLod::DistantWoods) {
             if (!meadowShading_ || !kGrassCrossCardsEnabled) continue;
+            // Real trees persist beyond the decorative cell cache. Keep both
+            // batches contiguous for the same compute/indirect draw.
+            if (!plantedWoods_.instances.empty()) {
+                ranges_.push_back({lod, static_cast<std::uint32_t>(instances_.size()),
+                    static_cast<std::uint32_t>(plantedWoods_.instances.size()),
+                    plantedWoods_.minimum, plantedWoods_.maximum});
+                instances_.insert(instances_.end(), plantedWoods_.instances.begin(), plantedWoods_.instances.end());
+            }
         } else if (lod == GrassLod::TerrainDetail) {
             if (!terrainDetails_ || terrainDetails_->empty()) continue;
         } else if (!isGrassVegetation(lod) && terrainDetails_) {

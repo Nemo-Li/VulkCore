@@ -227,6 +227,40 @@ void extraction() {
         !empty.preview && empty.particles.empty(), "frame lifetime");
 }
 
+void forestBillboards() {
+    constexpr auto woods = static_cast<std::uint32_t>(GrassLod::DistantWoods);
+    MaterialData material;
+    material.shaderConfiguration.shader(ShaderStage::Vertex) = kGrassVertexShader;
+    MeshPart layer{0, 0, 0, kGrassLodNodeBase + woods};
+    ForestModel tree{{glm::vec3(-1), glm::vec3(1)}, {{0, 6, 0}}};
+    tree.billboard = ForestModel::Billboard{1, 9.0f};
+    ForestInstance planted{0, glm::mat4(1), 2};
+    RenderWorldView world;
+    world.parts = {&layer, 1};
+    world.materials = {&material, 1};
+    world.models = {&tree, 1};
+    world.forest = {&planted, 1};
+    world.grassReady = world.shadows = true;
+    GrassDrawRange range{GrassLod::DistantWoods, 0, 1};
+    RenderPacket inputs;
+    inputs.grassRanges = {&range, 1};
+    FrameStorage storage;
+    inputs.worldEye = {0, 80, kTreeBillboardDistance - 1};
+    const auto nearTree = RenderExtract::extract(world, storage, inputs);
+    check(nearTree.opaque.size() == 2 && nearTree.casters.size() == 1,
+        "a planted tree needs its mesh and shadow inside the horizontal switch distance");
+    storage.clear();
+    inputs.worldEye.z = kTreeBillboardDistance;
+    const auto farTree = RenderExtract::extract(world, storage, inputs);
+    check(farTree.opaque.size() == 1 && farTree.opaque.front().grassLod == GrassLod::DistantWoods &&
+        farTree.casters.empty(), "the billboard must replace all distant mesh passes");
+    storage.clear();
+    world.grassReady = false;
+    const auto fallback = RenderExtract::extract(world, storage, inputs);
+    check(fallback.opaque.size() == 1 && !fallback.opaque.front().grassLod && fallback.casters.size() == 1,
+        "a missing woods layer must keep the tree mesh");
+}
+
 struct Harness {
     std::string order;
     std::optional<PresentStatus> skip;
@@ -293,5 +327,6 @@ int main() {
     inheritedMaterials();
     visibility();
     extraction();
+    forestBillboards();
     scheduling();
 }

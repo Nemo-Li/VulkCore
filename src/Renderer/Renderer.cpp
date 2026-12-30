@@ -94,7 +94,8 @@ Renderer::~Renderer() {
         return;
     }
 
-    gpu_.frames.context_->waitIdle();
+    // A lost device can be the reason we're unwinding. Never throw from teardown.
+    vkDeviceWaitIdle(gpu_.frames.context_->device());
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
     effectEditorView_.reset();
 #endif

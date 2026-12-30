@@ -93,7 +93,7 @@ struct RenderPacket {
     GrassGrowthSettings grassGrowth;
     float grassHeightScale = 1.0f;
     float ochreDirtRatio = 0;
-    glm::ivec3 roadLayers{-1};
+    glm::ivec3 terrainLayers{-1}; // Meadow rocks or road materials, selected by terrain style.
     std::span<const std::uint32_t> roadIndex;
     std::uint64_t roadRevision = 0;
     std::size_t terrainCandidates = 0, terrainCulled = 0;

@@ -20,7 +20,6 @@ layout(location = 9) flat in vec4 fragFoot;
 #include "effect_lighting.glsl"
 #include "meadow_shading.glsl"
 #include "terrain_pasture.glsl"
-#include "meadow_woods.glsl"
 #include "meadow_flower_colors.glsl"
 #include "meadow_flower_disc.glsl"
 #include "sun_shadow.glsl"
@@ -80,10 +79,11 @@ vec3 yellowFlower(vec2 uv) {
 void main() {
     vec3 shadowNormal = sunReceiverNormal(fragWorldPosition);
     if (!paintedVariant && fragLod > 5.5) {
-        float light;
-        float edge = woodlandEdge(fragBladeUv, fragVariation, light);
-        if (edge > 0.0) discard;
-        vec3 color = woodlandPaint(light);
+        // Keep tiny crowns within their atlas cell even on the last ridge.
+        float mip = min(textureQueryLod(textureSampler, fragBladeUv).x, 5.0);
+        vec4 tree = textureLod(textureSampler, fragBladeUv, mip);
+        if (tree.a < 0.43) discard;
+        vec3 color = tree.rgb * mix(0.90, 1.10, fragVariation);
         SUN_SHADOW_COLOR(vec4(applySceneFog(color, sceneFogAt(fragWorldPosition, true)), material.opacity));
         return;
     }

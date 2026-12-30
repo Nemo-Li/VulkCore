@@ -167,6 +167,12 @@ RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& 
             const std::size_t lod = tree.fixedLod.value_or(
                 distance < kForestLod1Distance ? 0 : distance < kForestLod2Distance ? 1 : 2);
             if (visible) ++lodCounts[lod];
+            // Match the horizontal switch in shader_grass.vert. When the
+            // woods layer is disabled, keep the original tree and its shadow.
+            if (model.billboard && packet.activeGrassLods[static_cast<std::size_t>(GrassLod::DistantWoods)]) {
+                const auto delta = packet.worldEye - glm::vec3(tree.transform[3]);
+                if (glm::length(glm::vec2(delta.x, delta.z)) >= kTreeBillboardDistance) return;
+            }
             for (const auto& part : model.parts) {
                 const auto materialIndex = part.materialIndex;
                 if (materialIndex >= world.materials.size() || materialIndex >= world.materialSlots) continue;

@@ -403,9 +403,7 @@ void VulkanRenderer::recordCommandBuffer(
             materialPushConstants.waterFlow = grassFadeDistances(GrassLod::CrossCard, packet.camera.paintedTerrain());
             materialPushConstants.waterSurface = glm::vec4(
                 grassGroundCoverEnabled ? 1.0f : 0.0f,
-                static_cast<float>(packet.roadLayers.x),
-                static_cast<float>(packet.roadLayers.y),
-                static_cast<float>(packet.roadLayers.z)
+                glm::vec3(packet.terrainLayers)
             );
             materialPushConstants.metallic = packet.ochreDirtRatio;
         }

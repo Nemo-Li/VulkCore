@@ -90,7 +90,13 @@ void Renderer::refreshPlacementInstances() {
     placementInstances_.clear();
     terrainCrowns_.clear();
     std::vector<TerrainDetailTree> detailTrees;
+    std::vector<GrassInstance> billboards;
     const auto addDetailTree = [&](glm::vec3 root, const ForestModel& model, float scale) {
+        if (model.billboard) {
+            const auto [tile, height] = *model.billboard;
+            billboards.push_back({{root, height * scale}, {0, 1, 0, 0},
+                {kTreeBillboardDistance, static_cast<float>(tile), 0, 0.5f}});
+        }
         const glm::vec3 extent = model.bounds.maximum - model.bounds.minimum;
         const float radius = (model.meadowCrown ? model.meadowCrown->y :
             0.5f * std::max(extent.x, extent.z)) * scale;
@@ -138,6 +144,7 @@ void Renderer::refreshPlacementInstances() {
         }
     }
     if (meadowDetailModel_) meadowDetails_.setTrees(detailTrees);
+    grassCoverage_.setTreeBillboards(std::move(billboards));
     if (terrainDetailsEnabled_) grassCoverage_.setDetailTrees(std::move(detailTrees));
 }
 

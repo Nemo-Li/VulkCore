@@ -10,6 +10,7 @@
 #include "SceneLoadTask.hpp"
 #include "vulkcore/Renderer/Frustum.hpp"
 #include "vulkcore/Renderer/SceneProjection.hpp"
+#include "vulkcore/Terrain/CliffMaterial.hpp"
 #include "vulkcore/Terrain/MeadowTrees.hpp"
 #include "vulkcore/Utils/SbfresLoader.hpp"
 
@@ -953,7 +954,8 @@ std::map<unsigned, unsigned> readTerrainAlbedoBindings(const std::filesystem::pa
 void decodeTerrainAlbedoArchive(const std::filesystem::path& archivePath,
     const std::filesystem::path& tablePath, std::array<int, 256>& albedoLayers,
     DecodedTexturePixels& albedo, TextureColorSpace& colorSpace, std::array<bool, 256>& rockLayers,
-    std::array<glm::vec3, 256>& detailMaterials, glm::ivec3& roadMaterialLayers) {
+    std::array<glm::vec3, 256>& detailMaterials, glm::ivec3& roadMaterialLayers, glm::ivec3& meadowRockLayers,
+    std::array<CliffMaterial, 256>& cliffLayers) {
     const SbfresTextureArchive archive(archivePath);
     const auto entries = archive.entries();
     const auto entry = std::find_if(entries.begin(), entries.end(), [](const SbfresTextureInfo& info) {
@@ -966,10 +968,12 @@ void decodeTerrainAlbedoArchive(const std::filesystem::path& archivePath,
 
     const auto materialLayers = archive.readMaterialLayerIndices(index);
     std::vector<bool> rockSourceLayers(entry->layers);
+    std::vector<CliffMaterial> cliffSources(entry->layers);
     std::vector<glm::vec3> habitats(entry->layers, glm::vec3(0.0f));
     int bestDirtSource = -1, bestDirtScore = 0;
     int bestGravelSource = -1, bestGravelScore = 0;
     int bestGrassSource = -1, bestGrassScore = 0;
+    glm::ivec3 meadowRockSources(-1);
     std::string bestDirtName, bestGravelName, bestGrassName;
     try {
         const auto materialFiles = archive.readMaterialFileNames(index);
@@ -984,6 +988,10 @@ void decodeTerrainAlbedoArchive(const std::filesystem::path& archivePath,
                 const bool gravel = name.starts_with("Rock_Gravel") || has("Pebbly") ||
                     has("SoilAndStone") || has("MadAndStone") || has("DebriStone");
                 rockSourceLayers[layer] = rock;
+                cliffSources[layer] = cliffMaterial(name);
+                if (name == "Rock_LargeCliff_A") meadowRockSources.x = static_cast<int>(layer);
+                if (name == "Rock_LargeCliffAndGrass_A") meadowRockSources.y = static_cast<int>(layer);
+                if (name == "Rock_RoughRockMoss_A") meadowRockSources.z = static_cast<int>(layer);
                 habitats[layer] = {bareRock || name.starts_with("Snow_"), beach, gravel};
 
                 // Select representative BOTW MaterialAlb layers for road dirt/gravel/grass blending.
@@ -1075,20 +1083,26 @@ void decodeTerrainAlbedoArchive(const std::filesystem::path& archivePath,
         albedo.rgba.insert(albedo.rgba.end(), pixels.data.begin(), pixels.data.end());
         arrayIndex = albedo.layers++;
         rockLayers[arrayIndex] = rockSourceLayers[layer];
+        cliffLayers[arrayIndex] = cliffSources[layer];
     }
     for (const auto& [id, layer] : sourceLayers) {
         albedoLayers[id] = static_cast<int>(uploadedLayers.at(layer));
         detailMaterials[id] = habitats[layer];
     }
-    const auto resolveRoadLayer = [&](int sourceLayer) {
+    const auto resolveLayer = [&](int sourceLayer) {
         if (sourceLayer < 0) return -1;
         const auto found = uploadedLayers.find(static_cast<unsigned>(sourceLayer));
         return found != uploadedLayers.end() ? static_cast<int>(found->second) : -1;
     };
     roadMaterialLayers = {
-        resolveRoadLayer(bestDirtSource),
-        resolveRoadLayer(bestGravelSource),
-        resolveRoadLayer(bestGrassSource)
+        resolveLayer(bestDirtSource),
+        resolveLayer(bestGravelSource),
+        resolveLayer(bestGrassSource)
+    };
+    meadowRockLayers = {
+        resolveLayer(meadowRockSources.x),
+        resolveLayer(meadowRockSources.y),
+        resolveLayer(meadowRockSources.z)
     };
     std::cerr << "Terrain albedo: " << albedo.layers << '/' << entry->layers << " MaterialAlb layers from "
               << archivePath.string() << '\n';
@@ -1165,13 +1179,14 @@ Renderer::TerrainMaterialImages Renderer::decodeTerrainMaterials(const TerrainSc
     TerrainMaterialImages images;
     images.albedo.layers = 0;
     std::array<bool, 256> rockLayers{};
+    std::array<CliffMaterial, 256> cliffLayers{};
     if (terrain.materialTileCount() != 0) {
         const auto source = terrainRoot / "source";
         const auto archive = source / "Terrain.Tex.sbfres";
         const auto table = source / "material-albedo-layers.txt";
         if (std::filesystem::exists(archive) || std::filesystem::exists(table)) {
             decodeTerrainAlbedoArchive(archive, table, albedoLayers, images.albedo, images.albedoColorSpace,
-                rockLayers, images.detailMaterials, images.roadMaterialLayers);
+                rockLayers, images.detailMaterials, images.roadMaterialLayers, images.meadowRockLayers, cliffLayers);
         } else {
             decodeTerrainAlbedoPng(terrainRoot / "materials", albedoLayers, images.albedo);
         }
@@ -1182,6 +1197,7 @@ Renderer::TerrainMaterialImages Renderer::decodeTerrainMaterials(const TerrainSc
             buildTerrainPalette(images.albedo, images.albedoColorSpace, rockLayers), cancelled);
         images.macroAlbedo = {std::move(macro.pixels), macro.width, macro.height, 1};
         images.rockCoverage = {std::move(macro.rockCoverage), macro.width, macro.height, 1};
+        encodeCliffMaterials(layers.pixels, cliffLayers);
     }
     images.maps = {std::move(layers.pixels), kTerrainMaterialPaddedResolution,
         kTerrainMaterialPaddedResolution, layers.count};

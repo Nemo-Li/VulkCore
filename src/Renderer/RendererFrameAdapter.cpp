@@ -125,7 +125,8 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     packet.worldEye = cameraPosition_ / modelScale_ + modelCenter_;
     packet.roadIndex = roadIndex_;
     packet.roadRevision = roadIndexRevision_;
-    packet.roadLayers = gpu_.uploads.terrainRoadMaterialLayers_;
+    packet.terrainLayers = packet.camera.paintedTerrain()
+        ? gpu_.uploads.terrainMeadowRockLayers_ : gpu_.uploads.terrainRoadMaterialLayers_;
     packet.ochreDirtRatio = ochreDirtRatio_;
     packet.grassRevision = grassRevision_;
     packet.grassInstances = grassCoverage_.instances();

@@ -10,6 +10,8 @@ struct ForestModel {
     TerrainChunkBounds bounds;
     std::vector<MeshPart> parts;
     std::optional<glm::vec2> meadowCrown = std::nullopt; // local centre height and radius of one procedural tree
+    struct Billboard { unsigned tile; float height; };
+    std::optional<Billboard> billboard = std::nullopt;
 };
 struct ForestInstance {
     std::size_t modelIndex;
@@ -18,6 +20,7 @@ struct ForestInstance {
 };
 inline constexpr float kForestLod1Distance = 42.0f;
 inline constexpr float kForestLod2Distance = 115.0f;
+inline constexpr float kTreeBillboardDistance = 145.0f;
 
 struct PreviewView {
     const MeshData& mesh;

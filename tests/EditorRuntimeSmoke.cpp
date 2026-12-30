@@ -5,6 +5,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
+#include <chrono>
 #include <fstream>
 #include <sstream>
 #include <iostream>
@@ -195,7 +196,7 @@ void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, 
         << "\"\nplayer_present 1\nplayer_spawn_position -180 129.4 420\nsun_present 0\n";
     std::ofstream(mesh) << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
     {
-        Renderer renderer(window, scene);
+        Renderer renderer(window, {});
         WindowBindings bindings(window, renderer, WindowBindings::Drop::Editor);
         const auto resources = out / "resources";
         const auto textures = resources / "tex";
@@ -213,6 +214,14 @@ void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, 
             glfwPollEvents();
             check(renderer.drawFrame(), "Failed to present an editor frame");
         };
+        // Exercise the player minimap upload while the editor presents loading frames.
+        renderer.queueStartupScene(scene);
+        frame();
+        check(renderer.loadingScene(), "Terrain did not enter incremental loading");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+        while (renderer.loadingScene() && std::chrono::steady_clock::now() < deadline) frame();
+        check(!renderer.loadingScene() && !renderer.sceneLoadFailed() &&
+            fs::equivalent(session.document().path, scene), "Incremental terrain load failed");
         frame();
         editor.selectResource(preview);
         frame();

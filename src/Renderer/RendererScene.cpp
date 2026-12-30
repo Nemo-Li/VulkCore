@@ -281,6 +281,7 @@ void Renderer::initializeEmptyScene() {
     gpu_.uploads.terrainMacroAlbedo_.reset();
     gpu_.uploads.terrainRockCoverage_.reset();
     gpu_.uploads.terrainRoadMaterialLayers_ = glm::ivec3(-1);
+    gpu_.uploads.terrainMeadowRockLayers_ = glm::ivec3(-1);
     terrainResourcePath_.clear();
     roadLayoutPath_.clear();
     inlineRoadPathCount_ = 0;
@@ -673,7 +674,8 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetai
         material.name = name;
         material.roughness = 0.92f;
         material.doubleSided = true;
-        if (texture) material.texturePath = assetsDirectory_ / "textures" / texture;
+        if (texture) material.texturePath = (assetsDirectory_.empty() ? locateAssetsDirectory() : assetsDirectory_) /
+            "textures" / texture;
         material.shaderConfiguration.shader(ShaderStage::Vertex) =
             terrain.isMeadow() ? "shader_grass_meadow.vert" : kGrassVertexShader;
         material.shaderConfiguration.shader(ShaderStage::Fragment) =
@@ -683,7 +685,10 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetai
         session_.document_.mesh.materials.push_back(std::move(material));
         return index;
     };
-    const auto grassMaterial = makeMaterial("World Grass", nullptr);
+    // Painted blades use their own samplers. Share the existing material slot
+    // with the hillside atlas so saved material indices remain stable.
+    const auto grassMaterial = makeMaterial("World Grass",
+        terrainMeadowShading_ && kGrassCrossCardsEnabled ? "meadow_trees.png" : nullptr);
     const auto flowerMaterial = terrain.isMeadow() ? grassMaterial : terrainDetails
         ? makeMaterial("Terrain Flowers and Ground Details", nullptr)
         : makeMaterial("Meadow Wildflowers", "botw_wildflowers.png");
@@ -1414,6 +1419,8 @@ void Renderer::advanceSceneLoad() {
         sceneStatus_ = "Failed to load scene: " + std::string(error.what());
     }
     sceneLoad_.reset();
+    // Report the original failure even if the device is lost during cleanup.
+    if (sceneStatusFailed_) std::cerr << sceneStatus_ << '\n';
     if (sceneLoadApplying_ && sceneStatusFailed_) {
         clearSceneData();
         session_.markSaved();
@@ -1424,7 +1431,6 @@ void Renderer::advanceSceneLoad() {
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
         selectSceneWorkspace_ = true;
 #endif
-        std::cerr << sceneStatus_ << '\n';
     }
 }
 
@@ -1719,6 +1725,7 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 gpu_.uploads.terrainAlbedoLayers_ = std::move(albedo);
                 gpu_.uploads.terrainMaterialMaps_ = std::move(maps);
                 gpu_.uploads.terrainRoadMaterialLayers_ = images.roadMaterialLayers;
+                gpu_.uploads.terrainMeadowRockLayers_ = images.meadowRockLayers;
             } catch (const std::exception& error) {
                 warnResource("Terrain material textures", source.terrainPath, error.what());
             }
@@ -1748,6 +1755,8 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     }
     playerSpawnPosition_ = source.playerSpawnPosition;
     playerClickToMove_ = source.sceneClickToMove;
+    const std::span<const int> maps = gpu_.uploads.terrainMaterialMaps_ && assets.terrainMaterials
+        ? std::span<const int>(assets.terrainMaterials->layerForTile) : std::span<const int>{};
     const auto assemble = [&] {
         std::size_t firstUnmappedMaterial = std::numeric_limits<std::size_t>::max();
         const auto markMissingMaterialSlots = [&] {
@@ -1784,8 +1793,6 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
         if (assets.terrain) {
             try {
                 if (!assets.meadow) physicsWorld_->setTerrain(assets.terrainMesh);
-                const std::span<const int> maps = gpu_.uploads.terrainMaterialMaps_ && assets.terrainMaterials
-                    ? std::span<const int>(assets.terrainMaterials->layerForTile) : std::span<const int>{};
                 if (!assets.meadow) assets.terrainMesh.selectMaterialTiles(maps);
                 appendTerrainToScene(assets.terrainMesh);
                 terrainMeadowShading_ = source.terrainMeadowShading && !assets.meadow;
@@ -1812,13 +1819,6 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
                 appendWaterToScene(assets.waterMesh);
                 assets.waterMesh = {};
                 terrainScene_ = std::move(assets.terrain);
-                if (!assets.miniMap.rgba.empty()) {
-                    miniMapTexture_ = std::make_unique<Texture>(*gpu_.frames.context_, assets.miniMap, false,
-                        TextureColorSpace::Srgb, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                        VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-                    miniMapZoom_ = terrainScene_->hasRoadLayout() ? 3.0f : 1.0f;
-                }
-                gpu_.usesRoadMesh = terrainScene_->hasRoadLayout();
                 if (!terrainScene_->hasRoadLayout()) {
                     session_.roadPaint_ = std::move(source.savedRoadPaint);
                     ochreDirtRatio_ = source.savedOchreDirtRatio;
@@ -1927,6 +1927,18 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
             firstUnmappedMaterial = assembly.get();
         } else {
             firstUnmappedMaterial = assemble();
+        }
+        // Texture uploads share the graphics queue and command pool with
+        // loading frames. Only the render thread may submit them.
+        if (terrainScene_) {
+            gpu_.usesRoadMesh = terrainScene_->hasRoadLayout();
+            if (!assets.miniMap.rgba.empty()) {
+                constexpr auto clamp = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+                miniMapTexture_ = std::make_unique<Texture>(*gpu_.frames.context_, assets.miniMap, false,
+                    TextureColorSpace::Srgb, clamp, clamp);
+                miniMapZoom_ = gpu_.usesRoadMesh ? 3.0f : 1.0f;
+                assets.miniMap = {};
+            }
         }
     } catch (const std::exception& error) {
         sceneStatusFailed_ = true;

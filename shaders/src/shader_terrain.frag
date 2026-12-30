@@ -8,7 +8,6 @@
 #include "sun_shadow.glsl"
 #include "terrain_rock.glsl"
 #include "meadow_shading.glsl"
-#include "terrain_meadow.glsl"
 #include "terrain_road_weights.glsl"
 
 layout(location = 0) in vec2 fragMapUv;
@@ -53,12 +52,15 @@ struct TerrainProjection {
     vec3 weights;
 };
 
-vec3 sampleAlbedo(uint layer, TerrainProjection projection) {
+vec3 sampleAlbedo(uint layer, TerrainProjection projection, bool upright) {
     float slice = float(layer);
     vec3 color = vec3(0.0);
     if (projection.weights.x > 0.0) {
-        color += projection.weights.x *
-            textureGrad(albedoLayers, vec3(projection.uv.yz, slice), projection.dx.yz, projection.dy.yz).rgb;
+        // Keep strata horizontal on both wall projections.
+        vec2 uv = upright ? projection.uv.zy : projection.uv.yz;
+        vec2 dx = upright ? projection.dx.zy : projection.dx.yz;
+        vec2 dy = upright ? projection.dy.zy : projection.dy.yz;
+        color += projection.weights.x * textureGrad(albedoLayers, vec3(uv, slice), dx, dy).rgb;
     }
     if (projection.weights.y > 0.0) {
         color += projection.weights.y *
@@ -71,25 +73,40 @@ vec3 sampleAlbedo(uint layer, TerrainProjection projection) {
     return color;
 }
 
-uvec3 readMaterial(ivec2 coordinate) {
-    return uvec3(round(texelFetch(materialMaps, ivec3(coordinate, fragMapLayer), 0).rgb * 255.0));
+uvec4 readMaterial(ivec2 coordinate) {
+    return uvec4(round(texelFetch(materialMaps, ivec3(coordinate, fragMapLayer), 0) * 255.0));
 }
 
-vec3 blendLayers(vec3 first, vec3 second, uint weight) {
+// CliffMaterial in the upload map describes the shading, never the texture
+// index. The cliff pass returns premultiplied colour and regional coverage.
+vec4 sampleTerrainLayer(uint layer, uint kind, TerrainProjection projection, bool regional) {
+    if (regional && kind == 0u) return vec4(0.0);
+    vec3 color = sampleAlbedo(layer, projection, regional);
+    if (regional) {
+        // Match the painted palette while preserving the archive's colour
+        // variation, including the two different volcanic rock layers.
+        if (kind == 2u) color = color * 1.29 + vec3(0.025, 0.032, 0.043);
+        else if (kind == 3u) color *= 1.85;
+        else if (kind == 4u) color *= vec3(2.65, 1.94, 1.74);
+        else color *= 2.25;
+    }
+    return vec4(color, 1.0);
+}
+
+vec4 blendLayers(vec4 first, vec4 second, uint weight) {
     if (weight == 255u) return first;
     if (weight == 0u) return second;
     return mix(second, first, float(weight) / 255.0);
 }
 
-vec3 sampleMaterial(uvec3 sampleBytes, TerrainProjection projection) {
-    if (sampleBytes.z == 255u || sampleBytes.x == sampleBytes.y) return sampleAlbedo(sampleBytes.x, projection);
-    if (sampleBytes.z == 0u) return sampleAlbedo(sampleBytes.y, projection);
-    vec3 first = sampleAlbedo(sampleBytes.x, projection);
-    vec3 second = sampleAlbedo(sampleBytes.y, projection);
-    return mix(second, first, float(sampleBytes.z) / 255.0);
+vec4 sampleMaterial(uvec4 s, TerrainProjection projection, bool regional) {
+    if (s.z == 0u) return sampleTerrainLayer(s.y, s.w >> 4u, projection, regional);
+    vec4 first = sampleTerrainLayer(s.x, s.w & 15u, projection, regional);
+    if (s.z == 255u || s.x == s.y) return first;
+    return blendLayers(first, sampleTerrainLayer(s.y, s.w >> 4u, projection, regional), s.z);
 }
 
-vec3 sampleDetail(TerrainProjection projection) {
+vec4 sampleDetail(TerrainProjection projection, bool regional) {
     ivec2 interior = textureSize(materialMaps, 0).xy - 2;
     // Base samples are texel centers. At a shared edge both sides interpolate
     // the same two columns, one of which lives in the neighbor gutter.
@@ -99,28 +116,31 @@ vec3 sampleDetail(TerrainProjection projection) {
     vec2 fraction = fract(grid);
 
     // Blend each categorical sample before applying spatial interpolation.
-    uvec3 a = readMaterial(low);
-    uvec3 b = readMaterial(ivec2(high.x, low.y));
-    uvec3 c = readMaterial(ivec2(low.x, high.y));
-    uvec3 d = readMaterial(high);
+    uvec4 a = readMaterial(low);
+    uvec4 b = readMaterial(ivec2(high.x, low.y));
+    uvec4 c = readMaterial(ivec2(low.x, high.y));
+    uvec4 d = readMaterial(high);
+    if (regional && (a.w | b.w | c.w | d.w) == 0u) return vec4(0.0);
     // Identical layer pairs share UVs and explicit gradients. Keep all four
     // blend weights and the original interpolation order, including endpoints.
-    vec3 row0, row1;
+    vec4 row0, row1;
     if (a.xy == b.xy && a.xy == c.xy && a.xy == d.xy) {
-        vec3 first = sampleAlbedo(a.x, projection);
+        vec4 first = sampleTerrainLayer(a.x, a.w & 15u, projection, regional);
         if (a.x == a.y || (a.z == 255u && b.z == 255u && c.z == 255u && d.z == 255u)) {
             row0 = row1 = mix(first, first, fraction.x);
         } else {
-            vec3 second = sampleAlbedo(a.y, projection);
+            vec4 second = sampleTerrainLayer(a.y, a.w >> 4u, projection, regional);
             row0 = mix(blendLayers(first, second, a.z), blendLayers(first, second, b.z), fraction.x);
             row1 = mix(blendLayers(first, second, c.z), blendLayers(first, second, d.z), fraction.x);
         }
     } else {
-        row0 = mix(sampleMaterial(a, projection), sampleMaterial(b, projection), fraction.x);
-        row1 = mix(sampleMaterial(c, projection), sampleMaterial(d, projection), fraction.x);
+        row0 = mix(sampleMaterial(a, projection, regional), sampleMaterial(b, projection, regional), fraction.x);
+        row1 = mix(sampleMaterial(c, projection, regional), sampleMaterial(d, projection, regional), fraction.x);
     }
     return mix(row0, row1, fraction.y);
 }
+
+#include "terrain_meadow.glsl"
 
 void main() {
     vec3 dx = dFdx(fragTerrainPosition);
@@ -154,7 +174,7 @@ void main() {
         TerrainProjection projection = TerrainProjection(
             fragTerrainPosition / detailTileSize, dx / detailTileSize, dy / detailTileSize,
             rockProjectionWeights(geometricNormal, rock));
-        albedo = mix(albedo, sampleDetail(projection), nearBlend);
+        albedo = mix(albedo, sampleDetail(projection, false).rgb, nearBlend);
     }
 
     vec3 gradient = vec3(0.0);

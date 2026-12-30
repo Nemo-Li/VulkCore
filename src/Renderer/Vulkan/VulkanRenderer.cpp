@@ -47,6 +47,7 @@ VulkanRenderer::~VulkanRenderer() {
     uploads.terrainMacroAlbedo_.reset();
     uploads.terrainRockCoverage_.reset();
     uploads.terrainRoadMaterialLayers_ = glm::ivec3(-1);
+    uploads.terrainMeadowRockLayers_ = glm::ivec3(-1);
     uploads.fallbackTerrainLayers_.reset();
     uploads.particleTextures_.clear();
     uploads.skyboxTexture_.reset();

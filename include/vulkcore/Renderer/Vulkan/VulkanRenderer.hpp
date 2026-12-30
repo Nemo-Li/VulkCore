@@ -171,6 +171,7 @@ struct UploadCache {
     std::unique_ptr<Texture> terrainRockCoverage_;
     std::unique_ptr<Texture> fallbackTerrainLayers_;
     glm::ivec3 terrainRoadMaterialLayers_{-1};
+    glm::ivec3 terrainMeadowRockLayers_{-1};
     std::unordered_map<std::uint32_t, std::unique_ptr<Texture>> particleTextures_;
     std::unique_ptr<Texture> skyboxTexture_;
     std::unique_ptr<Texture> skyCloudFields_;
