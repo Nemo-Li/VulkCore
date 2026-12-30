@@ -6,6 +6,9 @@
 
 namespace VulkCore {
 
+#ifdef _WIN32
+bool launchEffectEditor();
+#else
 class EffectEditorView {
 public:
     explicit EffectEditorView(Window* window);
@@ -21,5 +24,6 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+#endif
 
 } // namespace VulkCore

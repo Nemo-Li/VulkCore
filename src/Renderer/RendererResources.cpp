@@ -650,61 +650,113 @@ void Renderer::appendPlayerMoveMarker(float deltaSeconds) {
         return;
     }
 
-    const float fade = 1.0f - glm::smoothstep(0.15f, 1.0f, progress);
-    const float radius = glm::mix(0.33f, 0.88f, progress);
-    const float halfThickness = glm::mix(0.065f, 0.022f, progress);
-    const glm::vec2 center(marker.position.x, marker.position.z);
-    const auto vertex = [&](glm::vec2 offset, float lift, const glm::vec4& color) -> std::optional<ParticleVertex> {
-        const glm::vec2 xz = center + offset;
-        const auto height = terrainScene_->renderedHeightAtWorld(xz);
-        if (!height) return std::nullopt;
-        const glm::vec3 position(xz.x, *height + lift, xz.y);
-        // Constant UV at the sprite center gives full triangle coverage.
-        return ParticleVertex{(position - modelCenter_) * modelScale_, glm::vec2(0.5f), color};
-    };
-    const auto triangle = [&](const auto& a, const auto& b, const auto& c) {
-        if (a && b && c) particleVertices_.insert(particleVertices_.end(), {*a, *b, *c});
-    };
-
     const auto first = static_cast<std::uint32_t>(particleVertices_.size());
-    const glm::vec4 ringColor(0.15f, 0.95f, 0.86f, 0.9f * fade);
-    const auto ringEdge = [&](std::size_t segment, float edgeRadius) {
-        const float angle = glm::two_pi<float>() * static_cast<float>(segment) / kMoveMarkerRingSegments;
-        return vertex(glm::vec2(std::cos(angle), std::sin(angle)) * edgeRadius, 0.12f, ringColor);
+    const float settle = glm::smoothstep(0.0f, 0.36f, progress);
+    const float fade = 1.0f - glm::smoothstep(0.38f, 1.0f, progress);
+    const glm::vec2 center(marker.position.x, marker.position.z);
+    const glm::vec3 sunlight(3.2f, 2.6f, 1.35f);
+    const glm::vec3 honey(1.55f, 0.66f, 0.065f);
+    const auto vertex = [&](glm::vec3 p, glm::vec3 color, float opacity) {
+        // Constant UV at the sprite center gives full triangle coverage.
+        return ParticleVertex{(p - modelCenter_) * modelScale_, glm::vec2(0.5f), {color, opacity}};
     };
-    auto inner = ringEdge(0, radius - halfThickness);
-    auto outer = ringEdge(0, radius + halfThickness);
-    for (std::size_t i = 1; i <= kMoveMarkerRingSegments; ++i) {
-        const auto nextInner = ringEdge(i, radius - halfThickness);
-        const auto nextOuter = ringEdge(i, radius + halfThickness);
-        triangle(inner, outer, nextOuter);
-        triangle(inner, nextOuter, nextInner);
-        inner = nextInner;
-        outer = nextOuter;
+
+    // Three tapered strokes spread over the actual ground, including on slopes.
+    const float radius = glm::mix(0.29f, 0.84f, progress * (2.0f - progress));
+    const float width = glm::mix(0.095f, 0.035f, progress);
+    const float arc = glm::two_pi<float>() / kMoveMarkerStrokes;
+    for (std::size_t stroke = 0; stroke < kMoveMarkerStrokes; ++stroke) {
+        std::optional<ParticleVertex> inner, outer;
+        for (std::size_t i = 0; i <= kMoveMarkerStrokeSegments; ++i) {
+            const float t = static_cast<float>(i) / kMoveMarkerStrokeSegments;
+            const float angle = arc * (stroke + t * 0.91f) + progress * 0.42f;
+            const glm::vec2 dir(std::cos(angle), std::sin(angle));
+            const float taper = 4.0f * t * (1.0f - t);
+            const auto edge = [&](float offset, glm::vec3 color) -> std::optional<ParticleVertex> {
+                const glm::vec2 xz = center + dir * (radius + offset * taper);
+                const auto y = terrainScene_->renderedHeightAtWorld(xz);
+                if (!y) return std::nullopt;
+                return vertex({xz.x, *y + 0.065f, xz.y}, color, fade * (0.45f + 0.55f * taper));
+            };
+            const auto a = edge(-width, honey);
+            const auto b = edge(width, sunlight);
+            if (inner && outer && a && b) {
+                particleVertices_.insert(particleVertices_.end(), {*inner, *outer, *b, *inner, *b, *a});
+            }
+            inner = a;
+            outer = b;
+        }
     }
 
-    const float arrowRadius = glm::mix(0.95f, 0.42f, glm::smoothstep(0.0f, 0.78f, progress));
-    // Let the arrowheads descend toward the ring. Their initial height keeps
-    // the click legible over the dense meadow canopy.
-    const float arrowLift = glm::mix(1.18f, 0.94f, progress);
-    const glm::vec4 arrowOutline(0.02f, 0.16f, 0.14f, fade);
-    const glm::vec4 arrowColor(0.43f, 1.0f, 0.92f, fade);
-    for (std::size_t i = 0; i < kMoveMarkerArrowCount; ++i) {
-        const float angle = glm::two_pi<float>() * static_cast<float>(i) / kMoveMarkerArrowCount;
-        const glm::vec2 outward(std::cos(angle), std::sin(angle));
-        const glm::vec2 tangent(-outward.y, outward.x);
-        const glm::vec2 base = outward * arrowRadius;
-        triangle(vertex(base - outward * 0.33f, arrowLift, arrowOutline),
-            vertex(base + tangent * 0.22f, arrowLift, arrowOutline),
-            vertex(base - tangent * 0.22f, arrowLift, arrowOutline));
-        triangle(vertex(base - outward * 0.23f, arrowLift, arrowColor),
-            vertex(base - outward * 0.04f + tangent * 0.13f, arrowLift, arrowColor),
-            vertex(base - outward * 0.04f - tangent * 0.13f, arrowLift, arrowColor));
+    // Keep the blade facing the camera. Raise its point only where grass can obscure it.
+    const float grass = terrainScene_->grassAtWorld(center).value_or(GrassSample{}).height;
+    const float verge = glm::smoothstep(0.6f, 1.2f, terrainScene_->roadInfoAtWorld(center).normalized);
+    const float lift = 0.13f + 0.38f * verge * glm::smoothstep(0.0f, 0.3f, grass) + 0.24f * (1.0f - settle);
+    const float ground = terrainScene_->renderedHeightAtWorld(center).value_or(marker.position.y);
+    const glm::vec3 tip(center.x, ground + lift, center.y);
+    const glm::vec3 eye = cameraPosition_ / modelScale_ + modelCenter_;
+    // Compensate for perspective at typical click distances without enlarging distant map targets.
+    const float scale = glm::clamp(glm::dot(tip - eye, cameraForward_) / 14.0f, 0.55f, 2.5f);
+
+    // Hand-drawn sword in local units, with the point at the origin.
+    struct Face {
+        glm::vec3 color;
+        glm::vec2 a, b, c, d = c;
+    };
+    constexpr glm::vec3 ink(.032f, .024f, .034f), bronze(.62f, .23f, .042f);
+    constexpr glm::vec3 gold(1.85f, .91f, .16f), glint(3.2f, 2.75f, 1.65f);
+    constexpr glm::vec3 silver(1.55f, 1.85f, 1.92f), steel(.22f, .42f, .58f);
+    constexpr glm::vec3 leather(.36f, .045f, .026f), ruby(1.75f, .13f, .042f);
+    static constexpr Face sword[] = {
+        // Tapered blade, a warm cutting edge and a broken reflection on the blue bevel.
+        {ink, {0,0}, {-11,21}, {-8,22}, {0,7}},
+        {ink, {0,0}, {11,21}, {8,22}, {0,7}},
+        {ink, {-11,21}, {-12,58}, {-9,58}, {-8,22}},
+        {ink, {11,21}, {12,58}, {9,58}, {8,22}},
+        {glint, {0,7}, {-8,22}, {-9,58}, {-5,58}},
+        {silver, {0,7}, {-5,58}, {1,58}},
+        {steel, {0,7}, {8,22}, {8.25f,31}, {.4f,27}},
+        {silver, {.4f,27}, {8.25f,31}, {8.4f,37}, {.5f,32}},
+        {steel, {.5f,32}, {8.4f,37}, {9,58}, {1,58}},
+
+        // Swept brass crossguard with dark tips and a central garnet.
+        {ink, {-12,58}, {-31,51}, {-27,64}, {-12,70}},
+        {ink, {12,58}, {31,51}, {27,64}, {12,70}},
+        {ink, {-12,58}, {12,58}, {12,70}, {-12,70}},
+        {ink, {0,52}, {-12,62}, {0,74}, {12,62}},
+        {gold, {-27,55}, {-9,61}, {-9,65}, {-24,62}},
+        {glint, {-24,62}, {-9,65}, {-9,68}},
+        {gold, {27,55}, {9,61}, {9,65}, {24,62}},
+        {glint, {24,62}, {9,65}, {9,68}},
+        {gold, {0,55}, {-9,63}, {0,72}, {9,63}},
+        {leather, {0,58}, {-5,63}, {0,69}, {5,63}},
+        {ruby, {0,60}, {-3,63}, {0,67}, {3,63}},
+
+        // Wrapped grip and faceted pommel.
+        {ink, {-6,70}, {6,70}, {6,88}, {-6,88}},
+        {leather, {-3,73}, {3,73}, {3,87}, {-3,87}},
+        {bronze, {-3,75}, {3,78}, {3,80}, {-3,77}},
+        {bronze, {-3,81}, {3,84}, {3,86}, {-3,83}},
+        {ink, {-6,86}, {6,86}, {9,94}, {-9,94}},
+        {ink, {-9,94}, {0,100}, {9,94}},
+        {gold, {-4,89}, {4,89}, {5,93}, {-5,93}},
+        {glint, {-5,93}, {0,97}, {5,93}}
+    };
+    static_assert(std::size(sword) <= kMoveMarkerSwordMaxFaces);
+    const float angle = 0.22f * (1.0f - settle);
+    const glm::vec3 across = cameraRight_ * std::cos(angle) - cameraUp_ * std::sin(angle);
+    const glm::vec3 along = cameraUp_ * std::cos(angle) + cameraRight_ * std::sin(angle);
+    for (const auto& face : sword) {
+        const auto point = [&](glm::vec2 p) {
+            return vertex(tip + (across * p.x + along * p.y) * (scale * .0088f), face.color, fade);
+        };
+        const auto a = point(face.a), c = point(face.c);
+        particleVertices_.insert(particleVertices_.end(), {a, point(face.b), c});
+        if (face.c != face.d) particleVertices_.insert(particleVertices_.end(), {a, c, point(face.d)});
     }
+
     const auto count = static_cast<std::uint32_t>(particleVertices_.size()) - first;
-    if (count > 0) {
-        particleDrawRanges_.push_back({std::nullopt, first, count, ParticleSystemSettings::BlendMode::Alpha});
-    }
+    particleDrawRanges_.push_back({std::nullopt, first, count, ParticleSystemSettings::BlendMode::Alpha});
 }
 
 void Renderer::createTornadoPreview() {

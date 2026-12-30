@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { format } from 'prettier';
-import { documentSchema } from '../src/core/model';
+import { documentSchema } from '../src/core/model.ts';
 type Schema = {
   type?: string;
   const?: unknown;

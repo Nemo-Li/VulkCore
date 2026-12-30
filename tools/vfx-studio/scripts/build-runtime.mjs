@@ -7,7 +7,9 @@ const run = promisify(execFile);
 await mkdir('public/runtime', { recursive: true });
 await mkdir('public/vendor', { recursive: true });
 async function metadata() {
-  await run(process.execPath, ['node_modules/tsx/dist/cli.mjs', 'scripts/build-types.ts']);
+  // Native type stripping avoids tsx's user lookup in restricted Windows sessions.
+  const loader = process.features.typescript ? [] : ['node_modules/tsx/dist/cli.mjs'];
+  await run(process.execPath, [...loader, 'scripts/build-types.ts']);
   for (const file of ['three.module.js', 'three.core.js'])
     await copyFile('node_modules/three/build/' + file, 'public/vendor/' + file);
   const three = await readFile('node_modules/three/LICENSE', 'utf8'),

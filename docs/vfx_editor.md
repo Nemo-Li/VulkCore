@@ -1,6 +1,12 @@
 # 特效编辑器
 
-在 macOS 构建中打开编辑器，选择顶部 `Effects` 标签。此工作区使用 `vfx-studio` 的效果文档协议和 Three.js 0.180.0 渲染器。CMake 会使用 Node.js 22 和 npm 构建页面，放在构建目录的 `vfx-studio/site/`。在其他桌面系统，可从 `tools/vfx-studio/` 使用同一编辑器的浏览器入口。
+## 启动
+
+Windows 安装 Node.js 22 或更新版本及 npm 后，在主编辑器选择 `Tools → Effect Editor (Browser)...`，也可直接双击 [start.cmd](../tools/vfx-studio/start.cmd)。启动脚本首次运行会联网安装依赖，随后启动本机服务并打开默认浏览器。使用期间请保留终端窗口。若浏览器没有自动打开，将终端显示的 `Local` 地址复制到支持 WebGL 2 的浏览器中。直接双击 `index.html` 无法加载编辑器模块。
+
+macOS 在主编辑器选择顶部 `Effects` 标签。CMake 使用 Node.js 和 npm 构建页面，放在构建目录的 `vfx-studio/site/`。
+
+各桌面平台也可以从仓库根目录手动启动同一编辑器。安装依赖时使用锁文件，后续只需运行 `npm run dev`。
 
 ```bash
 cd tools/vfx-studio
@@ -18,8 +24,8 @@ npm run dev
 
 ## 在 VulkCore 场景中播放
 
-1. 在 `Effects` 点击 `导出 Vulkan 特效`，得到一个 `.vfx3d` 文件。
-2. 在 `Scene` 点击 `Import Realtime Effect...` 并选择该文件。场景会按照导出时 Effects 视口的视角和画面占比取景，并把预览中心对准 Scene 视口中央。未记录预览相机的早期 `.vfx3d` 使用 Effects 的默认视角。
+1. 在特效编辑器点击 `导出 Vulkan 特效`，得到一个 `.vfx3d` 文件。
+2. 回到主编辑器的场景工具栏，点击 `Import Realtime Effect...` 并选择该文件。场景会按照导出时特效视口的视角和画面占比取景，并把预览中心对准场景视口中央。未记录预览相机的早期 `.vfx3d` 使用特效编辑器的默认视角。
 3. 在 Inspector 调整位置、旋转、缩放、自动播放和循环。已导入的特效可用 `Frame Effect` 重新取景，也可用 `Return to Scene Camera` 返回先前视角。拖动视口可环绕观察，在普通预览模式下滚轮可缩放相机。使用 `Replay` 和 `Stop` 验证播放。点击 `Save` 可保存对象设置和自由相机的构图；使用玩家或过场相机时，特效取景只在编辑时生效。发布时将 `.vfx3d` 和引用它的 `.scene` 一起携带。
 
 运行时可调用 `Renderer::playRealtimeEffect(nodeId, worldPosition)` 和 `Renderer::stopRealtimeEffect(nodeId)`。省略 `worldPosition` 时使用场景保存的位置。每次播放从时间轴起点开始，位置覆写仅作用于这次播放。引擎将编辑器的 Y 向上坐标转换到场景的向上方向。

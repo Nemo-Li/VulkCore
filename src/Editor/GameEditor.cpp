@@ -5,7 +5,7 @@
 #include <utility>
 #include <glm/gtc/matrix_transform.hpp>
 
-#ifdef VULKCORE_HAS_EFFECT_EDITOR
+#if defined(VULKCORE_HAS_EFFECT_EDITOR) || defined(_WIN32)
 #include "../Platform/EffectEditorView.hpp"
 #endif
 
@@ -250,6 +250,12 @@ bool DesktopEditor::drawGameEditor() {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Tools")) {
+#ifdef _WIN32
+            if (ImGui::MenuItem("Effect Editor (Browser)...") && !launchEffectEditor()) {
+                backend_.sceneStatusFailed_ = true;
+                backend_.sceneStatus_ = "Could not open tools/vfx-studio/start.cmd.";
+            }
+#endif
             if (ImGui::MenuItem("Capture screenshot", "F12")) backend_.screenshotFromToolbar_ = true;
             if (ImGui::MenuItem("Hide editor", "F3")) {
                 backend_.toolUiVisible_ = false;

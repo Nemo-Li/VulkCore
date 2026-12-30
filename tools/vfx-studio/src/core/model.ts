@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { randomUUID } from './crypto';
+import { randomUUID } from './crypto.ts';
 
 const finite = z.number().finite();
 const vec3 = z.tuple([

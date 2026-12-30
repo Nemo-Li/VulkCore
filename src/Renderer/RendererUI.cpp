@@ -349,7 +349,13 @@ bool Renderer::drawMiniMap(const glm::vec2& viewportOrigin, const glm::vec2& vie
     const ImVec2 right(-facing.y, facing.x);
     if (playerMoveMarker_) {
         const auto& target = playerMoveMarker_->position;
-        drawList->AddCircleFilled(worldToMap(target.x, target.z), 3.0f, IM_COL32(111, 250, 245, 220));
+        const auto point = worldToMap(target.x, target.z);
+        const auto diamond = [&](float size, ImU32 color) {
+            drawList->AddQuadFilled({point.x, point.y - size}, {point.x + size, point.y},
+                {point.x, point.y + size}, {point.x - size, point.y}, color);
+        };
+        diamond(5.5f, IM_COL32(28, 51, 32, 245));
+        diamond(3.5f, IM_COL32(255, 218, 106, 255));
     }
     drawList->AddCircleFilled(marker, 9.0f, IM_COL32(3, 12, 17, 251));
     drawList->AddCircle(marker, 9.0f, IM_COL32(255, 245, 192, 255), 24, 1.25f);

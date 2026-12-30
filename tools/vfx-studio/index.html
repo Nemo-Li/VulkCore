@@ -4,10 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#111318" />
+    <link rel="icon" href="data:," />
     <title>VulkCore · 特效制作</title>
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      if (location.protocol === 'file:') {
+        document.getElementById('root').textContent =
+          '特效编辑器需要本机服务。Windows 请双击 tools/vfx-studio/start.cmd，或在 tools/vfx-studio 目录运行 npm ci 和 npm run dev，然后打开终端显示的地址。';
+      }
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -382,9 +382,11 @@ private:
 #ifdef VULKCORE_DESKTOP_EDITOR
     std::optional<glm::mat4> playerAimClip_;
 #endif
-    static constexpr std::size_t kMoveMarkerRingSegments = 24;
-    static constexpr std::size_t kMoveMarkerArrowCount = 4;
-    static constexpr std::size_t kMoveMarkerVertexCount = 6 * (kMoveMarkerRingSegments + kMoveMarkerArrowCount);
+    static constexpr std::size_t kMoveMarkerStrokes = 3;
+    static constexpr std::size_t kMoveMarkerStrokeSegments = 12;
+    static constexpr std::size_t kMoveMarkerSwordMaxFaces = 48;
+    static constexpr std::size_t kMoveMarkerVertexCount =
+        6 * (kMoveMarkerStrokes * kMoveMarkerStrokeSegments + kMoveMarkerSwordMaxFaces);
     std::optional<glm::vec3> playerSpawnPosition_;
     std::filesystem::path playerModelResourcePath_;
     float playerModelAutoScale_ = 1.0f;
