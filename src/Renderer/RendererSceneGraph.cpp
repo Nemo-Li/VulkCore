@@ -192,8 +192,9 @@ void Renderer::updateSceneNodeTransforms(float elapsedSeconds, float deltaSecond
     input.editMovement = editMovement;
     if (terrainScene_) {
         input.groundHeight = [this](glm::vec2 p) { return terrainScene_->renderedHeightAtWorld(p); };
-        input.physics = physicsWorld_.get();
     }
+    if (terrainScene_ || input.editing || !session_.document_.staticColliders.empty() || !session_.simulation_.colliderResets.empty())
+        input.physics = physicsWorld_.get();
     session_.changed(session_.simulation_.updateTransforms(session_.document_, input));
 }
 

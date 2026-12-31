@@ -21,7 +21,16 @@ struct PlacedBatch {
     std::optional<std::size_t> modelIndex;
 };
 
+struct ImportDefaults {
+    ColliderConfig collider{ColliderType::GravityBox};
+    std::string modelGroup;
+    std::string idleClip;
+};
+
+ImportDefaults readImportDefaults(const std::filesystem::path& file, const std::filesystem::path& model);
+
 struct DropContext {
+    ImportDefaults defaults;
     glm::vec3 target{};
     glm::vec2 viewDirection{};
     glm::vec3 modelCenter{};
@@ -60,7 +69,8 @@ public:
     bool equip(NodeRef owner, std::string_view bone, std::uint32_t model);
     bool setPatrol(NodeRef ref, EnemyPatrol patrol);
     bool usesGravity(std::uint32_t id) const { return simulation_.gravity.contains(id); }
-    bool setGravity(NodeRef ref, bool enabled);
+    ColliderConfig collider(std::uint32_t id) const;
+    bool setCollider(NodeRef ref, ColliderConfig config);
     bool placeImportedNode(NodeRef ref, const std::filesystem::path& path, const DropContext& input);
     std::vector<std::uint32_t> removeSubtree(NodeRef ref, bool authored = true);
 
@@ -73,8 +83,7 @@ public:
     bool removePlacement(std::size_t index);
 
 private:
-    void configureCharacterCollision(std::uint32_t id, const std::filesystem::path& path,
-        std::optional<CharacterCapsule> saved = std::nullopt);
+
     SceneDocument document_;
     SimulationWorld simulation_;
     RoadPaint roadPaint_;

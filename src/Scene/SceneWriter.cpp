@@ -1,5 +1,6 @@
 #include "vulkcore/Scene/SceneSerializer.hpp"
 
+#include "ColliderYaml.hpp"
 #include <chrono>
 #include <fstream>
 #include <iomanip>
@@ -151,6 +152,35 @@ void saveParticleSystemSettings(
          << std::quoted(sceneReference(target, settings.texturePath)) << '\n';
 }
 
+std::filesystem::path collisionName(const std::filesystem::path& target) {
+    auto path = target.stem();
+    path += ".collisions.yml";
+    return path;
+}
+
+void writeColliders(const SceneSnapshot& snapshot, const std::filesystem::path& path) {
+    std::ofstream out(path);
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    out << std::setprecision(9);
+    const auto& doc = snapshot.document;
+    const auto& gravity = snapshot.resources.gravityNodeIds;
+    bool empty = true;
+    for (const auto& model : doc.models) {
+        if (model.playerModel) continue;
+        const auto id = model.rootNodeId;
+        if (const auto it = doc.characterCapsules.find(id); it != doc.characterCapsules.end()) {
+            out << id << ": {type: Character, height: " << it->second.height << ", radius: " << it->second.radius << "}\n";
+        } else if (const auto shape = doc.staticColliders.find(id); shape != doc.staticColliders.end()) {
+            out << id << ": {type: " << collider_yaml::names.at(static_cast<std::size_t>(shape->second)) << "}\n";
+        } else if (std::find(gravity.begin(), gravity.end(), id) != gravity.end()) {
+            out << id << ": {type: GravityBox}\n";
+        } else continue;
+        empty = false;
+    }
+    if (empty) out << "{}\n";
+    out.close();
+}
+
 std::filesystem::path placementName(const std::filesystem::path& target) {
     auto path = target.stem();
     path += ".placements.yml";
@@ -164,6 +194,10 @@ void SceneSnapshot::write(std::ostream& file, const std::filesystem::path& targe
     const auto placementReference = placements.empty() ? std::filesystem::path{} : placementName(target);
     file << "# VulkCore scene\n"
          << std::setprecision(9);
+    if (!document.models.empty()) {
+        const auto name = collisionName(target).generic_u8string();
+        file << "scene_collisions " << std::quoted(std::string(name.begin(), name.end())) << '\n';
+    }
     if (!placementReference.empty()) {
         const auto utf8 = placementReference.generic_u8string();
         file << "scene_placements " << std::quoted(std::string(utf8.begin(), utf8.end())) << '\n';
@@ -243,10 +277,6 @@ void SceneSnapshot::write(std::ostream& file, const std::filesystem::path& targe
         file << "model_resource_path "
              << std::quoted(reference(model.path))
              << ' ' << model.rootNodeId << "\n";
-        if (std::find(resources.gravityNodeIds.begin(), resources.gravityNodeIds.end(), model.rootNodeId) != resources.gravityNodeIds.end()) file << "node_gravity " << model.rootNodeId << '\n';
-        if (const auto it = document.characterCapsules.find(model.rootNodeId); it != document.characterCapsules.end()) {
-            file << "node_capsule " << model.rootNodeId << ' ' << it->second.height << ' ' << it->second.radius << '\n';
-        }
         if (const auto entry = resources.savedPatrols.find(model.rootNodeId); entry != resources.savedPatrols.end()) {
             const auto& patrol = entry->second;
             file << (patrol.plantsMushrooms ? "node_spore_patrol " : "node_patrol ") << model.rootNodeId << ' ' << patrol.enabled << ' '
@@ -385,6 +415,13 @@ void SceneSnapshot::save(const std::filesystem::path& target) const {
     auto staged = target;
     staged += suffix;
     const auto layout = target.parent_path() / placementName(target);
+    const auto collisions = target.parent_path() / collisionName(target);
+    auto stagedCollisions = collisions;
+    stagedCollisions += suffix;
+    auto oldCollisions = stagedCollisions;
+    oldCollisions += ".bak";
+    bool savedCollisions = false;
+    bool publishedCollisions = false;
     auto backup = layout;
     backup += suffix;
     bool backedUp = false;
@@ -396,7 +433,13 @@ void SceneSnapshot::save(const std::filesystem::path& target) const {
         write(file, target);
         file.close();
 
-        // Check staged data before publishing either file.
+        if (!document.models.empty()) {
+            writeColliders(*this, stagedCollisions);
+            if (fs::exists(collisions)) savedCollisions = fs::copy_file(collisions, oldCollisions);
+            fs::rename(stagedCollisions, collisions);
+            publishedCollisions = true;
+        }
+        // Validate the scene and its collision reference before committing the scene.
         const auto parsed = SceneSource::read(staged);
         if (!parsed.settingsValid) throw std::runtime_error("Invalid staged scene");
         if (!placements.empty()) {
@@ -407,6 +450,11 @@ void SceneSnapshot::save(const std::filesystem::path& target) const {
         fs::rename(staged, target);
     } catch (...) {
         fs::remove(staged, ignored);
+        fs::remove(stagedCollisions, ignored);
+        if (publishedCollisions) {
+            if (savedCollisions) fs::rename(oldCollisions, collisions);
+            else fs::remove(collisions);
+        } else if (savedCollisions) fs::remove(oldCollisions, ignored);
         if (published) {
             // Leave the backup in place if rollback itself fails.
             if (backedUp) fs::rename(backup, layout);
@@ -417,6 +465,7 @@ void SceneSnapshot::save(const std::filesystem::path& target) const {
         throw;
     }
     if (backedUp) fs::remove(backup, ignored);
+    if (savedCollisions) fs::remove(oldCollisions, ignored);
 }
 
 } // namespace VulkCore

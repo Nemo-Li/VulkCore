@@ -1,4 +1,5 @@
 # VulkCore scene
+scene_collisions "game.collisions.yml"
 scene_placements "game.placements.yml"
 skybox 1 ""
 grass_settings 0.50999999 ""
@@ -22,61 +23,42 @@ forest_species "../assets/anime_meadow/meadow.yml" "clearing_0" 0.810000002 1.16
 forest_species "../assets/anime_meadow/meadow.yml" "clearing_1" 1.04999995 1.35000002 2
 forest_species "../assets/anime_meadow/meadow.yml" "clearing_7" 0.50999999 0.889999986 4
 model_resource_path "../assets/models/local/howls_moving_castle/howls_moving_castle.glb" 1
-node_capsule 1 14 2.5
 node_patrol 1 1 -140 20 0.800000012 0 0 "Walk" "Idle"
 model_resource_path "../assets/models/local/teemo/teemo.glb" 66000001
-node_capsule 66000001 1.41999996 0.430000007
 node_spore_patrol 66000001 1 0 0 1.54999995 1.29999995 0 "Run_Base" "Idle1_Base"
 model_resource_path "../assets/models/local/teemo/teemo.glb" 67000001
-node_capsule 67000001 1.41999996 0.430000007
 node_spore_patrol 67000001 1 0 0 1.54999995 1.29999995 0 "Run_Base" "Idle1_Base"
 model_resource_path "../assets/models/local/teemo/teemo.glb" 68000001
-node_capsule 68000001 1.41999996 0.430000007
 node_spore_patrol 68000001 1 0 0 1.54999995 1.29999995 0 "Run_Base" "Idle1_Base"
 model_resource_path "../assets/models/local/teemo/teemo.glb" 69000001
-node_capsule 69000001 1.41999996 0.430000007
 node_spore_patrol 69000001 1 0 0 1.54999995 1.29999995 0 "Run_Base" "Idle1_Base"
 model_resource_path "../assets/models/local/teemo/teemo.glb" 70000001
-node_capsule 70000001 1.41999996 0.430000007
 node_spore_patrol 70000001 1 0 0 1.54999995 1.29999995 0 "Run_Base" "Idle1_Base"
 model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 1000001
-node_capsule 1000001 2.4000001 0.680000007
 node_patrol 1000001 1 0 0 1.59500003 1.38600004 0 "Walk" "Talk_Loop_Stand"
 model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 2000001
-node_capsule 2000001 2.4000001 0.680000007
 node_patrol 2000001 1 0 0 1.72300005 2.16400003 0 "Walk" "Wait_Squat_Loop"
 model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 3000001
-node_capsule 3000001 2.4000001 0.680000007
 node_patrol 3000001 1 0 0 1.63399994 1.75399995 0 "Walk" "Dance_Loop"
 model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 4000001
-node_capsule 4000001 2.4000001 0.680000007
 node_patrol 4000001 1 0 0 1.89400005 2.1730001 0 "Walk" "Talk_Loop_Stand"
 model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 5000001
-node_capsule 5000001 2.4000001 0.680000007
 node_patrol 5000001 1 0 0 1.63100004 1.40600002 0 "Walk" "Wait_Squat_Loop"
 model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 6000001
-node_capsule 6000001 2.4000001 0.680000007
 node_patrol 6000001 1 0 0 1.85599995 1.13699996 0 "Walk" "Dance_Loop"
 model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 7000001
-node_capsule 7000001 2.4000001 0.680000007
 node_patrol 7000001 1 0 0 1.73000002 1.92400002 0 "Walk" "Talk_Loop_Stand"
 model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 8000001
-node_capsule 8000001 2.4000001 0.680000007
 node_patrol 8000001 1 0 0 1.82700002 1.01999998 0 "Walk" "Wait_Squat_Loop"
 model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 9000001
-node_capsule 9000001 2.4000001 0.680000007
 node_patrol 9000001 1 0 0 1.53699994 0.93900001 0 "Walk" "Dance_Loop"
 model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 10000001
-node_capsule 10000001 2.4000001 0.680000007
 node_patrol 10000001 1 0 0 1.57599998 2.375 0 "Walk" "Talk_Loop_Stand"
 model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 11000001
-node_capsule 11000001 2.4000001 0.680000007
 node_patrol 11000001 1 0 0 1.61699998 1.04100001 0 "Walk" "Wait_Squat_Loop"
 model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 12000001
-node_capsule 12000001 2.4000001 0.680000007
 node_patrol 12000001 1 0 0 1.54299998 1.86399996 0 "Walk" "Dance_Loop"
 model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 13000001
-node_capsule 13000001 2.4000001 0.680000007
 node_patrol 13000001 1 0 0 1.82200003 1.34099996 0 "Walk" "Talk_Loop_Stand"
 model_resource_path "../assets/models/equipment/Longsword.glb" 14000001
 model_resource_path "../assets/models/equipment/Warclub.glb" 15000001
@@ -189,7 +171,7 @@ distance_fog 26 520 0.899999976 0.639999986 0.839999974 0.959999979 0.349999994 
 environment_fog 22 2250 0.839999974 0.180000007 0.430000007 0.649999976 104 240 0.469999999 0.75999999 0.879999995 0.289999992
 floating_mist 0.159999996
 sun_present 0
-camera_position -0.0577275343 -0.0633905083 0.097972773
+camera_position -0.0547330044 -0.0641764253 0.0834410265
 ambient_color 0.560000002 0.779999971 0.959999979
 ambient_intensity 0.920000017
 sun_light_direction -0.601687133 0.701968312 0.381068528
@@ -199,7 +181,7 @@ shader_demo 0 1 0.25 0.5 0
 node_removed 4026531840
 realtime_effect 3489660928 "../assets/effects/player/sword-wave.vfx3d" 0 0 skill Q 2.04999995 1.12 0 travel 29 0.219999999
 realtime_effect 3489660929 "../assets/effects/player/air_strike.vfx3d" 0 0 skill R 1.01999998 1.04999995 1
-node_transform 1 -0.0422400013 0.0302399993 0.0816000029 0 0 0 1.29999995
+node_transform 1 -0.0422400013 0.0302399993 0.0816000029 0 0 0 1.83200002
 node_transform 66000001 -0.0446400009 0.0310559999 0.0983999968 0 0 0 1
 node_transform 67000001 -0.0439199992 0.0310559999 0.0983999968 0 0 0 1
 node_transform 68000001 -0.0432000011 0.0310559999 0.0983999968 0 0 0 1
@@ -218,7 +200,10 @@ node_transform 10000001 -0.0405494235 0.0315163247 0.105621189 0 154.660004 0 0.
 node_transform 11000001 -0.0468662865 0.0313405618 0.102716617 0 -90.6480026 0 0.968999982
 node_transform 12000001 -0.0485257544 0.0313173719 0.102003634 0 -16.257 0 1.02199996
 node_transform 13000001 -0.0481695272 0.0314601883 0.103881776 0 107.810997 0 1.00100005
-node_transform 72000001 -0.054997772 0.0313440189 0.100915045 0 63 0 0.618783414
+node_transform 72000001 -0.0549077727 0.0313440189 0.100897096 0 63 0 0.486752301
+node_render 72000006 0
+material 525 "Mt_SkullRock_A" 1 1 1 1 0 0.5 1 0 1 0 "@embedded" - - - - - - 0 1 0.119999997 1 0.349999994 1 0.0250000004 0 0 0 0
+material_textures 525 "" ""
 # Roaming spore planters. Runtime positions are relative to the player spawn.
 # Bokoblin camps around player spawn (seed 261228)
 # Camp 1 | 4 enemies | ~20 m from spawn

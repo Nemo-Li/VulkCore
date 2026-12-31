@@ -539,7 +539,7 @@ void updateModelGravity(
             glm::abs(glm::vec3(transform[2])) * halfSize.z);
         glm::vec3 bodyCenter = center;
         // An editor move or resize can place the box under a rising terrain surface.
-        if (const auto ground = input.groundHeight({center.x, center.z});
+        if (const auto ground = input.groundHeight ? input.groundHeight({center.x, center.z}) : std::nullopt;
             !input.editing && ground && center.y - halfExtents.y < *ground - 0.03f) {
             bodyCenter.y = *ground + halfExtents.y + 0.02f;
         }
@@ -596,6 +596,14 @@ void SimulationWorld::updateMushrooms(const TransformInput& input) {
 }
 
 bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformInput& input) {
+    if (input.physics) {
+        for (auto id : colliderResets) {
+            input.physics->removeStaticMesh(id);
+            input.physics->removeGravityBox(id);
+            input.physics->removeCharacterCapsule(id);
+        }
+        colliderResets.clear();
+    }
     updateMushrooms(input);
     bool edited = false;
     const auto& root = document.mesh.hierarchy;
@@ -608,7 +616,8 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
                                 const auto& self,
                                 ModelNode& node,
                                 const glm::mat4& parentTransform,
-                                bool parentRenderEnabled
+                                bool parentRenderEnabled,
+                                ColliderType inherited
                             ) -> void {
         glm::mat4 objectTransform = parentTransform;
         if (node.objectType == SceneObjectType::Player) {
@@ -675,7 +684,7 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
                     motions.push_back({node, {previous, foot, height, clearance}, radius,
                         guard && guard->walking ? guard : nullptr, before});
                 }
-            } else if (auto body = gravity.find(node.nodeId); input.groundHeight && body != gravity.end()) {
+            } else if (auto body = gravity.find(node.nodeId); (input.groundHeight || input.editing) && body != gravity.end()) {
                 updateModelGravity(input, root, body->second, node, objectTransform, transform, renderEnabled, patrolControlled);
             }
         }
@@ -686,14 +695,21 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
         }
         transforms.insert_or_assign(node.nodeId, transform);
         visibility.insert_or_assign(node.nodeId, renderEnabled);
+        const auto setting = document.staticColliders.find(node.nodeId);
+        const auto type = setting == document.staticColliders.end() ? inherited : setting->second;
+        const bool byPart = type == ColliderType::TriangleMesh || type == ColliderType::Compound;
+        if (input.physics && type != ColliderType::None && (byPart ? !node.meshPartIndices.empty() : node.hasBounds)) {
+            if (renderEnabled && !isPreview) input.physics->updateStaticMesh(document.mesh, node, transform, type);
+            else input.physics->removeStaticMesh(node.nodeId);
+        }
         for (ModelNode& child : node.children) {
-            self(self, child, transform, renderEnabled);
+            self(self, child, transform, renderEnabled, byPart ? type : ColliderType::None);
         }
     };
 
-    updateNode(updateNode, document.mesh.hierarchy, glm::mat4(1.0f), true);
+    updateNode(updateNode, document.mesh.hierarchy, glm::mat4(1.0f), true, ColliderType::None);
     for (ModelNode& node : document.mesh.additionalNodes) {
-        updateNode(updateNode, node, glm::mat4(1.0f), true);
+        updateNode(updateNode, node, glm::mat4(1.0f), true, ColliderType::None);
     }
     steerGuards(motions, input);
     resolvePatrolContacts(motions);

@@ -82,15 +82,32 @@ void commands() {
         SceneSession bokoblin;
         bokoblin.replaceMesh(tree());
         const auto root = bokoblin.document().reference(1);
+        const auto defaults = fs::path(__FILE__).parent_path().parent_path() / "assets/collider-defaults.yml";
+        drop.defaults = readImportDefaults(defaults, "Enemy_Bokoblin.sbfres");
         check(bokoblin.placeImportedNode(root, "enemies/bokoblin/Enemy_Bokoblin.sbfres", drop), "Bokoblin drop");
         const auto capsule = bokoblin.document().characterCapsules.at(1);
         const auto& camp = bokoblin.document().patrols.at(1);
         check(camp.offset == glm::vec2(0) && camp.idleClip == "Dance_Loop", "Bokoblin camp defaults");
         check(capsule.height == 2.4f && capsule.radius == 0.68f && bokoblin.document().patrols.contains(1) &&
-            !bokoblin.usesGravity(1) && !bokoblin.setGravity(root, true) &&
+            !bokoblin.usesGravity(1) && bokoblin.collider(1).type == ColliderType::Character &&
             bokoblin.node(root)->transformTranslation.y == 5, "Bokoblin collider setup");
         bokoblin.removeSubtree(root);
         check(bokoblin.document().characterCapsules.empty(), "Bokoblin collider cleanup");
+    }
+    {
+        SceneSession cave;
+        cave.replaceMesh(tree());
+        const auto root = cave.document().reference(1);
+        drop.defaults = {{ColliderType::TriangleMesh}};
+        check(cave.placeImportedNode(root, "arbitrary.obj", drop), "mesh drop");
+        check(cave.collider(1).type == ColliderType::TriangleMesh && !cave.usesGravity(1) &&
+            cave.node(root)->transformTranslation.y == 5, "mesh collision setup");
+        check(cave.setCollider(root, {ColliderType::GravityBox}) && cave.document().staticColliders.empty(),
+            "old mesh survived gravity switch");
+        check(cave.setCollider(root, {ColliderType::Sphere}) && !cave.usesGravity(1), "stale gravity body");
+        cave.removeSubtree(root);
+        check(cave.document().staticColliders.empty(), "mesh collision cleanup");
+        drop.defaults = {};
     }
     check(session.placeImportedNode(ref, "Enemy_guard.obj", drop), "drop");
     check(session.usesGravity(1) && session.document().patrols.contains(1) &&

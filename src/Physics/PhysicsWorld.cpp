@@ -22,6 +22,7 @@
 #include <stdexcept>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace VulkCore {
@@ -130,6 +131,12 @@ struct PhysicsWorld::Impl {
     std::unordered_map<std::size_t, physx::PxTriangleMesh*> prototypes;
     std::vector<physx::PxRigidStatic*> terrainActors;
     std::vector<physx::PxTriangleMesh*> terrainMeshes;
+    struct StaticMesh {
+        ColliderType type = ColliderType::None;
+        physx::PxRigidStatic* actor = nullptr;
+        glm::mat4 transform{1};
+    };
+    std::unordered_map<std::uint32_t, StaticMesh> staticMeshes;
     std::unordered_map<std::uint32_t, GravityBox> gravityBoxes;
     struct Character {
         physx::PxRigidDynamic* actor;
@@ -340,7 +347,7 @@ struct PhysicsWorld::Impl {
     // Cook each indexed prototype once. The terrain and resident props share
     // the same triangle winding, double-sided queries and contact margin.
     physx::PxTriangleMesh* cook(std::span<const Vertex> source, std::span<const std::uint32_t> sourceIndices,
-        std::size_t offset, std::size_t count) {
+        std::size_t offset, std::size_t count, const glm::mat4* transform = nullptr) {
         if (offset > sourceIndices.size() || count > sourceIndices.size() - offset || !count || count % 3)
             throw std::invalid_argument("Invalid terrain prototype range");
         const auto rangeBegin = sourceIndices.begin() +
@@ -365,7 +372,7 @@ struct PhysicsWorld::Impl {
         std::vector<physx::PxVec3> vertices;
         vertices.reserve(vertexCount);
         for (const auto& vertex : source.subspan(minimumIndex, vertexCount)) {
-            vertices.push_back(toPhysX(vertex.position));
+            vertices.push_back(toPhysX(transform ? glm::vec3(*transform * glm::vec4(vertex.position, 1)) : vertex.position));
         }
         std::vector<std::uint32_t> indices;
         indices.reserve(count);
@@ -467,6 +474,8 @@ struct PhysicsWorld::Impl {
 
     void clear() {
         removePlayer();
+        for (auto& [id, mesh] : staticMeshes) if (mesh.actor) mesh.actor->release();
+        staticMeshes.clear();
         for (const auto& entry : gravityBoxes) {
             entry.second.actor->release();
         }
@@ -654,6 +663,186 @@ void PhysicsWorld::setTerrain(const TerrainMeshData& mesh) {
 
 void PhysicsWorld::clearSliceBodies() {
     impl_->clearSliceBodies();
+}
+
+void PhysicsWorld::removeStaticMesh(std::uint32_t id) {
+    if (auto entry = impl_->staticMeshes.extract(id)) {
+        if (entry.mapped().actor) entry.mapped().actor->release();
+    }
+}
+
+void PhysicsWorld::updateStaticMesh(const MeshData& mesh, const ModelNode& node, const glm::mat4& transform,
+                                    ColliderType type) {
+    using namespace physx;
+    auto& entry = impl_->staticMeshes[node.nodeId];
+    if (entry.actor && entry.transform == transform && entry.type == type) return;
+    const auto replace = [&](PxRigidStatic* actor) {
+        if (!actor) throw std::runtime_error("Failed to create static collider");
+        if (entry.actor) entry.actor->release();
+        entry = {type, actor, transform};
+    };
+    if (type != ColliderType::TriangleMesh) {
+        const auto x = toPhysX(transform[0]), y = toPhysX(transform[1]), z = toPhysX(transform[2]);
+        const PxMat33 basis(x.getNormalized(), y.getNormalized(), z.getNormalized());
+        const auto center = (node.boundsMinimum + node.boundsMaximum) * 0.5f;
+        const auto half = glm::max(glm::vec3(0.01f), (node.boundsMaximum - node.boundsMinimum) *
+            glm::vec3(x.magnitude(), y.magnitude(), z.magnitude()) * 0.5f);
+        const PxTransform pose(toPhysX(transform * glm::vec4(center, 1)), PxQuat(basis).getNormalized());
+        const auto attach = [&](const PxGeometry& geometry, const PxTransform& placement) {
+            auto* actor = PxCreateStatic(*impl_->physics, placement, geometry, *impl_->material);
+            replace(actor);
+            impl_->scene->addActor(*actor);
+        };
+        if (type == ColliderType::Sphere)
+            return attach(PxSphereGeometry(std::max({half.x, half.y, half.z})), pose);
+        if (type == ColliderType::Capsule) {
+            const float r = std::max(half.x, half.z);
+            if (half.y <= r) return attach(PxSphereGeometry(r), pose);
+            return attach(PxCapsuleGeometry(r, half.y - r), PxTransform(pose.p, pose.q * uprightCapsuleRotation()));
+        }
+        if (type == ColliderType::ConvexHull || type == ColliderType::Compound) {
+            // Compound creates one convex actor per visible mesh node.
+            std::vector<PxVec3> points;
+            const auto gather = [&](auto& self, const ModelNode& partNode) -> void {
+                if (!partNode.renderEnabled) return;
+                for (auto index : partNode.meshPartIndices) {
+                    const auto& part = mesh.parts.at(index);
+                    for (std::size_t i = 0; i < part.indexCount; ++i) {
+                        const auto& v = mesh.vertices.at(mesh.indices.at(part.firstIndex + i));
+                        points.push_back(toPhysX(glm::mat3(transform) * (v.position - center)));
+                    }
+                }
+                if (type == ColliderType::ConvexHull)
+                    for (const auto& child : partNode.children) self(self, child);
+            };
+            gather(gather, node);
+            PxConvexMeshDesc desc;
+            desc.points.count = static_cast<PxU32>(points.size());
+            desc.points.stride = sizeof(PxVec3);
+            desc.points.data = points.data();
+            desc.flags = PxConvexFlag::eCOMPUTE_CONVEX;
+            const PxCookingParams params(impl_->physics->getTolerancesScale());
+            if (points.size() >= 4) {
+                if (auto* hull = PxCreateConvexMesh(params, desc, impl_->physics->getPhysicsInsertionCallback())) {
+                    auto* actor = PxCreateStatic(*impl_->physics, PxTransform(pose.p), PxConvexMeshGeometry(hull), *impl_->material);
+                    hull->release();
+                    replace(actor);
+                    impl_->scene->addActor(*actor);
+                    return;
+                }
+            }
+            // Flat or degenerate parts need a minimum thickness for solid contact.
+        }
+        return attach(PxBoxGeometry(toPhysX(half)), pose);
+    }
+    std::vector<std::uint32_t> indices;
+    for (auto index : node.meshPartIndices) {
+        const auto& part = mesh.parts.at(index);
+        const std::size_t end = std::size_t(part.firstIndex) + part.indexCount;
+        if (end > mesh.indices.size() || part.indexCount % 3) throw std::invalid_argument("Invalid static mesh range");
+        // eDOUBLE_SIDED covers queries. Contacts must also work on the inside of a single shell.
+        for (std::size_t i = part.firstIndex; i < end; i += 3) {
+            const auto a = mesh.indices[i], b = mesh.indices[i + 1], c = mesh.indices[i + 2];
+            indices.insert(indices.end(), {a, b, c, a, c, b});
+        }
+    }
+    if (indices.empty()) return removeStaticMesh(node.nodeId);
+    auto* shape = impl_->cook(mesh.vertices, indices, 0, indices.size(), &transform);
+    physx::PxRigidStatic* actor;
+    try {
+        actor = impl_->addStatic(shape, physx::PxTransform(physx::PxIdentity), physx::PxMeshScale());
+    } catch (...) {
+        shape->release();
+        throw;
+    }
+    shape->release();
+    replace(actor);
+}
+
+namespace {
+// PhysX capsules lie along local X. A sphere is a capsule with no cylindrical section.
+void roundLines(const physx::PxTransform& pose, float radius, float half, std::vector<glm::vec3>& lines) {
+    const auto point = [&](float x, float y, float z) {
+        return fromPhysX(pose.transform(physx::PxVec3(x, y, z)));
+    };
+    constexpr int steps = 32;
+    for (int i = 0; i < steps; ++i) {
+        const float a = i * physx::PxTwoPi / steps, b = (i + 1) * physx::PxTwoPi / steps;
+        const float u = radius * std::cos(a), v = radius * std::sin(a);
+        const float s = radius * std::cos(b), t = radius * std::sin(b);
+        lines.push_back(point(half, u, v));
+        lines.push_back(point(half, s, t));
+        if (half > 0) {
+            lines.push_back(point(-half, u, v));
+            lines.push_back(point(-half, s, t));
+        }
+        const float end = i < steps / 2 ? half : -half;
+        lines.insert(lines.end(), {point(end + v, u, 0), point(end + t, s, 0),
+                                   point(end + v, 0, u), point(end + t, 0, s)});
+        if (half > 0 && i % (steps / 8) == 0) {
+            lines.push_back(point(-half, u, v));
+            lines.push_back(point(half, u, v));
+        }
+    }
+}
+} // namespace
+
+void PhysicsWorld::appendCapsuleLines(glm::vec3 foot, float height, float radius, std::vector<glm::vec3>& lines) {
+    foot.y += height * 0.5f;
+    roundLines(physx::PxTransform(toPhysX(foot), uprightCapsuleRotation()), radius, height * 0.5f - radius, lines);
+}
+
+void PhysicsWorld::appendColliderLines(std::uint32_t id, std::vector<glm::vec3>& lines) const {
+    using namespace physx;
+    PxRigidActor* actor = nullptr;
+    if (auto it = impl_->staticMeshes.find(id); it != impl_->staticMeshes.end()) actor = it->second.actor;
+    if (auto it = impl_->gravityBoxes.find(id); it != impl_->gravityBoxes.end()) actor = it->second.actor;
+    PxShape* shape = nullptr;
+    if (!actor || !actor->getShapes(&shape, 1)) return;
+    const auto pose = actor->getGlobalPose() * shape->getLocalPose();
+    const auto& geometry = shape->getGeometry();
+    if (geometry.getType() == PxGeometryType::eBOX) {
+        const auto h = static_cast<const PxBoxGeometry&>(geometry).halfExtents;
+        const auto corner = [&](int i) {
+            return fromPhysX(pose.transform(PxVec3(i & 1 ? h.x : -h.x, i & 2 ? h.y : -h.y, i & 4 ? h.z : -h.z)));
+        };
+        for (int i = 0; i < 8; ++i) for (int bit : {1, 2, 4}) {
+            if (!(i & bit)) lines.insert(lines.end(), {corner(i), corner(i | bit)});
+        }
+    } else if (geometry.getType() == PxGeometryType::eSPHERE) {
+        roundLines(pose, static_cast<const PxSphereGeometry&>(geometry).radius, 0, lines);
+    } else if (geometry.getType() == PxGeometryType::eCAPSULE) {
+        const auto& capsule = static_cast<const PxCapsuleGeometry&>(geometry);
+        roundLines(pose, capsule.radius, capsule.halfHeight, lines);
+    } else if (geometry.getType() == PxGeometryType::eCONVEXMESH) {
+        auto* mesh = static_cast<const PxConvexMeshGeometry&>(geometry).convexMesh;
+        for (PxU32 i = 0; i < mesh->getNbPolygons(); ++i) {
+            PxHullPolygon polygon;
+            if (!mesh->getPolygonData(i, polygon)) continue;
+            const auto* face = mesh->getIndexBuffer() + polygon.mIndexBase;
+            for (int j = 0; j < polygon.mNbVerts; ++j) {
+                const auto a = face[j], b = face[(j + 1) % polygon.mNbVerts];
+                if (a >= b) continue;
+                lines.push_back(fromPhysX(pose.transform(mesh->getVertices()[a])));
+                lines.push_back(fromPhysX(pose.transform(mesh->getVertices()[b])));
+            }
+        }
+    } else if (geometry.getType() == PxGeometryType::eTRIANGLEMESH) {
+        auto* mesh = static_cast<const PxTriangleMeshGeometry&>(geometry).triangleMesh;
+        const auto* data = mesh->getTriangles();
+        const bool small = mesh->getTriangleMeshFlags().isSet(PxTriangleMeshFlag::e16_BIT_INDICES);
+        const auto index = [&](PxU32 i) -> PxU32 {
+            return small ? static_cast<const PxU16*>(data)[i] : static_cast<const PxU32*>(data)[i];
+        };
+        std::unordered_set<std::uint64_t> edges;
+        for (PxU32 i = 0; i < mesh->getNbTriangles(); ++i) for (PxU32 j = 0; j < 3; ++j) {
+            auto a = index(3 * i + j), b = index(3 * i + (j + 1) % 3);
+            if (a > b) std::swap(a, b);
+            if (!edges.insert((std::uint64_t(a) << 32) | b).second) continue;
+            lines.push_back(fromPhysX(pose.transform(mesh->getVertices()[a])));
+            lines.push_back(fromPhysX(pose.transform(mesh->getVertices()[b])));
+        }
+    }
 }
 
 void PhysicsWorld::addSliceBase(std::span<const Vertex> triangles) {

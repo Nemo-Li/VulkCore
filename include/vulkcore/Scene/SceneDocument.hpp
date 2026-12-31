@@ -46,6 +46,7 @@ public:
     std::vector<BoneAttachment> attachments;
     std::unordered_map<std::uint32_t, EnemyPatrol> patrols;
     std::unordered_map<std::uint32_t, CharacterCapsule> characterCapsules;
+    std::unordered_map<std::uint32_t, ColliderType> staticColliders;
     std::unordered_set<std::uint32_t> removed;
     std::vector<std::string> extraRecords;
 

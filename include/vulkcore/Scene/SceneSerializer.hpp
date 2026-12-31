@@ -26,6 +26,8 @@ struct SceneResources {
     std::vector<ForestSpecies> forestSpecies;
     std::filesystem::path terrainPath;
     std::filesystem::path placementLayoutPath;
+    std::filesystem::path collisionPath;
+    std::unordered_map<std::uint32_t, ColliderType> staticColliders;
     std::filesystem::path roadLayoutPath;
     std::filesystem::path waterPath;
     std::filesystem::path playerModelPath;

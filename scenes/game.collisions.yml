@@ -1,0 +1,20 @@
+1: {type: Character, height: 14, radius: 2.5}
+66000001: {type: Character, height: 1.41999996, radius: 0.430000007}
+67000001: {type: Character, height: 1.41999996, radius: 0.430000007}
+68000001: {type: Character, height: 1.41999996, radius: 0.430000007}
+69000001: {type: Character, height: 1.41999996, radius: 0.430000007}
+70000001: {type: Character, height: 1.41999996, radius: 0.430000007}
+1000001: {type: Character, height: 2.4000001, radius: 0.680000007}
+2000001: {type: Character, height: 2.4000001, radius: 0.680000007}
+3000001: {type: Character, height: 2.4000001, radius: 0.680000007}
+4000001: {type: Character, height: 2.4000001, radius: 0.680000007}
+5000001: {type: Character, height: 2.4000001, radius: 0.680000007}
+6000001: {type: Character, height: 2.4000001, radius: 0.680000007}
+7000001: {type: Character, height: 2.4000001, radius: 0.680000007}
+8000001: {type: Character, height: 2.4000001, radius: 0.680000007}
+9000001: {type: Character, height: 2.4000001, radius: 0.680000007}
+10000001: {type: Character, height: 2.4000001, radius: 0.680000007}
+11000001: {type: Character, height: 2.4000001, radius: 0.680000007}
+12000001: {type: Character, height: 2.4000001, radius: 0.680000007}
+13000001: {type: Character, height: 2.4000001, radius: 0.680000007}
+72000001: {type: TriangleMesh}

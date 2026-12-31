@@ -137,8 +137,13 @@ void checkDocument(const fs::path& dir) {
     doc.extraRecords = {"# preserve", "future_property 42"};
     doc.characterCapsules[1] = {1.9f, 0.35f};
     doc.models.push_back({1000001, dir / "sword.glb"});
+    doc.staticColliders[1000001] = ColliderType::TriangleMesh;
+    doc.models.push_back({2000001, dir / "sword.glb"});
+    doc.models.push_back({3000001, dir / "sword.glb"});
+    doc.staticColliders[2000001] = ColliderType::Sphere;
     doc.attachments.push_back({1, 1000001, "Grip L", true, {1, 2, 3}, {10, 20, 30}, 0.75f});
     SceneSnapshot snapshot(doc);
+    snapshot.resources.gravityNodeIds.push_back(3000001);
     snapshot.hasTerrain = true;
     snapshot.resources.terrainMeadowShading = true;
     snapshot.settings.postProcessEffect = 2;
@@ -149,6 +154,12 @@ void checkDocument(const fs::path& dir) {
     snapshot.save(path);
     snapshot.save(path);
     const auto resources = SceneSource::read(path);
+    require(resources.collisionPath == "saved.collisions.yml" &&
+        resources.staticColliders.at(1000001) == ColliderType::TriangleMesh &&
+        resources.staticColliders.at(2000001) == ColliderType::Sphere &&
+        resources.gravityNodeIds == std::vector<std::uint32_t>{3000001} &&
+        read(path).find("node_gravity") == std::string::npos &&
+        read(path).find("node_capsule") == std::string::npos, "collision sidecar lost");
     const auto& settings = resources.settings;
     require(resources.settingsValid, "round trip parse failed");
     require(resources.terrainMeadowShading, "lost tiled terrain meadow shading");
@@ -175,9 +186,12 @@ void checkDocument(const fs::path& dir) {
     fs::create_directory(blocked);
     const auto oldLayout = dir / "blocked.placements.yml";
     std::ofstream(oldLayout) << "existing layout";
+    const auto oldColliders = dir / "blocked.collisions.yml";
+    std::ofstream(oldColliders) << "existing collisions";
     bool failed = false;
     try { snapshot.save(blocked); } catch (const fs::filesystem_error&) { failed = true; }
     require(failed && read(oldLayout) == "existing layout", "layout rollback failed");
+    require(read(oldColliders) == "existing collisions", "collision rollback failed");
     const auto original = read(path);
     const auto partial = dir / "partial.scene";
     std::ofstream(partial) << "ambient_intensity 0.75\nunknown  preserve spaces\n"

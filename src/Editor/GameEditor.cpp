@@ -655,9 +655,7 @@ void DesktopEditor::drawGameSelectionOutline(const glm::mat4& clipFromScene) {
     auto* drawList = ImGui::GetBackgroundDrawList();
     drawList->PushClipRect(ImVec2(sceneEditorViewport_.x, sceneEditorViewport_.y),
         ImVec2(sceneEditorViewport_.z, sceneEditorViewport_.w), true);
-    for (std::size_t edge = 0; edge < kBoundingBoxEdges.size(); edge += 2) {
-        const auto& start = corners[kBoundingBoxEdges[edge]];
-        const auto& end = corners[kBoundingBoxEdges[edge + 1]];
+    const auto line = [&](const glm::vec4& start, const glm::vec4& end, ImU32 color, float width) {
         float first = 0.0f;
         float last = 1.0f;
         for (const auto& plane : planes) {
@@ -671,14 +669,46 @@ void DesktopEditor::drawGameSelectionOutline(const glm::mat4& clipFromScene) {
             if (a < 0.0f) first = std::max(first, a / (a - b));
             else if (b < 0.0f) last = std::min(last, a / (a - b));
         }
-        if (first >= last) continue;
+        if (first >= last) return;
         const glm::vec4 clippedStart = glm::mix(start, end, first);
         const glm::vec4 clippedEnd = glm::mix(start, end, last);
         if (clippedStart.w > 0.0f && clippedEnd.w > 0.0f) {
-            drawList->AddLine(screenPoint(clippedStart), screenPoint(clippedEnd), IM_COL32(255, 209, 65, 255), 2.5f);
+            drawList->AddLine(screenPoint(clippedStart), screenPoint(clippedEnd), color, width);
+        }
+    };
+    const auto* model = backend_.sceneModelResourceForNode(node);
+    std::vector<glm::vec3> lines;
+    if (showCollider_ && model && !model->playerModel && backend_.physicsWorld_) {
+        const auto id = model->rootNodeId;
+        const auto config = session_.collider(id);
+        const auto* root = session_.node(id);
+        if (root && config.type == ColliderType::Character) {
+            // Character simulation is suspended while editing.
+            const auto t = backend_.transformForSceneNode(id);
+            const auto half = (root->boundsMaximum - root->boundsMinimum) * 0.5f;
+            glm::vec3 foot(t * glm::vec4(root->boundsMinimum + half, 1));
+            foot.y -= glm::dot(glm::abs(glm::vec3(t[0].y, t[1].y, t[2].y)), half);
+            const float scale = glm::length(glm::vec3(t[1]));
+            PhysicsWorld::appendCapsuleLines(foot, config.capsule.height * scale, config.capsule.radius * scale, lines);
+        } else if (root && config.type != ColliderType::None) {
+            const auto collect = [&](auto& self, const ModelNode& part) -> void {
+                backend_.physicsWorld_->appendColliderLines(part.nodeId, lines);
+                for (const auto& child : part.children) self(self, child);
+            };
+            collect(collect, *root);
         }
     }
-    if (backend_.sceneModelResourceForNode(node)) {
+    if (lines.empty()) {
+        for (std::size_t edge = 0; edge < kBoundingBoxEdges.size(); edge += 2) {
+            line(corners[kBoundingBoxEdges[edge]], corners[kBoundingBoxEdges[edge + 1]], IM_COL32(255, 209, 65, 255), 2.5f);
+        }
+    } else {
+        for (std::size_t i = 0; i < lines.size(); i += 2) {
+            line(clipFromScene * glm::vec4(lines[i], 1), clipFromScene * glm::vec4(lines[i + 1], 1),
+                 IM_COL32(45, 255, 94, 235), 1.5f);
+        }
+    }
+    if (model) {
         drawMoveGizmo(clipFromScene, glm::vec3(transform * glm::vec4((minimum + maximum) * 0.5f, 1)));
     }
     drawList->PopClipRect();
@@ -1208,20 +1238,33 @@ void DesktopEditor::drawGameInspector() {
                 drawFirstMaterial(node, "tornado");
                 return modified;
             }
-            ImGui::SeparatorText("Transform");
             const auto* resource = backend_.sceneModelResourceForNode(node);
-            if (resource && !resource->playerModel && resource->rootNodeId == node.nodeId) {
-                const bool character = session_.document().characterCapsules.contains(node.nodeId);
-                ImGui::BeginDisabled(character);
-                bool useGravity = session_.usesGravity(node.nodeId);
-                if (ImGui::Checkbox("Use Gravity", &useGravity) &&
-                    session_.setGravity(*selectedNode_, useGravity) && !useGravity) {
-                    backend_.physicsWorld_->removeGravityBox(node.nodeId);
+            if (resource && !resource->playerModel && resource->rootNodeId == node.nodeId && node.hasBounds) {
+                ImGui::SeparatorText("Collision");
+                auto config = session_.collider(node.nodeId);
+                constexpr const char* types[] = {"None", "Box", "Sphere", "Capsule", "Convex Hull",
+                    "Triangle Mesh", "Compound", "Character Capsule"};
+                bool gravity = config.type == ColliderType::GravityBox;
+                int type = static_cast<int>(gravity ? ColliderType::Box : config.type);
+                bool update = ImGui::Combo("Collider Type", &type, types, IM_ARRAYSIZE(types));
+                config.type = static_cast<ColliderType>(type);
+                if (config.type == ColliderType::Box) {
+                    update |= ImGui::Checkbox("Use Gravity", &gravity);
+                    if (gravity) config.type = ColliderType::GravityBox;
+                } else if (config.type == ColliderType::Character) {
+                    auto& capsule = config.capsule;
+                    update |= ImGui::DragFloat("Radius", &capsule.radius, .01f, .01f, 100.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    capsule.height = std::max(capsule.height, 2 * capsule.radius);
+                    update |= ImGui::DragFloat("Height", &capsule.height, .01f, 2 * capsule.radius, 1000.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                } else if (config.type == ColliderType::Compound) {
+                    ImGui::TextDisabled("One convex hull per mesh node");
                 }
+                if (update) session_.setCollider(*selectedNode_, config);
+                ImGui::BeginDisabled(config.type == ColliderType::None);
+                ImGui::Checkbox("Show Collider", &showCollider_);
                 ImGui::EndDisabled();
-                if (character) ImGui::TextDisabled("Character capsule");
-                else if (!backend_.terrainScene_) ImGui::SetItemTooltip("Gravity requires scene terrain.");
             }
+            ImGui::SeparatorText("Transform");
             modified |= ImGui::DragFloat3("Position", &node.transformTranslation.x, 0.005f);
             modified |= ImGui::DragFloat3("Rotation", &node.transformRotationDegrees.x, 1.0f);
             modified |= ImGui::SliderFloat("Scale", &node.transformScaleFactor,

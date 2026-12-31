@@ -4,6 +4,8 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
+#include "vulkcore/Scene/SceneTypes.hpp"
 
 #include <glm/glm.hpp>
 
@@ -12,6 +14,7 @@ namespace VulkCore {
 struct TerrainMeshData;
 struct MeshData;
 struct MeshPart;
+struct ModelNode;
 struct TerrainProp;
 struct Vertex;
 
@@ -32,6 +35,11 @@ public:
     // Cooks each rendered terrain chunk into a static triangle-mesh collider.
     // Per-chunk AABBs and mesh BVHs keep broad/mid-phase rejection local.
     void setTerrain(const TerrainMeshData& mesh);
+    void updateStaticMesh(const MeshData& mesh, const ModelNode& node, const glm::mat4& transform, ColliderType type);
+    // World-space line pairs for the editor, taken from the cooked shape.
+    void appendColliderLines(std::uint32_t id, std::vector<glm::vec3>& lines) const;
+    static void appendCapsuleLines(glm::vec3 foot, float height, float radius, std::vector<glm::vec3>& lines);
+    void removeStaticMesh(std::uint32_t id);
     // Static stumps and fully dynamic rock fragments live until a scene reset.
     void addSliceBase(std::span<const Vertex> triangles);
     std::size_t addSplitRock(std::span<const Vertex> lower, std::span<const Vertex> upper, glm::vec3 direction);

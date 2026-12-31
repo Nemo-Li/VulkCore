@@ -1,6 +1,7 @@
 #include "vulkcore/Scene/SceneSerializer.hpp"
 #include "vulkcore/Terrain/MeadowTrees.hpp"
 
+#include "ColliderYaml.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -30,6 +31,20 @@ SceneSource SceneSource::read(const std::filesystem::path& path) {
     if (!input) throw std::runtime_error("Scene file could not be opened: " + path.string());
     SceneSource resources;
     resources.parse(input, path);
+    if (!resources.collisionPath.empty()) {
+        const auto file = resolveScenePath(path, resources.collisionPath);
+        const auto data = collider_yaml::load(file);
+        for (const auto& entry : data) {
+            const auto id = entry.first.as<std::uint32_t>();
+            if (!id || resources.staticColliders.contains(id) || resources.characterCapsules.contains(id) ||
+                std::find(resources.gravityNodeIds.begin(), resources.gravityNodeIds.end(), id) != resources.gravityNodeIds.end())
+                throw std::runtime_error("Invalid or duplicate collider node " + std::to_string(id));
+            const auto config = collider_yaml::parse(entry.second);
+            if (config.type == ColliderType::Character) resources.characterCapsules.emplace(id, config.capsule);
+            else if (config.type == ColliderType::GravityBox) resources.gravityNodeIds.push_back(id);
+            else if (config.type != ColliderType::None) resources.staticColliders.emplace(id, config.type);
+        }
+    }
     if (input.bad()) throw std::runtime_error("Failed to read scene: " + path.string());
     return resources;
 }
@@ -165,14 +180,15 @@ void SceneSource::parse(std::istream& input, const std::filesystem::path& config
                 throw invalid("Scene file has an invalid terrain path.");
             }
             terrainPath = std::filesystem::path(std::u8string(configuredPath.begin(), configuredPath.end()));
-        } else if (key == "scene_placements") {
+        } else if (key == "scene_placements" || key == "scene_collisions") {
+            auto& sidecar = key == "scene_placements" ? placementLayoutPath : collisionPath;
             auto& data = sceneFile;
             std::string configuredPath, extra;
-            if (!placementLayoutPath.empty() || !(data >> std::quoted(configuredPath)) ||
+            if (!sidecar.empty() || !(data >> std::quoted(configuredPath)) ||
                 configuredPath.empty() || data >> extra) {
-                throw invalid("Scene file has an invalid placement layout reference.");
+                throw invalid("Scene file has an invalid sidecar reference.");
             }
-            placementLayoutPath = std::filesystem::path(std::u8string(configuredPath.begin(), configuredPath.end()));
+            sidecar = std::filesystem::path(std::u8string(configuredPath.begin(), configuredPath.end()));
         } else if (key == "terrain_road_layout") {
             auto& data = sceneFile;
             std::string configuredPath, extra;

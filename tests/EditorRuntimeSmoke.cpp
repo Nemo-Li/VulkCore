@@ -191,7 +191,8 @@ void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, 
     {
         const auto path = out / "pick.scene";
         std::ofstream(out / "pick.obj") << "v -1 -1 0\nv 1 -1 0\nv 0 1 0\nf 1 2 3\n";
-        std::ofstream(path) << "model_resource_path \"pick.obj\" 1\nplayer_present 0\n"
+        std::ofstream(out / "pick.collisions.yml") << "1: {type: TriangleMesh}\n";
+        std::ofstream(path) << "scene_collisions \"pick.collisions.yml\"\nmodel_resource_path \"pick.obj\" 1\nplayer_present 0\n"
             "camera_position 0 0 5\nauthored_view 0 0 0 0 1 0 45 1\ncamera_orbit -25 75\n";
         Renderer renderer(window, path);
         WindowBindings bindings(window, renderer, WindowBindings::Drop::Editor);
@@ -229,6 +230,16 @@ void exercise(GLFWwindow* window, const fs::path& out, const fs::path& terrain, 
         check(editor.selection() && editor.selection()->nodeId == 1, "Viewport pick failed");
         button(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
         frame();
+        check(editor.scene().collider(1).type == ColliderType::TriangleMesh, "Missing mesh collider");
+        // The Show Collider toggle changes the editor overlay only.
+        cursor(window, 945, 236);
+        frame();
+        button(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
+        frame();
+        button(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
+        frame();
+        check(!editor.scene().dirty(), "Collider overlay marked scene dirty");
+        renderer.captureTransitionFrame(0.5f, 1, out / "collider.png");
         const auto dragAxis = [&](int axis, int x, int y, int dx, int dy) {
             const auto start = editor.selection()->transformTranslation;
             cursor(window, x, y);

@@ -45,6 +45,7 @@ void SceneDocument::replaceMesh(MeshData replacement) {
     attachments.clear();
     patrols.clear();
     characterCapsules.clear();
+    staticColliders.clear();
     removed.clear();
     path.clear();
     extraRecords.clear();

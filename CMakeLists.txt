@@ -387,7 +387,7 @@ add_library(vulkcore_scene_io STATIC
     src/Scene/SceneWriter.cpp
 )
 target_include_directories(vulkcore_scene_io PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(vulkcore_scene_io PUBLIC vulkcore_scene_data PRIVATE vulkcore_placement)
+target_link_libraries(vulkcore_scene_io PUBLIC vulkcore_scene_data PRIVATE vulkcore_placement yaml-cpp::yaml-cpp)
 if(VULKCORE_OHOS)
     target_compile_definitions(vulkcore_scene_io PUBLIC VULKCORE_OHOS)
 endif()
@@ -413,7 +413,7 @@ if(VULKCORE_OHOS)
 endif()
 
 add_library(vulkcore_session STATIC src/Session/SceneSession.cpp)
-target_link_libraries(vulkcore_session PUBLIC vulkcore_simulation)
+target_link_libraries(vulkcore_session PUBLIC vulkcore_simulation PRIVATE yaml-cpp::yaml-cpp)
 
 add_library(vulkcore_render_vk OBJECT
     src/Renderer/Buffer.cpp

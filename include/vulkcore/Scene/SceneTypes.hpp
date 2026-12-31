@@ -18,6 +18,13 @@ struct CharacterCapsule {
     float radius = 0.32f;
 };
 
+enum class ColliderType { None, Box, Sphere, Capsule, ConvexHull, TriangleMesh, Compound, Character, GravityBox };
+
+struct ColliderConfig {
+    ColliderType type = ColliderType::None;
+    CharacterCapsule capsule{};
+};
+
 struct EnemyPatrol {
     bool enabled = true;
     glm::vec2 offset{0.0f, -6.0f}; // X/Z metres from the authored position.

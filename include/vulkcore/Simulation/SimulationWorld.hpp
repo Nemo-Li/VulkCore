@@ -175,6 +175,7 @@ class SimulationWorld {
 public:
     std::unordered_map<std::uint32_t, PatrolState> patrolStates;
     std::unordered_map<std::uint32_t, std::optional<glm::mat4>> gravity;
+    std::vector<std::uint32_t> colliderResets;
     std::unordered_map<std::uint32_t, glm::mat4> transforms;
     std::unordered_map<std::uint32_t, bool> visibility;
     PlayerClips playerClips;

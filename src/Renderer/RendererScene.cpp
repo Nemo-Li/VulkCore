@@ -2047,13 +2047,13 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
     }
     for (const auto& resource : session_.document_.models) {
         if (!resource.playerModel) {
-            const auto capsule = source.characterCapsules.find(resource.rootNodeId);
-            session_.configureCharacterCollision(resource.rootNodeId, resource.path,
-                capsule == source.characterCapsules.end() ? std::nullopt : std::optional{capsule->second});
-            if (!session_.document_.characterCapsules.contains(resource.rootNodeId) &&
-                std::find(source.gravityNodeIds.begin(), source.gravityNodeIds.end(),
-                    resource.rootNodeId) != source.gravityNodeIds.end()) {
-                session_.simulation_.gravity.try_emplace(resource.rootNodeId);
+            const auto id = resource.rootNodeId;
+            if (const auto it = source.characterCapsules.find(id); it != source.characterCapsules.end()) {
+                session_.document_.characterCapsules.emplace(id, it->second);
+            } else if (const auto shape = source.staticColliders.find(id); shape != source.staticColliders.end()) {
+                session_.document_.staticColliders.emplace(id, shape->second);
+            } else if (std::find(source.gravityNodeIds.begin(), source.gravityNodeIds.end(), id) != source.gravityNodeIds.end()) {
+                session_.simulation_.gravity.try_emplace(id);
             }
             if (auto patrol = source.savedPatrols.find(resource.rootNodeId); patrol != source.savedPatrols.end()) {
                 session_.document_.patrols.emplace(resource.rootNodeId, std::move(patrol->second));
@@ -2692,6 +2692,7 @@ bool Renderer::removeSceneNodeById(std::uint32_t nodeId, bool authored) {
     for (const std::uint32_t removedNodeId : removedNodeIds) {
         if (physicsWorld_) {
             physicsWorld_->removeGravityBox(removedNodeId);
+            physicsWorld_->removeStaticMesh(removedNodeId);
             physicsWorld_->removeCharacterCapsule(removedNodeId);
         }
         particleSystems_.erase(removedNodeId);

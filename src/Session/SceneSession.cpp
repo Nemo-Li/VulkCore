@@ -1,5 +1,6 @@
 #include "vulkcore/Session/SceneSession.hpp"
 
+#include "../Scene/ColliderYaml.hpp"
 #include <cctype>
 #include <utility>
 
@@ -94,26 +95,48 @@ bool SceneSession::setPatrol(NodeRef ref, EnemyPatrol patrol) {
     return true;
 }
 
-void SceneSession::configureCharacterCollision(std::uint32_t id, const std::filesystem::path& path,
-    std::optional<CharacterCapsule> saved) {
-    if (saved) {
-        document_.characterCapsules.insert_or_assign(id, *saved);
-    } else {
-        auto name = path.filename().u8string();
-        std::transform(name.begin(), name.end(), name.begin(),
-            [](unsigned char c) { return static_cast<char8_t>(std::tolower(c)); });
-        // Model-space torso dimensions exclude the outstretched arms and the pipe accessory.
-        if (name == u8"enemy_bokoblin.sbfres") {
-            document_.characterCapsules.try_emplace(id, CharacterCapsule{2.4f, 0.68f});
-        }
-    }
+ImportDefaults readImportDefaults(const std::filesystem::path& file, const std::filesystem::path& model) {
+    if (!std::filesystem::exists(file)) return {};
+    auto name = model.filename().u8string();
+    std::transform(name.begin(), name.end(), name.begin(),
+        [](unsigned char c) { return static_cast<char8_t>(std::tolower(c)); });
+    const auto settings = collider_yaml::load(file);
+    const auto item = settings[std::string(name.begin(), name.end())];
+    if (!item) return {};
+    return {collider_yaml::parse(item), item["group"].as<std::string>(""), item["idle"].as<std::string>("")};
 }
 
-bool SceneSession::setGravity(NodeRef ref, bool enabled) {
-    if (enabled && document_.characterCapsules.contains(ref.nodeId)) return false;
-    if (!node(ref) || usesGravity(ref.nodeId) == enabled) return false;
-    if (enabled) simulation_.gravity.try_emplace(ref.nodeId);
-    else simulation_.gravity.erase(ref.nodeId);
+ColliderConfig SceneSession::collider(std::uint32_t id) const {
+    if (const auto it = document_.characterCapsules.find(id); it != document_.characterCapsules.end())
+        return {ColliderType::Character, it->second};
+    if (const auto it = document_.staticColliders.find(id); it != document_.staticColliders.end())
+        return {it->second};
+    return {usesGravity(id) ? ColliderType::GravityBox : ColliderType::None};
+}
+
+bool SceneSession::setCollider(NodeRef ref, ColliderConfig config) {
+    const auto* root = node(ref);
+    if (!root || !root->hasBounds) return false;
+    const auto id = ref.nodeId;
+    const auto current = collider(id);
+    if (config.type == ColliderType::Character) {
+        const auto [h, r] = config.capsule;
+        if (!std::isfinite(h) || !std::isfinite(r) || r <= 0 || h < 2 * r) return false;
+        if (current.type == config.type && current.capsule.height == h && current.capsule.radius == r) return false;
+    } else if (current.type == config.type) return false;
+    if (current.type != ColliderType::None) {
+        const auto reset = [&](auto& self, const ModelNode& part) -> void {
+            simulation_.colliderResets.push_back(part.nodeId);
+            for (const auto& child : part.children) self(self, child);
+        };
+        reset(reset, *root);
+    }
+    document_.characterCapsules.erase(id);
+    document_.staticColliders.erase(id);
+    simulation_.gravity.erase(id);
+    if (config.type == ColliderType::GravityBox) simulation_.gravity.try_emplace(id);
+    else if (config.type == ColliderType::Character) document_.characterCapsules.emplace(id, config.capsule);
+    else if (config.type != ColliderType::None) document_.staticColliders.emplace(id, config.type);
     changed();
     return true;
 }
@@ -128,14 +151,23 @@ bool SceneSession::placeImportedNode(NodeRef ref, const std::filesystem::path& p
             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (assetName.starts_with("enemy_")) {
             auto [entry, inserted] = document_.patrols.try_emplace(node->nodeId);
-            if (inserted && assetName == "enemy_bokoblin") {
+            if (inserted && !input.defaults.idleClip.empty()) {
                 entry->second.offset = glm::vec2(0);
-                entry->second.idleClip = "Dance_Loop";
+                entry->second.idleClip = input.defaults.idleClip;
             }
         }
-        configureCharacterCollision(node->nodeId, path);
-        const bool character = document_.characterCapsules.contains(node->nodeId);
-        if (!character) simulation_.gravity.try_emplace(node->nodeId);
+        if (!input.defaults.modelGroup.empty()) {
+            const auto group = std::find_if(node->children.begin(), node->children.end(), [&](const ModelNode& child) {
+                return child.name == input.defaults.modelGroup && child.hasBounds;
+            });
+            if (group != node->children.end()) {
+                for (auto& child : node->children) child.renderEnabled = &child == &*group;
+                node->boundsMinimum = group->boundsMinimum;
+                node->boundsMaximum = group->boundsMaximum;
+            }
+        }
+        setCollider(ref, input.defaults.collider);
+        const bool grounded = !usesGravity(node->nodeId);
         if (input.height) {
             const glm::mat4 parentTransform = nodeManualTransform(document_.mesh.hierarchy,
                 document_.mesh.hierarchy, input.modelCenter, input.modelScale);
@@ -152,10 +184,10 @@ bool SceneSession::placeImportedNode(NodeRef ref, const std::filesystem::path& p
                 dropPoint.z = input.player->z + ahead.y;
             }
             if (const auto height = input.height({dropPoint.x, dropPoint.z})) {
-                dropPoint.y = character ? *height : std::max(dropPoint.y, *height + 0.75f);
+                dropPoint.y = grounded ? *height : std::max(dropPoint.y, *height + 0.75f);
             } else {
                 dropPoint = input.terrainCenter;
-                if (!character) dropPoint.y += 0.75f;
+                if (!grounded) dropPoint.y += 0.75f;
             }
 
             const glm::vec3 modelCenter(parentTransform *
@@ -254,6 +286,7 @@ std::vector<std::uint32_t> SceneSession::removeSubtree(NodeRef ref, bool authore
         document_.removed.insert(id);
         document_.patrols.erase(id);
         document_.characterCapsules.erase(id);
+        document_.staticColliders.erase(id);
         simulation_.patrolStates.erase(id);
         simulation_.gravity.erase(id);
         simulation_.transforms.erase(id);

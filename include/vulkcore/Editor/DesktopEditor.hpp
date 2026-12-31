@@ -162,6 +162,7 @@ private:
     void applyPlacement(glm::vec2 center, bool reroll);
     std::vector<PlacementFootprint> placementObstacles(std::optional<std::size_t> exclude);
     glm::vec3 updateGameEditorSelection(float deltaSeconds, bool viewportHovered);
+    bool showCollider_ = false;
     void drawGameSelectionOutline(const glm::mat4& clipFromScene);
     void drawResourceBrowser();
     bool editorDeletePressed() const;

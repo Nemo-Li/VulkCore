@@ -414,6 +414,90 @@ void replayCharacterContacts() {
     check(false, "hidden patrol blocked character");
 }
 
+void replayColliderTypes() {
+    PhysicsWorld physics;
+    SceneDocument doc;
+    SimulationWorld world;
+    TransformInput input;
+    input.physics = &physics;
+    auto& root = doc.mesh.hierarchy.children.emplace_back();
+    root.nodeId = 1;
+    root.hasBounds = true;
+    root.boundsMinimum = {-1,-2,-1};
+    root.boundsMaximum = {1,2,1};
+    root.meshPartIndices = {0};
+    doc.mesh.vertices = {{{-1,-2,-1}}, {{1,-2,-1}}, {{0,2,-1}}, {{0,0,1}}};
+    doc.mesh.indices = {0,1,2, 0,2,3, 0,3,1, 1,3,2};
+    doc.mesh.parts.push_back({0, 12, 0, 1});
+    for (const auto type : {ColliderType::Box, ColliderType::Sphere, ColliderType::Capsule,
+            ColliderType::ConvexHull, ColliderType::Compound, ColliderType::TriangleMesh}) {
+        doc.staticColliders[1] = type;
+        world.updateTransforms(doc, input);
+        const auto hit = physics.raycastTerrain({0,0,-5}, {0,0,1}, 8);
+        check(hit && near(hit->z, type == ColliderType::Sphere ? -2.f : -1.f), "collider surface");
+        std::vector<glm::vec3> lines;
+        physics.appendColliderLines(1, lines);
+        check(!lines.empty() && lines.size() % 2 == 0, "collider wireframe");
+        if (type == ColliderType::Box) check(lines.size() == 24, "box edges");
+        if (type == ColliderType::TriangleMesh || type == ColliderType::ConvexHull || type == ColliderType::Compound)
+            check(lines.size() == 12, "tetrahedron edges");
+    }
+    doc.staticColliders.clear();
+    world.colliderResets.push_back(1);
+    world.updateTransforms(doc, input);
+    check(!physics.raycastTerrain({0,0,-5}, {0,0,1}, 8), "disabled collider survived");
+}
+
+void replayCave() {
+    PhysicsWorld physics;
+    TerrainMeshData plane;
+    plane.vertices = {{{-10, 0, -10}}, {{-10, 0, 10}}, {{10, 0, -10}}, {{10, 0, 10}}};
+    plane.indices = {0, 1, 2, 2, 1, 3};
+    physics.setTerrain(plane);
+    SceneDocument doc;
+    auto& cave = doc.mesh.hierarchy.children.emplace_back();
+    cave.nodeId = 1;
+    doc.staticColliders[1] = ColliderType::TriangleMesh;
+    auto& wall = cave.children.emplace_back();
+    wall.nodeId = 2;
+    wall.meshPartIndices = {0};
+    // Two entrance pillars and a solid rear wall. A box would close the opening at z=2.
+    const auto addWall = [&](float left, float right, float z) {
+        const auto i = static_cast<std::uint32_t>(doc.mesh.vertices.size());
+        doc.mesh.vertices.insert(doc.mesh.vertices.end(), {
+            {{left, 0, z}}, {{right, 0, z}}, {{right, 4, z}}, {{left, 4, z}}});
+        doc.mesh.indices.insert(doc.mesh.indices.end(), {i, i + 1, i + 2, i, i + 2, i + 3});
+    };
+    addWall(-3, -1, 2);
+    addWall(1, 3, 2);
+    addWall(-3, 3, -2);
+    doc.mesh.parts.push_back({0, 18, 0, 2});
+    SimulationWorld world;
+    TransformInput input;
+    input.physics = &physics;
+    world.updateTransforms(doc, input);
+    const auto walk = [&](float x, float z, float speed) {
+        physics.createPlayer({x, 0.02f, z}, 1.58f, 0.27f, false);
+        for (int i = 0; i < 180; ++i) {
+            physics.setPlayerDebugMovement({0, speed}, 0);
+            physics.simulate(1.f / 60);
+        }
+        return physics.playerFootPosition().z;
+    };
+    const auto inside = walk(0, 4, -3);
+    check(inside < -1 && inside > -2, "entrance blocked or back wall missing");
+    check(walk(2, 4, -3) > 2 && walk(0, -4, 3) < -2, "outer rock surface missing");
+    cave.transformTranslation.x = 5;
+    cave.transformRotationDegrees.y = 90;
+    cave.transformScaleFactor = 0.5f;
+    world.updateTransforms(doc, input);
+    const auto hit = physics.raycastTerrain({0, 1, 0}, {1, 0, 0}, 10);
+    check(hit && near(hit->x, 4) && !physics.raycastTerrain({0, 1, 0}, {0, 0, -1}, 5), "stale cave pose");
+    cave.renderEnabled = false;
+    world.updateTransforms(doc, input);
+    check(!physics.raycastTerrain({0, 1, 0}, {1, 0, 0}, 10), "hidden cave blocked player");
+}
+
 void replayGravity() {
     PhysicsWorld physics;
     TerrainMeshData plane;
@@ -682,6 +766,8 @@ int main() {
         replayCamp();
         replayGuardSpacing();
         replayTransforms();
+        replayColliderTypes();
+        replayCave();
         replayGravity();
         replayCharacterContacts();
         replayMushrooms();

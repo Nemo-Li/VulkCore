@@ -78,6 +78,14 @@ void DesktopEditor::processSceneModelDrop() {
 
     const glm::vec3 worldTarget = backend_.cameraTarget_ / backend_.modelScale_ + backend_.modelCenter_;
     const glm::vec2 viewDirection(backend_.cameraTarget_.x - backend_.cameraPosition_.x, backend_.cameraTarget_.z - backend_.cameraPosition_.z);
+    DropContext drop;
+    try {
+        drop.defaults = readImportDefaults(backend_.assetsDirectory_ / "collider-defaults.yml", path);
+    } catch (const std::exception& error) {
+        backend_.sceneStatusFailed_ = true;
+        backend_.sceneStatus_ = std::string("Cannot read collider defaults: ") + error.what();
+        return;
+    }
     if (!backend_.importModelResource(path)) {
         backend_.sceneStatusFailed_ = true;
         backend_.sceneStatus_ = backend_.resourceImportStatus_;
@@ -85,7 +93,6 @@ void DesktopEditor::processSceneModelDrop() {
     }
 
     const auto ref = session_.document().reference(session_.document().models.back().rootNodeId);
-    DropContext drop;
     drop.target = worldTarget;
     drop.viewDirection = viewDirection;
     drop.modelCenter = backend_.modelCenter_;

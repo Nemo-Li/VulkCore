@@ -53,7 +53,9 @@ fs::path resolveScenePath(const fs::path& scene, const fs::path& asset, AssetTyp
 std::string sceneReference(const fs::path& scene, const fs::path& path) {
     if (path.empty()) return {};
     std::error_code error;
-    const auto relative = fs::relative(path, scene.parent_path(), error);
+    // A sibling reference needs no filesystem lookup, even before the asset exists.
+    const auto relative = path.parent_path() == scene.parent_path()
+        ? path.filename() : fs::relative(path, scene.parent_path(), error);
     const auto value = (error || relative.empty() ? path : relative).generic_u8string();
     return {value.begin(), value.end()};
 }
@@ -71,7 +73,7 @@ std::string rewriteSceneReferences(const std::string& input, const ScenePathMapp
         const bool forest = key == "forest_species";
         const bool model = key == "model_resource_path" || key == "player_model_resource" ||
             key == "mushroom_model_resource" || forest;
-        const bool reference = placements || model || key == "terrain_resource" || key == "water_resource" ||
+        const bool reference = placements || key == "scene_collisions" || model || key == "terrain_resource" || key == "water_resource" ||
             key == "terrain_road_layout" || key == "realtime_effect" || key == "skybox";
         const bool material = key == "material";
         const bool textures = key == "material_textures";
