@@ -232,6 +232,14 @@ void GrassCoverage::setTreeBillboards(std::vector<GrassInstance> trees) {
     anchor_.reset();
 }
 
+void GrassCoverage::removeTreeBillboard(glm::vec3 root) {
+    // The tree is near the player, so the distant card is already culled.
+    // Refresh it on the next coverage update without rebuilding all grass on impact.
+    std::erase_if(plantedWoods_.instances, [root](const GrassInstance& instance) {
+        return glm::vec3(instance.rootHeight) == root;
+    });
+}
+
 void GrassCoverage::invalidate() {
     anchor_.reset();
     meadowSeed_.reset();

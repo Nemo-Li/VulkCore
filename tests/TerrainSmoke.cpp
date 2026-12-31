@@ -595,6 +595,27 @@ void checkFieldDetails(VulkCore::TerrainScene& terrain) {
     require(field.update(terrain, spawn) && field.instances().size() == records.size() &&
         std::memcmp(field.instances().data(), records.data(), records.size() * sizeof(Vertex)) == 0,
         "streaming back to a field must restore its instance stream");
+    const auto stoneCount = field.colliders().size();
+    const auto stone = field.colliders().front();
+    const glm::vec3 rock(stone.transform[3]);
+    const auto stream = std::find_if(records.begin(), records.end(), [&](const Vertex& v) {
+        return std::memcmp(&v, &stone.transform, sizeof(glm::mat4)) == 0;
+    });
+    require(stream != records.end() && stream->boneWeights == stone.rockFoot && stone.rockFoot.x > 0,
+        "cut rocks must retain the render instance's height, gradient and soil");
+    const auto profile = stone.rockSliceProfile(rock + glm::vec3(1.f,.5f,-1.f), false);
+    require(std::abs(profile.x - (.5f + stream->boneWeights.y - stream->boneWeights.z)) < .0001f &&
+        profile.y == stream->boneWeights.x && profile.z == stream->boneWeights.w && profile.w == 0.f &&
+        stone.rockSliceProfile(rock, true).w == 1.f, "incorrect rock projection parameters");
+    field.cutStone(rock);
+    require(field.updateColliders(terrain, spawn) && field.colliders().size() + 1 == stoneCount &&
+        field.update(terrain, spawn) && field.instances().size() + 1 == records.size(),
+        "cut stone must leave both collider and visible instance streams");
+    field.restoreStones();
+    require(field.updateColliders(terrain, spawn) && field.colliders().size() == stoneCount &&
+        field.update(terrain, spawn) && field.instances().size() == records.size() &&
+        std::memcmp(field.instances().data(), records.data(), records.size() * sizeof(Vertex)) == 0,
+        "reset must restore all uncut rocks without reshuffling vegetation");
 }
 
 void checkGrassCoverage() {

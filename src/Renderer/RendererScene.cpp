@@ -250,6 +250,7 @@ void Renderer::selectModelResource(const std::filesystem::path& path) {
 }
 
 void Renderer::initializeEmptyScene() {
+    sword_ = {};
     session_.document_.replaceMesh();
     forestPatch_.reset();
     forestSpecies_.clear();
@@ -762,7 +763,7 @@ static std::optional<PhysicsWorld::AimRay> screenAimRay(const glm::mat4& clipFro
 }
 #endif
 
-void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) {
+void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered, bool castQ) {
     if (!terrainScene_ || !playerController_.active()) {
         if (terrainScene_ && !session_.simulation_.gravity.empty()) physicsWorld_->simulate(deltaSeconds);
         return;
@@ -781,7 +782,8 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) 
     viewportHovered = true;
 #endif
     const bool keyboardCaptured = editor_.sceneEditMode_ || effectCamera_ || io.WantTextInput;
-    const auto gamepad = readGamepad(window_);
+    auto gamepad = readGamepad(window_);
+    if (castQ) gamepad.buttons[static_cast<unsigned>(Key::SkillQ)] = true;
 #ifdef VULKCORE_DESKTOP_EDITOR
     // Pick against the displayed camera before simulating this frame, like E.
     if (playerAimClip_ && !keyboardCaptured && !terrainEditorActive())
@@ -2081,6 +2083,13 @@ SceneLoadTask Renderer::loadSceneSteps(std::filesystem::path path, bool incremen
             animation->playbackSpeed = std::clamp(settings.speed, -4.0f, 4.0f);
             animation->settingsEdited = true;
         }
+    }
+    if (playerSkillEffects_[static_cast<std::size_t>(PlayerSkill::Q)]) {
+        auto& materials = session_.document_.mesh.materials;
+        sword_.material = static_cast<std::uint32_t>(materials.size());
+        auto& face = materials.emplace_back();
+        face.name = "Sword cut interior";
+        face.doubleSided = true;
     }
     const auto prepareInitialView = [&] {
         recalculateSceneBounds();

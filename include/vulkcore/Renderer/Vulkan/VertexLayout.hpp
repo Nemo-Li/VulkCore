@@ -27,13 +27,14 @@ inline constexpr std::array<VkVertexInputAttributeDescription, 7> meshAttributes
 inline constexpr std::array<VkVertexInputBindingDescription, 2> fieldBindings{{
     meshBinding, {1, sizeof(Vertex), VK_VERTEX_INPUT_RATE_INSTANCE}
 }};
-inline constexpr std::array<VkVertexInputAttributeDescription, 9> fieldAttributes{{
+inline constexpr std::array<VkVertexInputAttributeDescription, 10> fieldAttributes{{
     meshAttributes[0], meshAttributes[1], meshAttributes[2], meshAttributes[3],
     {7, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0},
     {8, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
     {9, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32},
     {10, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48},
-    {11, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 64}
+    {11, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 64},
+    meshAttributes[6] // Per-vertex ground profile for cut rocks. Zero for intact prototypes.
 }};
 static_assert(sizeof(Vertex) >= 80);
 

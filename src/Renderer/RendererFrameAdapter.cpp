@@ -63,6 +63,19 @@ void Renderer::simulateFrame(const FrameTiming& timing, bool viewportHovered, Fr
         restoreSceneCamera();
     }
 #endif
+    if (captureQ_ && timing.captureTime) {
+        updatePlayerController(0, false, true);
+        timing.advance([&](float elapsed, float dt) {
+            advanceSwordCuts(dt);
+            updatePlayerController(dt, false);
+            updateSceneNodeTransforms(elapsed, dt, glm::vec3(0));
+            updateRealtimeEffects(dt);
+        }, [&](float dt) { updateSkeletalAnimations(dt, storage); });
+        updateCameraBasis();
+        lastFrameElapsedSeconds_ = timing.elapsed;
+        return;
+    }
+    advanceSwordCuts(particleDeltaSeconds);
     updatePlayerController(particleDeltaSeconds, viewportHovered);
     if (playerController_.dashStarted() ||
         (playerController_.airStriking() && playerController_.triggeredSkill() == PlayerSkill::R)) {
@@ -156,6 +169,7 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     world.forest = forestInstances_;
     world.placements = placementInstances_;
     world.props = mushroomInstances_;
+    extractSwordCuts(world, packet);
     world.roadNode = kTerrainRoadSceneNodeId;
     world.sunNode = kSunSceneNodeId;
     world.shadows = gpu_.targets.sunShadowsActive_;

@@ -2,6 +2,7 @@
 
 #include "vulkcore/Terrain/Grass.hpp"
 #include "vulkcore/Terrain/MeadowTrees.hpp"
+#include <set>
 
 namespace VulkCore {
 
@@ -20,6 +21,8 @@ public:
     bool update(const TerrainScene& terrain, glm::vec2 eye);
     bool updateColliders(const TerrainScene& terrain, glm::vec2 player);
     const auto& colliders() const { return colliders_; }
+    void cutStone(glm::vec3 foot);
+    void restoreStones();
     const auto& driftSurface() const { return driftSurface_; }
     const auto& instances() const { return instances_; }
     const auto& ranges() const { return ranges_; }
@@ -51,6 +54,7 @@ private:
     std::uint32_t seed_ = 0;
     glm::vec2 origin_{};
     std::vector<Stone> stones_;
+    std::set<std::size_t> rockParts_;
     std::vector<Flower> flowers_;
     std::size_t petals_ = 0, discs_ = 0, wings_ = 0, glints_ = 0, flock_ = 0, drift_ = 0;
     std::map<std::size_t, Butterfly> visitors_; // source flower index -> its butterfly and trail
@@ -62,6 +66,7 @@ private:
     std::optional<Key> anchor_, playerAnchor_;
     std::uint64_t collisionRevision_ = 0;
     std::vector<TerrainProp> colliders_;
+    std::set<std::array<float, 3>> cutStones_;
     std::uint64_t roadRevision_ = 0;
     std::vector<Vertex> instances_;
     std::vector<MeadowDetailRange> ranges_;

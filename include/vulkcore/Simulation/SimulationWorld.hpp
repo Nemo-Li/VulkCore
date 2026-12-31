@@ -93,6 +93,7 @@ struct TransformInput {
     std::optional<std::uint32_t> previewNode;
     glm::mat4 previewTransform{1};
     bool editing = false;
+    std::function<bool(std::uint32_t)> cutAway;
     std::optional<NodeRef> selected;
     glm::vec3 editMovement{0};
     std::function<std::optional<float>(glm::vec2)> groundHeight;

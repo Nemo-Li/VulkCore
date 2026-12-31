@@ -2,10 +2,12 @@
 #extension GL_GOOGLE_include_directive : require
 #include "field_space.glsl"
 
+layout(push_constant) uniform RockObject { mat4 transform; } rock;
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec2 layer; // stratum and tone
 layout(location = 3) in vec3 weathering; // wear, hollows and sky exposure
+layout(location = 6) in vec4 cutProfile; // elevation over ground, height, soil, interior
 layout(location = 7) in mat4 instance;
 layout(location = 11) in vec4 foot; // height, local ground gradient, soil
 
@@ -15,8 +17,24 @@ layout(location = 2) out vec3 lamp;
 layout(location = 3) out vec3 profile;
 layout(location = 4) out vec4 appearance;
 layout(location = 5) out float soilMask;
+layout(location = 6) flat out float cutFace; // -1 intact, 0 cut exterior, 1 interior
 
 void main() {
+    appearance = vec4(weathering, layer.y);
+    if (cutProfile.y > 0.0) {
+        // The CPU baked the instance pose into each cut vertex. Keep the original
+        // projection coordinates while the loose half moves in the scene.
+        world = position;
+        surface = normalize(normal);
+        profile = vec3(cutProfile.x, layer.x, cutProfile.y);
+        soilMask = cutProfile.z;
+        cutFace = cutProfile.w;
+        vec4 scene = ubo.model * rock.transform * vec4(position, 1.0);
+        gl_Position = ubo.projection * ubo.view * scene;
+        lamp = meadowLamp(scene.xyz, mat3(rock.transform) * surface);
+        return;
+    }
+    cutFace = -1.0;
     vec3 root = instance[3].xyz;
     float height = foot.x;
     vec3 local = position;
@@ -37,6 +55,5 @@ void main() {
     float ground = paintedTerrain() ? root.y - dot(world.xz - root.xz, foot.yz) : elevation(world.xz);
     profile = vec3(world.y - ground, layer.x, height);
     soilMask = foot.w;
-    appearance = vec4(weathering, layer.y);
     lamp = meadowLamp(scene.xyz, surface);
 }

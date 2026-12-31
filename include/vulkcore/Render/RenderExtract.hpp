@@ -42,6 +42,8 @@ struct RenderWorldView {
     std::span<const MeshPart> detailParts;
     std::span<const MeadowDetailRange> detailRanges;
     std::span<const ForestInstance> forest, placements, props;
+    std::function<bool(const ForestInstance&)> severed;
+    std::span<const DrawItem> fragments;
     std::uint32_t roadNode = UINT32_MAX, sunNode = UINT32_MAX;
     bool separateRoad = false, shadows = false, cullTerrain = true, water = true;
     bool grassReady = false, bladeAlbedo = false, details = false;

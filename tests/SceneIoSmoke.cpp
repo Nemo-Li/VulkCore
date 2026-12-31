@@ -61,14 +61,17 @@ void checkScene(const fs::path& path, bool exported) {
                 "game forest must use reference meadow trees");
         }
         const auto planted = loadScenePlacements(path.parent_path() / source.placementLayoutPath);
-        require(planted.size() == 1 && planted.front().model.filename() == "meadow.yml" &&
+        require(planted.size() == 2 && planted.front().model.filename() == "meadow.yml" &&
             planted.front().instances.size() == 3, "game placed trees must use the meadow recipe");
-        bool wind = false, strike = false;
+        require(planted.back().model.filename() == "meadow.yml" && planted.back().instances.size() == 1,
+            "missing roadside sword target");
+        bool sword = false, strike = false;
         for (const auto& effect : settings.pendingRealtimeEffects) {
-            if (effect.skillIndex == kPlayerSkillKeys.find('Q')) wind = effect.skill.travelSpeed > 0;
+            if (effect.skillIndex == kPlayerSkillKeys.find('Q'))
+                sword = effect.skill.travelSpeed > 0 && std::filesystem::path(effect.path).filename() == "sword-wave.vfx3d";
             if (effect.skillIndex == kPlayerSkillKeys.find('R')) strike = effect.skill.followPlayer;
         }
-        require(wind && strike, "missing traveling Q or player-following R");
+        require(sword && strike, "missing sword wave Q or player-following R");
     } else if (name == "solid_to_wireframe.scene") {
         require(source.modelReferences.size() == 3 && settings.transition.enabled, "transition mismatch");
         require(!settings.pendingMaterials.empty(), "missing materials");

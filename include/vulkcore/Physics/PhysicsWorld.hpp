@@ -13,6 +13,7 @@ struct TerrainMeshData;
 struct MeshData;
 struct MeshPart;
 struct TerrainProp;
+struct Vertex;
 
 // Owns the PhysX SDK objects used by the current scene. Rendering-facing
 // headers never expose PhysX types, which keeps the dependency behind a small
@@ -31,6 +32,11 @@ public:
     // Cooks each rendered terrain chunk into a static triangle-mesh collider.
     // Per-chunk AABBs and mesh BVHs keep broad/mid-phase rejection local.
     void setTerrain(const TerrainMeshData& mesh);
+    // Static stumps and fully dynamic rock fragments live until a scene reset.
+    void addSliceBase(std::span<const Vertex> triangles);
+    std::size_t addSplitRock(std::span<const Vertex> lower, std::span<const Vertex> upper, glm::vec3 direction);
+    std::optional<glm::mat4> rockRenderTransform(std::size_t index) const;
+    void clearSliceBodies();
     void updateTerrainProps(const MeshData& mesh, std::span<const MeshPart> parts,
         std::span<const TerrainProp> instances);
 

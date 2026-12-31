@@ -158,6 +158,7 @@ RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& 
     }
     if (!world.forest.empty() || !world.placements.empty() || !world.props.empty()) {
         const auto queueInstance = [&](const ForestInstance& tree, auto& lodCounts, bool placed) {
+            if (world.severed && world.severed(tree)) return;
             if (tree.modelIndex >= world.models.size() || tree.fixedLod.value_or(0) >= lodCounts.size()) return;
             const auto& model = world.models[tree.modelIndex];
             const bool visible = !packet.clipFromScene || !isOutsideVulkanFrustum(*packet.clipFromScene * tree.transform,
@@ -223,6 +224,16 @@ RenderPacket RenderExtract::extract(const RenderWorldView& world, FrameStorage& 
             }
             if (world.shadows && part.castsShadow) storage.casters.push_back(item);
         }
+    }
+    for (const auto& item : world.fragments) {
+        if (item.materialIndex >= world.materials.size() || item.materialIndex >= world.materialSlots) continue;
+        const auto& material = world.materials[item.materialIndex];
+        if (world.shadows) storage.casters.push_back(item);
+        if (item.bounds && packet.clipFromScene && isOutsideVulkanFrustum(*packet.clipFromScene * item.transform,
+                item.bounds->minimum, item.bounds->maximum)) continue;
+        auto& queue = isTransparentMaterial(material) || material.samplesOpaqueScene ? storage.transparent : storage.opaque;
+        queue.push_back(item);
+        packet.needsOpaqueSnapshot |= material.samplesOpaqueScene;
     }
     packet.opaque = storage.opaque;
     packet.transparent = storage.transparent;

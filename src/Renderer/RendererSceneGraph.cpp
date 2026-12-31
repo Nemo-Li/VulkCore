@@ -185,6 +185,9 @@ void Renderer::updateSceneNodeTransforms(float elapsedSeconds, float deltaSecond
     input.previewNode = kTornadoPreviewNodeId;
     input.previewTransform = tornadoPreviewTransform_;
     input.editing = editor_.sceneEditMode_;
+    if (!sword_.hiddenNodes.empty()) {
+        input.cutAway = [this](auto id) { return sword_.hiddenNodes.contains(id); };
+    }
     input.selected = editor_.selectedNode_;
     input.editMovement = editMovement;
     if (terrainScene_) {

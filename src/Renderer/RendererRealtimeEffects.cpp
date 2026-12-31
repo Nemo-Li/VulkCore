@@ -296,8 +296,11 @@ void Renderer::updatePlayerSkillEffects() {
             if (playRealtimeEffect(skill->nodeId, position) && skill->travelSpeed > 0.0f) {
                 const auto ground = terrainScene_
                     ? terrainScene_->renderedHeightAtWorld({position.x, position.z}) : std::nullopt;
-                realtimeEffects_.at(skill->nodeId)->travel = RealtimeEffect::Travel{
+                auto& effect = *realtimeEffects_.at(skill->nodeId);
+                effect.travel = RealtimeEffect::Travel{
                     position, forward * skill->travelSpeed, yaw, skill->travelDelay, ground};
+                effect.travel->sword = index == static_cast<std::size_t>(PlayerSkill::Q) &&
+                    effect.path.filename() == "sword-wave.vfx3d";
             }
         } else if (const auto it = realtimeEffects_.find(skill->nodeId); it != realtimeEffects_.end()) {
             auto& effect = *it->second;
@@ -310,6 +313,7 @@ void Renderer::updatePlayerSkillEffects() {
 void Renderer::updateRealtimeEffects(float dt) {
     for (auto& [id, effect] : realtimeEffects_) {
         if (!effect->playing) continue;
+        const float previousTime = effect->time;
         effect->time += dt;
         if (auto& travel = effect->travel; travel && effect->time > travel->delay) {
             auto position = travel->origin + travel->velocity *
@@ -321,17 +325,36 @@ void Renderer::updateRealtimeEffects(float dt) {
             }
             const auto& q = playerSkillEffects_[static_cast<std::size_t>(PlayerSkill::Q)];
             if (q && q->nodeId == id && physicsWorld_ && playerController_.active() && !editor_.sceneEditMode_) {
-                // Sweep the dense core, excluding the faint outer wisps.
+                const SwordSweep blade{effect->position.value_or(travel->origin), position,
+                    glm::normalize(travel->velocity)};
+                if (travel->sword && previousTime <= travel->delay) {
+                    sword_.releaseAge = effect->time - travel->delay;
+                    sword_.origin = travel->origin;
+                    sword_.forward = blade.forward;
+                }
+                bool hit = travel->sword && sweepSword(blade);
                 constexpr float launchSpeed = 9.0f;
-                const PhysicsWorld::CapsuleMotion wind{effect->position.value_or(travel->origin),
-                    position, 3.0f, 1.0f};
                 for (const auto& [enemy, patrol] : session_.document_.patrols) {
-                    if (!travel->hitEnemies.contains(enemy) && physicsWorld_->tryKnockUp(enemy, wind, launchSpeed)) {
-#ifndef VULKCORE_OHOS
-                        if (playerAudio_ && travel->hitEnemies.empty()) playerAudio_->hitQ();
-#endif
+                    if (travel->hitEnemies.contains(enemy)) continue;
+                    PhysicsWorld::CapsuleMotion sweep{blade.from, blade.to, 3.f, 1.f};
+                    if (travel->sword) {
+                        const auto target = physicsWorld_->characterTarget(enemy);
+                        if (!target) continue;
+                        const float x = glm::dot(target->foot - blade.from, blade.across());
+                        const auto shift = blade.offset(x) - glm::vec3(0, .31f, 0);
+                        sweep = {blade.from + shift, blade.to + shift, .62f, .29f};
+                    }
+                    if (physicsWorld_->tryKnockUp(enemy, sweep, launchSpeed)) {
+                        hit = true;
                         travel->hitEnemies.insert(enemy);
                     }
+                }
+                if (hit && !travel->impacted) {
+                    travel->impacted = true;
+                    if (travel->sword) sword_.contactAge = 0;
+#ifndef VULKCORE_OHOS
+                    if (playerAudio_) playerAudio_->hitQ();
+#endif
                 }
             }
             effect->position = position;

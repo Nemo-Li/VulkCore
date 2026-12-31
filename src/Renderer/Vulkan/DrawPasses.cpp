@@ -394,6 +394,7 @@ void VulkanRenderer::recordCommandBuffer(
             materialPushConstants.waterSurface = material.shaderParameters1;
         }
         const auto& fragment = material.shaderConfiguration.shader(ShaderStage::Fragment);
+        if (item.cutHeat > 0) materialPushConstants.waterSurface = {0.12f, 1.8f, 3.2f, item.cutHeat};
         if (material.alphaCutoff >= 0.0f && (fragment.empty() || fragment == kDefaultFragmentShader)) {
             // The base shader reuses an unused component to stay within 128 bytes.
             materialPushConstants.textureFlags |= kAlphaTestFlag;
@@ -459,6 +460,13 @@ void VulkanRenderer::recordCommandBuffer(
                 boundPipeline = pipeline;
             }
             if (!item.grassLod) {
+                if (item.sliced) {
+                    const VkBuffer triangles = uploads.sliceBuffers[frames.currentFrame_]->handle();
+                    vkCmdBindVertexBuffers(commandBuffer, 0, 1, &triangles, offsets);
+                    vkCmdDraw(commandBuffer, item.indices.indexCount, 1, item.indices.firstIndex, 0);
+                    vkCmdBindVertexBuffers(commandBuffer, 0, 1, buffers, offsets);
+                    return;
+                }
                 if (item.instances.count && usingDetailBuffer != item.streamed) {
                     const VkBuffer source = item.streamed ? grassFrame.details->handle() : buffers[1];
                     vkCmdBindVertexBuffers(commandBuffer, 1, 1, &source, offsets);

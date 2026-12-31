@@ -62,6 +62,7 @@ VulkanRenderer::~VulkanRenderer() {
     uploads.vertexBuffers_.clear();
     uploads.residentVertices.reset();
     for (auto& buffer : uploads.playerAfterimageBuffers_) buffer.reset();
+    for (auto& buffer : uploads.sliceBuffers) buffer.reset();
     uploads.particleVertexBuffers_.clear();
     uploads.boundingBoxVertexBuffers_.clear();
 

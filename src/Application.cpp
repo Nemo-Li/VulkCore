@@ -95,12 +95,12 @@ void Application::run() {
 }
 
 void Application::captureFrame(float progress, float time, int width, int height,
-                               const std::filesystem::path& output) {
+                               const std::filesystem::path& output, bool castQ) {
     initWindow(width, height, true);
     renderer_ = std::make_unique<Renderer>(window_, startupScene_, true);
     renderer_->setTerrainFrustumCullingEnabled(terrainFrustumCullingEnabled_);
     WindowBindings bindings(window_, *renderer_);
-    renderer_->captureTransitionFrame(progress, time, output);
+    renderer_->captureTransitionFrame(progress, time, output, castQ);
 }
 
 void Application::initWindow(int width, int height, bool hidden) {

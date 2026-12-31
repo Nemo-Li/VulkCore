@@ -23,7 +23,7 @@ public:
 
     void run();
     void captureFrame(float progress, float time, int width, int height,
-                      const std::filesystem::path& output);
+                      const std::filesystem::path& output, bool castQ = false);
 
 private:
     void initWindow(int width, int height, bool hidden);

@@ -4,6 +4,11 @@
 #include "sun_shadow.glsl"
 #include "scene_fog.glsl"
 
+layout(push_constant) uniform RockObject {
+    mat4 transform;
+    layout(offset = 112) vec4 emission;
+} rock;
+
 layout(set = 0, binding = 1) uniform sampler2D strokes;
 layout(set = 0, binding = 3) uniform sampler2D rockFace;
 
@@ -13,16 +18,22 @@ layout(location = 2) in vec3 lamp;
 layout(location = 3) in vec3 profile; // height above terrain, stratum and total height
 layout(location = 4) in vec4 appearance; // wear, hollows, sky exposure and tone
 layout(location = 5) in float soilMask;
+layout(location = 6) flat in float cutFace;
 layout(location = 0) out vec4 outColor;
 
 #define MEADOW_MESH_ROCK
 #include "meadow_rock.glsl"
 
 void main() {
+    // Project rock grain and moss in the pre-cut pose. Rotate the resulting
+    // chiselled normal only for lighting, shadow bias and fog.
+    bool sliced = cutFace >= 0.0;
+    bool interior = cutFace > 0.0;
+    vec3 placed = sliced ? (rock.transform * vec4(world, 1.0)).xyz : world;
     vec3 face = normalize(surface);
     vec3 weights = pow(abs(face), vec3(6.0));
     weights /= weights.x + weights.y + weights.z;
-    float detail = 1.0 - smoothstep(12.0, 55.0, distance(fieldEye(), world));
+    float detail = 1.0 - smoothstep(12.0, 55.0, distance(fieldEye(), placed));
     StoneProjection stone = StoneProjection(world, dFdx(world), dFdy(world), weights);
     vec2 brush = brushStrokes(stone) - 0.5;
     float broad = brush.x;
@@ -30,7 +41,8 @@ void main() {
     float patchTone = fieldNoise(world.xz * 0.8 + world.y * 0.6) - 0.5;
     vec4 facets = relief(stone, 0.38462, vec2(0.0), vec2(0.0), vec2(0.37, 0.21));
     vec4 grain = relief(stone, 1.41, vec2(0.31), vec2(0.57), vec2(0.13));
-    vec3 n = normalize(face - (facets.xyz + grain.xyz * 0.30) * 2.5);
+    // A fresh plane keeps the fine grain, with shallower relief than the weathered shell.
+    vec3 n = normalize(face - facets.xyz * (interior ? 1.05 : 2.5) - grain.xyz * 0.75);
     float crest = clamp(facets.w * 2.2, 0.0, 1.0);
     float crack = clamp(-facets.w * 2.1, 0.0, 1.0);
 
@@ -41,7 +53,7 @@ void main() {
     vec3 color = mix(vec3(0.3278, 0.3467, 0.3467), vec3(0.6105, 0.5457, 0.4179), warmth);
     color *= 1.0 + broad * 0.34 + fine * 0.26 + clamp(grain.w, -0.30, 0.04) * 0.8;
     float layer = profile.y * 3.0 + patchTone * 0.9 + fine * 0.12 + broad * 0.10;
-    color *= rockStrata(world, layer, (1.0 - level) * detail);
+    color *= rockStrata(world, layer, (interior ? 0.65 : 1.0 - level) * detail);
     color *= mix(vec3(1.0), vec3(0.46, 0.45, 0.52), clamp(appearance.y * 1.3, 0.0, 1.0) * 0.85);
     color *= mix(vec3(1.0), vec3(0.40, 0.39, 0.46), crack * 0.9);
 
@@ -50,7 +62,7 @@ void main() {
     float soil = paintedTerrain() ? soilMask : smoothstep(0.42, 0.56, coverAt(world.xz).x);
     vec3 ground = mix(vec3(0.330, 0.400, 0.150), vec3(0.560, 0.440, 0.230), soil);
     float contact = descending(0.34, 0.0, foot + broad * 0.3 + patchTone * 0.3);
-    color = mix(color, ground, 0.60 * contact * smoothstep(0.05, 0.40, height));
+    if (!interior) color = mix(color, ground, 0.60 * contact * smoothstep(0.05, 0.40, height));
 
     // Moss grows on upward faces. A narrow band of damp rock borders it.
     float edge = patchTone * 0.50 + broad * 0.42 + fine * 0.34;
@@ -66,11 +78,17 @@ void main() {
     green = mix(green, vec3(0.370, 0.560, 0.105), (1.0 - smoothstep(0.88, 0.99, growth)) * 0.5);
     float rubbed = max(worn * smoothstep(-0.30, 0.20, fine + broad + patchTone * 0.6), crest * 0.24);
     color = mix(color, vec3(0.860, 0.785, 0.610), rubbed * (0.45 + 0.40 * smoothstep(-0.2, 0.6, n.y)));
-    color *= mix(vec3(1.0), vec3(0.62, 0.68, 0.55), damp);
-    color = mix(color, green, moss);
+    if (!interior) {
+        color *= mix(vec3(1.0), vec3(0.62, 0.68, 0.55), damp);
+        color = mix(color, green, moss);
+    }
 
     // Use the geometric normal for shadow bias and the chiselled normal for lighting.
-    vec3 scene = (ubo.model * vec4(world + fieldOffset(), 1.0)).xyz;
+    if (sliced) {
+        face = mat3(rock.transform) * face;
+        n = mat3(rock.transform) * n;
+    }
+    vec3 scene = (ubo.model * vec4(placed + fieldOffset(), 1.0)).xyz;
     float visibility = sunVisibility(scene, face);
     float facing = dot(n, uSun);
     float light = visibility * smoothstep(0.08, 0.28, facing + broad * 0.08 + fine * 0.06);
@@ -88,5 +106,6 @@ void main() {
     shade = mix(shade, shade * mix(0.80, 1.20, visibility) + bounce, descending(0.40, 0.10, height));
     float occlusion = mix(0.62, 1.0, smoothstep(-0.02, 0.24, foot + broad * 0.08));
     vec3 result = mix(shade, lit, light) * occlusion + color * lamp;
-    outColor = vec4(paintedTerrain() ? applySceneFog(result, sceneFogAt(scene, true)) : fieldHaze(result, world), 1.0);
+    if (interior) result += rock.emission.rgb * rock.emission.a * 0.12;
+    outColor = vec4(paintedTerrain() ? applySceneFog(result, sceneFogAt(scene, true)) : fieldHaze(result, placed), 1.0);
 }

@@ -34,7 +34,7 @@ sun_light_color 1 0.94 0.76
 sun_light_intensity 2.08
 shader_demo 0 1 0.25 0.5 0
 node_removed 4026531840
-realtime_effect 3489660928 "../assets/effects/player/yasuo_high_noon_q3.vfx3d" 0 0 skill Q 0.7 0.08 0 travel 12 0.25
+realtime_effect 3489660928 "../assets/effects/player/sword-wave.vfx3d" 0 0 skill Q 2.05 1.12 0 travel 29 0.22
 realtime_effect 3489660929 "../assets/effects/player/air_strike.vfx3d" 0 0 skill R 1.02 1.05 1
 node_transform 3489660928 0 0 0 0 0 0 1
 node_transform 1 -0.04224 0.03024 0.0816 0 0 0 1.3

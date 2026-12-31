@@ -405,7 +405,7 @@ if(MSVC)
     target_compile_options(vulkcore_simulation PRIVATE /W4 /permissive- /utf-8)
 endif()
 
-add_library(vulkcore_render_data STATIC src/Render/RenderExtract.cpp)
+add_library(vulkcore_render_data STATIC src/Render/RenderExtract.cpp src/Render/PlaneSlice.cpp)
 target_include_directories(vulkcore_render_data PUBLIC include)
 target_link_libraries(vulkcore_render_data PUBLIC ${VULKCORE_GLM_TARGET})
 if(VULKCORE_OHOS)
@@ -457,6 +457,7 @@ set(VULKCORE_RUNTIME_SOURCES
     src/Renderer/RendererPrivate.cpp
     src/Renderer/RendererResources.cpp
     src/Renderer/RendererRealtimeEffects.cpp
+    src/Renderer/RendererSwordWave.cpp
     src/Renderer/RendererRoadPaint.cpp
     src/Renderer/RendererScene.cpp
     src/Renderer/RendererSceneGraph.cpp
@@ -741,6 +742,10 @@ if(BUILD_TESTING AND NOT VULKCORE_OHOS)
     )
     target_link_libraries(vulkcore_physics_smoke PRIVATE vulkcore_physics)
     add_test(NAME vulkcore_physics_smoke COMMAND vulkcore_physics_smoke)
+
+    add_executable(vulkcore_sword_wave_smoke tests/SwordWaveSmoke.cpp)
+    target_link_libraries(vulkcore_sword_wave_smoke PRIVATE vulkcore_render_data vulkcore_physics)
+    add_test(NAME vulkcore_sword_wave_smoke COMMAND vulkcore_sword_wave_smoke)
 
     add_executable(vulkcore_particle_smoke
         tests/ParticleSystemSmoke.cpp

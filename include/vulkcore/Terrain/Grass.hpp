@@ -162,6 +162,7 @@ public:
     void setDetailSurfaceMaterials(const std::array<glm::vec3, 256>& materials);
     void setDetailTrees(std::vector<TerrainDetailTree> trees);
     void setTreeBillboards(std::vector<GrassInstance> trees);
+    void removeTreeBillboard(glm::vec3 root);
 
     const std::vector<GrassInstance>& instances() const { return instances_; }
     const std::vector<GrassDrawRange>& ranges() const { return ranges_; }

@@ -539,6 +539,7 @@ void Renderer::updateParticleSystems(
 
     appendEnemyStones(cameraRight, cameraUp, maximumVertices);
     appendMushrooms(cameraRight, cameraUp, maximumVertices);
+    appendSwordSparks(maximumVertices);
     appendPlayerMoveMarker(deltaSeconds);
 }
 
@@ -1648,6 +1649,7 @@ std::optional<glm::mat4> Renderer::buildCamera(UniformBufferObject& ubo) {
     }
 #endif
 
+    if (playerView && !effectCamera_ && !editor_.sceneEditMode_) applySwordKick(ubo);
     const glm::vec3 normalizedSunDirection = glm::length(sunLightDirection_) < 0.001f
         ? glm::vec3(0.45f, 0.55f, 0.75f)
         : glm::normalize(sunLightDirection_);

@@ -111,6 +111,8 @@ public:
         float delay;
         std::optional<float> startGround;
         std::unordered_set<std::uint32_t> hitEnemies{};
+        bool sword = false;
+        bool impacted = false;
     };
     std::optional<Travel> travel;
     std::vector<effect_detail::Layer> layers;

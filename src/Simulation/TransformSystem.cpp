@@ -618,6 +618,7 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
         }
         const bool isPreview = node.nodeId == input.previewNode;
         const bool renderEnabled = parentRenderEnabled && node.renderEnabled &&
+            !(input.cutAway && input.cutAway(node.nodeId)) &&
             !document.removed.contains(node.nodeId);
         glm::mat4 transform = isPreview
             ? input.previewTransform

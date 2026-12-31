@@ -44,6 +44,8 @@ struct DrawItem {
     bool streamed = false; // Instance lane 1 uses the tiled detail buffer.
     std::span<const MeshPart::Section> terrainSections{};
     float foliageWidth = 1.0f; // Compensate for fewer leaf sprays in a distant crown.
+    bool sliced = false; // Non-indexed triangles in the runtime slice buffer.
+    float cutHeat = 0.0f;
 };
 
 enum class VertexTarget { Scene, Preview };
@@ -77,6 +79,8 @@ struct RenderPacket {
     std::span<const SkinningJob> skinning;
     std::span<const SkinMatrix> skinMatrices;
     std::span<const PlayerAfterimage> afterimages;
+    std::span<const Vertex> sliceVertices;
+    std::uint64_t sliceRevision = 0;
     std::span<const ParticleVertex> particleVertices;
     std::span<const ParticleDrawRange> particles;
     std::span<const Vertex> boundingBox;

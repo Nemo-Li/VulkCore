@@ -6,6 +6,7 @@
 
 #include <PxPhysicsAPI.h>
 #include <cooking/PxCooking.h>
+#include <foundation/PxMathUtils.h>
 #include <extensions/PxDefaultCpuDispatcher.h>
 #include <extensions/PxDefaultSimulationFilterShader.h>
 #include <extensions/PxExtensionsAPI.h>
@@ -112,12 +113,20 @@ struct PhysicsWorld::Impl {
     physx::PxDefaultCpuDispatcher* dispatcher = nullptr;
     physx::PxScene* scene = nullptr;
     physx::PxMaterial* material = nullptr;
+    physx::PxMaterial* rockMaterial = nullptr;
     physx::PxMaterial* playerFootMaterial = nullptr;
     struct Prop {
         physx::PxRigidStatic* actor;
         bool active;
     };
     std::map<std::array<float, 3>, Prop> props;
+    std::vector<physx::PxRigidStatic*> sliceBases;
+    struct LooseRock {
+        physx::PxRigidDynamic* body;
+        physx::PxVec3 origin;
+        physx::PxTransform previous, current;
+    };
+    std::vector<LooseRock> looseRocks;
     std::unordered_map<std::size_t, physx::PxTriangleMesh*> prototypes;
     std::vector<physx::PxRigidStatic*> terrainActors;
     std::vector<physx::PxTriangleMesh*> terrainMeshes;
@@ -241,6 +250,8 @@ struct PhysicsWorld::Impl {
             if (material == nullptr) {
                 throw std::runtime_error("failed to create the default PhysX material");
             }
+            rockMaterial = physics->createMaterial(0.80f, 0.58f, 0.16f);
+            if (!rockMaterial) throw std::runtime_error("failed to create the rock material");
             playerFootMaterial = physics->createMaterial(
                 kPlayerFootStaticFriction,
                 kPlayerFootDynamicFriction,
@@ -262,6 +273,10 @@ struct PhysicsWorld::Impl {
 
     void shutdown() {
         clear();
+        if (rockMaterial) {
+            rockMaterial->release();
+            rockMaterial = nullptr;
+        }
         if (playerFootMaterial != nullptr) {
             playerFootMaterial->release();
             playerFootMaterial = nullptr;
@@ -427,7 +442,15 @@ struct PhysicsWorld::Impl {
         return collisionActor;
     }
 
+    void clearSliceBodies() {
+        for (auto& rock : looseRocks) rock.body->release();
+        looseRocks.clear();
+        for (auto* actor : sliceBases) actor->release();
+        sliceBases.clear();
+    }
+
     void removeTerrain() {
+        clearSliceBodies();
         for (auto& [key, entry] : props) entry.actor->release();
         props.clear();
         for (auto& [index, mesh] : prototypes) if (mesh) mesh->release();
@@ -627,6 +650,109 @@ void PhysicsWorld::setTerrain(const TerrainMeshData& mesh) {
     }
 
     impl_->updateGroundedState();
+}
+
+void PhysicsWorld::clearSliceBodies() {
+    impl_->clearSliceBodies();
+}
+
+void PhysicsWorld::addSliceBase(std::span<const Vertex> triangles) {
+    impl_->sliceBases.reserve(impl_->sliceBases.size() + 1);
+    std::vector<std::uint32_t> indices(triangles.size());
+    for (std::size_t i = 0; i < indices.size(); ++i) indices[i] = static_cast<std::uint32_t>(i);
+    auto* mesh = impl_->cook(triangles, indices, 0, indices.size());
+    try {
+        impl_->sliceBases.push_back(impl_->addStatic(mesh, physx::PxTransform(physx::PxIdentity), physx::PxMeshScale()));
+    } catch (...) {
+        mesh->release();
+        throw;
+    }
+    mesh->release();
+}
+
+std::size_t PhysicsWorld::addSplitRock(std::span<const Vertex> lower, std::span<const Vertex> upper,
+                                       glm::vec3 direction) {
+    using namespace physx;
+    direction.y = 0;
+    if (upper.size() < 4 || upper.size() > std::numeric_limits<PxU32>::max() ||
+        !toPhysX(direction).isFinite() || glm::dot(direction, direction) < 1.e-8f)
+        throw std::invalid_argument("invalid severed rock");
+
+    // Cook the actual cut shape around a nearby origin. World coordinates can be
+    // hundreds of metres from zero and make thin sections lose precision.
+    glm::vec3 lo = upper.front().position, hi = lo;
+    for (const auto& v : upper) {
+        lo = glm::min(lo, v.position);
+        hi = glm::max(hi, v.position);
+    }
+    const auto origin = (lo + hi) * .5f;
+    const PxVec3 forward = toPhysX(glm::normalize(direction));
+    std::vector<PxVec3> points;
+    points.reserve(upper.size());
+    for (const auto& v : upper) points.push_back(toPhysX(v.position - origin));
+    PxConvexMeshDesc desc;
+    desc.points.count = static_cast<PxU32>(points.size());
+    desc.points.stride = sizeof(PxVec3);
+    desc.points.data = points.data();
+    desc.flags = PxConvexFlag::eCOMPUTE_CONVEX;
+    desc.vertexLimit = 128;
+    const PxCookingParams params(impl_->physics->getTolerancesScale());
+    auto* hull = PxCreateConvexMesh(params, desc, impl_->physics->getPhysicsInsertionCallback());
+    if (!hull) throw std::runtime_error("cannot cook convex shape for severed rock");
+
+    constexpr float density = 2450.f; // kg/m^3, mass and inertia follow the cut volume
+    const PxTransform pose(toPhysX(origin));
+    auto* body = PxCreateDynamic(*impl_->physics, pose, PxConvexMeshGeometry(hull), *impl_->rockMaterial, density);
+    hull->release();
+    if (!body) throw std::runtime_error("cannot create dynamic rock");
+    body->setRigidBodyFlag(PxRigidBodyFlag::eENABLE_SPECULATIVE_CCD, true);
+    body->setAngularDamping(.48f);
+    body->setLinearDamping(.055f);
+    body->setMaxAngularVelocity(11.f);
+    body->setMaxDepenetrationVelocity(2.f);
+    body->setSolverIterationCounts(8, 2);
+
+    // Keep the original collider until both replacement shapes have succeeded.
+    const auto id = impl_->looseRocks.size();
+    try {
+        impl_->looseRocks.reserve(id + 1);
+        addSliceBase(lower);
+    } catch (...) {
+        body->release();
+        throw;
+    }
+    impl_->scene->addActor(*body);
+    impl_->looseRocks.push_back({body, pose.p, pose, pose});
+
+    // One off-centre impulse from the incident side of the wave supplies both
+    // lift and torque. Subsequent turns and the resting pose come from contact.
+    const auto [nearPoint, farPoint] = std::minmax_element(points.begin(), points.end(), [&](PxVec3 a, PxVec3 b) {
+        return a.dot(forward) < b.dot(forward);
+    });
+    const auto center = body->getCMassLocalPose().p;
+    // A broad slab needs enough lift to rotate over its own leading edge.
+    // Scale the wave's launch energy with that span, without prescribing where
+    // the fragment lands. Keep the impulse close to the middle of the incident face.
+    const float radius = .5f * (*farPoint - *nearPoint).dot(forward);
+    const float speed = std::sqrt(kGravity * std::clamp(radius, .58f, 3.6f));
+    const auto edge = *nearPoint - center;
+    const auto axial = forward * edge.dot(forward);
+    const auto lever = axial * .36f + PxVec3(edge.x - axial.x, 0, edge.z - axial.z) * .08f;
+    const auto impulse = (forward * 1.28f + PxVec3(0, 1.32f, 0)) * (body->getMass() * speed);
+    PxRigidBodyExt::addForceAtPos(*body, impulse, pose.p + center + lever, PxForceMode::eIMPULSE);
+    return id;
+}
+
+std::optional<glm::mat4> PhysicsWorld::rockRenderTransform(std::size_t index) const {
+    if (index >= impl_->looseRocks.size()) return std::nullopt;
+    const auto& rock = impl_->looseRocks[index];
+    const float t = std::clamp(impl_->accumulator / kFixedTimeStep, 0.f, 1.f);
+    const auto p = rock.previous.p + (rock.current.p - rock.previous.p) * t;
+    const auto q = physx::PxSlerp(t, rock.previous.q, rock.current.q).getNormalized();
+    const physx::PxMat33 rotation(q);
+    // The renderer retains the pre-cut world vertices for triplanar texturing.
+    return glm::mat4(glm::vec4(fromPhysX(rotation.column0), 0), glm::vec4(fromPhysX(rotation.column1), 0),
+                     glm::vec4(fromPhysX(rotation.column2), 0), glm::vec4(fromPhysX(p - q.rotate(rock.origin)), 1));
 }
 
 void PhysicsWorld::updateTerrainProps(const MeshData& mesh, std::span<const MeshPart> parts,
@@ -1159,6 +1285,10 @@ void PhysicsWorld::simulate(float deltaSeconds) {
             auto& box = entry.second;
             box.previousCenter = box.currentCenter;
             box.currentCenter = fromPhysX(box.actor->getGlobalPose().p);
+        }
+        for (auto& rock : impl_->looseRocks) {
+            rock.previous = rock.current;
+            rock.current = rock.body->getGlobalPose();
         }
         impl_->updateGroundedState();
         impl_->accumulator -= kFixedTimeStep;

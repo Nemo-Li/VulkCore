@@ -314,6 +314,17 @@ void VulkanRenderer::uploadFrame(const RenderPacket& packet) {
     }
     uploadRoadIndex(packet);
     uploadGrass(packet);
+    auto& slices = uploads.sliceBuffers[frames.currentFrame_];
+    auto& revision = uploads.sliceRevision[frames.currentFrame_];
+    if (!packet.sliceVertices.empty() && (!slices || revision != packet.sliceRevision)) {
+        const auto bytes = packet.sliceVertices.size_bytes();
+        if (!slices || slices->size() < bytes) {
+            slices = std::make_unique<Buffer>(*frames.context_, bytes + bytes / 4, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        }
+        slices->upload(packet.sliceVertices.data(), bytes);
+        revision = packet.sliceRevision;
+    }
     if (packet.clipFromScene) uploads.uniformBuffers_[frames.currentFrame_]->upload(&packet.camera, sizeof(packet.camera));
     if (packet.preview) {
         if (!hooks.preview) throw std::logic_error("Preview resources not attached");

@@ -26,6 +26,8 @@ static_assert(matches(particleBinding, particleAttributes, 36, {0, 12, 20},
 
 static_assert(fieldBindings[1].inputRate == VK_VERTEX_INPUT_RATE_INSTANCE &&
               fieldBindings[1].stride == 96 && fieldBindings[1].binding == 1);
+static_assert(fieldAttributes.back().location == 6 && fieldAttributes.back().binding == 0 &&
+              fieldAttributes.back().offset == offsetof(VulkCore::Vertex, terrainMapping));
 static_assert([]{
     for (unsigned c = 0; c < 5; ++c) {
         const auto& column = fieldAttributes[4 + c];

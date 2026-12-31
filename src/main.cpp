@@ -15,6 +15,7 @@ int main(int argc, char** argv) {
     try {
         std::filesystem::path startupScene;
         bool hideTools = false;
+        bool castQ = false;
         bool terrainFrustumCullingEnabled = true;
         std::filesystem::path frameOutput;
         float frameProgress = 0.0f;
@@ -28,6 +29,8 @@ int main(int argc, char** argv) {
                     throw std::invalid_argument("--scene requires a scene file path");
                 }
                 startupScene = argv[++index];
+            } else if (argument == "--cast-q") {
+                castQ = true;
             } else if (argument == "--capture-frame") {
                 if (index + 5 >= argc) {
                     throw std::invalid_argument("--capture-frame requires progress, time, width, height and output");
@@ -52,6 +55,7 @@ int main(int argc, char** argv) {
             } else if (argument == "--help") {
                 std::cout << "Usage: vulkcore [--scene path.scene] [--hide-ui]\n"
                     "       vulkcore --scene path.scene --capture-frame progress time width height output.png\n"
+                    "       Add --cast-q to capture the opening Q attack at the requested time.\n"
                     "       vulkcore --scene path.scene --export-ohos output-directory\n"
                     "                [--app-name name] [--bundle-name com.example.game]\n"
                     "       Add --no-terrain-culling to compare viewport output.\n";
@@ -65,6 +69,7 @@ int main(int argc, char** argv) {
                     std::string(argument));
             }
         }
+        if (castQ && frameOutput.empty()) throw std::invalid_argument("--cast-q requires --capture-frame");
         if (!frameOutput.empty() && (startupScene.empty() || !exportOptions.outputDirectory.empty())) {
             throw std::invalid_argument("--capture-frame requires --scene and is incompatible with export");
         }
@@ -76,7 +81,7 @@ int main(int argc, char** argv) {
         }
         VulkCore::Application application(std::move(startupScene), hideTools, terrainFrustumCullingEnabled);
         if (frameOutput.empty()) application.run();
-        else application.captureFrame(frameProgress, frameTime, frameWidth, frameHeight, frameOutput);
+        else application.captureFrame(frameProgress, frameTime, frameWidth, frameHeight, frameOutput, castQ);
     } catch (const std::exception& exception) {
         std::cerr << exception.what() << '\n';
         return EXIT_FAILURE;

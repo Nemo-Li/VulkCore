@@ -8,11 +8,18 @@
 namespace VulkCore {
 using namespace renderer_detail;
 
-void Renderer::captureTransitionFrame(float progress, float time, const std::filesystem::path& output) {
+void Renderer::captureTransitionFrame(float progress, float time, const std::filesystem::path& output, bool castQ) {
+    if (castQ && (!playerController_.active() || !playerSkillEffects_[static_cast<std::size_t>(PlayerSkill::Q)]))
+        throw std::invalid_argument("--cast-q requires a player with a bound Q effect");
     struct ResetCapture {
         std::filesystem::path& output;
-        ~ResetCapture() { output.clear(); }
-    } reset{fixedFrameOutput_};
+        bool& cast;
+        ~ResetCapture() {
+            output.clear();
+            cast = false;
+        }
+    } reset{fixedFrameOutput_, captureQ_};
+    captureQ_ = castQ;
     fixedFrameOutput_ = output;
     ImGui::GetIO().IniFilename = nullptr;
     if (!gpu_.frames.swapChain_->supportsTransferSource()) {
@@ -21,6 +28,9 @@ void Renderer::captureTransitionFrame(float progress, float time, const std::fil
     transitionPlayer_.seek(progress);
     transitionPlayer_.flowTime = time;
     if (!drawFrame()) throw std::runtime_error("failed to present the captured frame");
+    if (castQ) {
+        std::cout << "Q capture: cuts=" << sword_.pieces.size() << " vertices=" << sword_.vertices.size() << '\n';
+    }
     if (terrainDrawCandidates_ != 0) {
         std::cout << "Terrain chunks queued: " << terrainDrawCandidates_ - terrainDrawCulled_
                   << '/' << terrainDrawCandidates_ << " (" << terrainDrawCulled_ << " culled)\n";

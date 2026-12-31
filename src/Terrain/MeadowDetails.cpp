@@ -70,6 +70,7 @@ MeshData MeadowDetails::load(const Meadow& recipe, vec2 spawn) {
         const auto& shader = mesh.materials[part.materialIndex].shaderConfiguration.shader(ShaderStage::Vertex);
         const auto records = std::span(mesh.vertices).subspan(part.instances.first, part.instances.count);
         if (shader == "field_rock.vert") {
+            rockParts_.insert(i);
             for (const auto& record : records) {
                 mat4 pose;
                 std::memcpy(&pose, &record, sizeof(pose));
@@ -196,11 +197,12 @@ void MeadowDetails::scatter(const TerrainScene& terrain, Key key, Tile& tile, bo
             pose = glm::rotate(mat4(1), std::acos(n.y), glm::normalize(axis)) * pose;
         const vec3 foot(point.x, ground->y - 0.045f * radius, point.y);
         pose[3] = vec4(foot, 1);
-        if (stone.height >= 0.16f) tile.solids.push_back({stone.part, pose});
+        const vec4 rockFoot(stone.height, n.x / n.y, n.z / n.y, 1 - ground->verge);
+        if (stone.height >= 0.16f) tile.solids.push_back({stone.part, pose, rockFoot});
         if (solidsOnly) continue;
         Vertex instance{};
         std::memcpy(&instance, &pose, sizeof(pose));
-        instance.boneWeights = vec4(stone.height, n.x / n.y, n.z / n.y, 1 - ground->verge);
+        instance.boneWeights = rockFoot;
         groups[{stone.part, stone.height < 0.20f ? bin(point) + 1 : 0}].add(instance, foot, radius * 2.4f);
         if (radius > 0.24f) occupy(point, radius);
     }
@@ -294,11 +296,24 @@ void MeadowDetails::scatter(const TerrainScene& terrain, Key key, Tile& tile, bo
             }
         }
     }
-    for (const auto& [key, batch] : groups) {
+    for (const auto& [group, batch] : groups) {
         const auto first = static_cast<std::uint32_t>(tile.instances.size());
         tile.instances.insert(tile.instances.end(), batch.instances.begin(), batch.instances.end());
-        tile.batches.push_back({key.first, batch.bounds, mat4(1), {first, static_cast<std::uint32_t>(batch.instances.size())}});
+        tile.batches.push_back({group.first, batch.bounds, mat4(1), {first, static_cast<std::uint32_t>(batch.instances.size())}});
     }
+}
+
+void MeadowDetails::cutStone(vec3 foot) {
+    cutStones_.insert({foot.x,foot.y,foot.z});
+    anchor_.reset();
+    playerAnchor_.reset();
+}
+
+void MeadowDetails::restoreStones() {
+    if (cutStones_.empty()) return;
+    cutStones_.clear();
+    anchor_.reset();
+    playerAnchor_.reset();
 }
 
 // Collision follows the player even when a free camera is looking elsewhere.
@@ -322,7 +337,9 @@ bool MeadowDetails::updateColliders(const TerrainScene& terrain, vec2 player) {
             const bool cached = found != tiles_.end() && roadRevision_ == collisionRevision_;
             if (!cached) scatter(terrain, {x,z}, local, true);
             for (const auto& prop : cached ? found->second.solids : local.solids) {
-                if (glm::distance(xz(prop.transform[3]), center) <= radius) colliders_.push_back(prop);
+                const vec3 foot(prop.transform[3]);
+                if (glm::distance(xz(foot), center) <= radius && !cutStones_.contains({foot.x,foot.y,foot.z}))
+                    colliders_.push_back(prop);
             }
         }
     }
@@ -428,8 +445,8 @@ bool MeadowDetails::update(const TerrainScene& terrain, vec2 eye) {
         for (int x = tileAt.x - 2; x <= tileAt.x + 2; ++x) {
             Key key{x,z};
             if (!needed(key)) continue;
-            auto [it, fresh] = tiles_.try_emplace(key);
-            auto& tile = it->second;
+            auto [tileIt, fresh] = tiles_.try_emplace(key);
+            auto& tile = tileIt->second;
             if (fresh) scatter(terrain, key, tile);
             for (const auto& shrub : tile.shrubs)
                 if (glm::distance(center, xz(shrub.transform[3])) < 70.0f) ranges_.push_back(shrub);
@@ -441,7 +458,16 @@ bool MeadowDetails::update(const TerrainScene& terrain, vec2 eye) {
                 const bool scree = !insect && !flowers && first->boneWeights.x < 0.20f;
                 if (d > (flowers ? 54.0f : (insect || scree) ? 44.0f : reach)) continue;
                 batch.streamed.first = static_cast<std::uint32_t>(instances_.size());
-                if (insect) {
+                // Keep the scatter cache intact. Destruction only changes the visible stream.
+                if (!cutStones_.empty() && rockParts_.contains(batch.part)) {
+                    for (auto it = first; it != first + batch.streamed.count; ++it) {
+                        mat4 pose;
+                        std::memcpy(&pose, &*it, sizeof(pose));
+                        if (!cutStones_.contains({pose[3].x, pose[3].y, pose[3].z})) instances_.push_back(*it);
+                    }
+                    batch.streamed.count = static_cast<std::uint32_t>(instances_.size()) - batch.streamed.first;
+                    if (!batch.streamed.count) continue;
+                } else if (insect) {
                     // One draw per tile, but discard distant perches individually.
                     // Leave room for the flight radius and the camera's anchor offset.
                     for (auto it = first; it != first + batch.streamed.count; ++it) {

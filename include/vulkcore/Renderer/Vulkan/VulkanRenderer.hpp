@@ -151,6 +151,8 @@ struct UploadCache {
     std::unique_ptr<Buffer> grassIndexBuffer_;
     std::unique_ptr<Buffer> grassIndirectReadbackBuffer_;
     std::array<std::unique_ptr<Buffer>, kMaxFramesInFlight> playerAfterimageBuffers_;
+    std::array<std::unique_ptr<Buffer>, kMaxFramesInFlight> sliceBuffers;
+    std::array<std::uint64_t, kMaxFramesInFlight> sliceRevision{};
     // Per-slot staging for animated ranges, or full vertex buffers on the host fallback.
     std::vector<std::unique_ptr<Buffer>> vertexBuffers_;
     std::unique_ptr<Buffer> indexBuffer_;

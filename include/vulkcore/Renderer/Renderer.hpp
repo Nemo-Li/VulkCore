@@ -31,6 +31,7 @@
 #endif
 #include "vulkcore/Core/Config.hpp"
 #include "vulkcore/Gameplay/Player.hpp"
+#include "vulkcore/Gameplay/SwordWave.hpp"
 #include "vulkcore/Renderer/Mesh.hpp"
 #include "vulkcore/Renderer/SceneEffects.hpp"
 #include "vulkcore/Renderer/ParticleSystem.hpp"
@@ -95,7 +96,7 @@ public:
 #ifdef VULKCORE_DESKTOP_EDITOR
     DesktopEditor& desktopEditor() { return editor_; }
 #endif
-    void captureTransitionFrame(float progress, float time, const std::filesystem::path& output);
+    void captureTransitionFrame(float progress, float time, const std::filesystem::path& output, bool castQ = false);
 
 private:
     friend class FrameCoordinator;
@@ -215,7 +216,7 @@ private:
     void loadMushroomModel(const std::filesystem::path& path);
     void updateMushroomInstances();
     void updateGrassCoverage();
-    void updatePlayerController(float deltaSeconds, bool viewportHovered);
+    void updatePlayerController(float deltaSeconds, bool viewportHovered, bool castQ = false);
     void capturePlayerAfterimage();
     void updatePlayerAfterimages(float deltaSeconds);
     void clearPlayerAfterimages();
@@ -276,6 +277,28 @@ private:
     );
     void createTornadoPreview();
     void updatePlayerSkillEffects();
+    void advanceSwordCuts(float dt);
+    void appendSwordSparks(std::size_t limit);
+    bool sweepSword(const SwordSweep& sweep);
+    void extractSwordCuts(RenderWorldView& world, RenderPacket& packet);
+    void applySwordKick(UniformBufferObject& camera) const;
+    struct SwordState {
+        struct Piece {
+            glm::vec3 pivot, axis, slide;
+            float angle, drop, age;
+            std::optional<std::size_t> rockBody;
+            std::vector<DrawItem> lower, upper;
+        };
+        std::vector<Piece> pieces;
+        std::vector<DrawItem> draws;
+        std::vector<Vertex> vertices;
+        std::unordered_set<std::uint32_t> hiddenNodes;
+        std::unordered_set<const ForestInstance*> felled;
+        glm::vec3 origin{0}, forward{0,0,1};
+        float releaseAge = 10.f, contactAge = 10.f;
+        std::optional<std::uint32_t> material;
+    } sword_;
+    std::uint64_t sliceRevision_ = 0;
     bool removeSceneNodeById(std::uint32_t nodeId, bool authored = false);
     void updateSceneNodeTransforms(float elapsedSeconds, float deltaSeconds, const glm::vec3& editMovement);
     SkeletalAnimationInstance* sceneAnimation(std::uint32_t rootNodeId);
@@ -333,6 +356,7 @@ private:
     float transitionCameraFov_ = 45.0f;
     bool transitionHeld_ = false;
     std::filesystem::path fixedFrameOutput_;
+    bool captureQ_ = false;
     static constexpr std::size_t kSunShadowCascadeCount = 3;
     SceneSession session_;
 #ifdef VULKCORE_DESKTOP_EDITOR

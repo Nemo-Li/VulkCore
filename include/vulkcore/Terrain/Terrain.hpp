@@ -127,6 +127,15 @@ struct TerrainChunkMesh {
 struct TerrainProp {
     std::size_t part;
     glm::mat4 transform;
+    // The same instance parameters consumed by field_rock.vert, retained even
+    // when only the collision tile is resident.
+    glm::vec4 rockFoot{}; // height, ground gradient XZ, soil blend
+
+    glm::vec4 rockSliceProfile(glm::vec3 position, bool interior) const {
+        const glm::vec3 d = position - glm::vec3(transform[3]);
+        const float aboveGround = d.y + d.x * rockFoot.y + d.z * rockFoot.z;
+        return {aboveGround, rockFoot.x, rockFoot.w, interior ? 1.f : 0.f};
+    }
 };
 
 struct TerrainMeshData {
