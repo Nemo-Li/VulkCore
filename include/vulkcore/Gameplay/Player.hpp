@@ -59,6 +59,7 @@ public:
         std::vector<float> footTractionSamples
     );
     void configureSkillAnimation(PlayerSkill skill, float durationSeconds);
+    void configureBasicAttack(float clipSeconds);
     void update(
         Window* window,
         float deltaSeconds,
@@ -82,8 +83,9 @@ public:
     void setCameraHeight(float height);
     void setFollowCameraAngles(float elevation, float yaw);
     void recenterFollowCamera();
-    void setMoveDestination(const glm::vec2& destination) { moveDestination_ = destination; }
-    void cancelMove() { moveDestination_.reset(); }
+    void setMoveDestination(const glm::vec2& destination);
+    bool setAttackTarget(std::uint32_t id);
+    void cancelMove();
     bool debugModeEnabled() const { return debugModeEnabled_; }
     void setDebugModeEnabled(bool enabled) { debugModeEnabled_ = enabled; }
     const glm::vec3& position() const { return position_; }
@@ -99,8 +101,9 @@ public:
     void setAerialUltimate(bool enabled) { aerialUltimate_ = enabled; }
     bool airStriking() const { return aerialUltimate_ && activeSkill_ == PlayerSkill::R; }
     float airStrikePhase() const;
-    bool beginBasicAttack(float duration);
-    bool basicAttacking() const { return basicAttackDuration_ > 0; }
+    bool beginBasicAttack();
+    bool basicAttackStarted() const { return basicAttackStarted_; }
+    bool basicAttacking() const { return basicAttacking_; }
     bool attacking() const { return basicAttacking() || activeSkill_ != PlayerSkill::None; }
     PlayerSkill activeSkill() const { return activeSkill_; }
     PlayerSkill triggeredSkill() const { return triggeredSkill_; }
@@ -119,10 +122,13 @@ private:
     void updateFollowCamera(const PhysicsWorld& physics, float deltaSeconds, bool orbitInputActive);
     glm::vec3 horizontalForward() const;
     float currentFootTraction() const;
+    void turnToward(glm::vec2 direction, float maximumTurn);
+    std::optional<glm::vec2> updateAttackTarget(const PhysicsWorld& physics, float deltaSeconds);
 
     bool active_ = false;
     bool clickToMove_ = false;
     std::optional<glm::vec2> moveDestination_;
+    std::optional<std::uint32_t> attackTarget_;
     bool debugModeEnabled_ = false;
     bool grounded_ = true;
     bool moving_ = false;
@@ -134,7 +140,9 @@ private:
     glm::vec2 dashDirection_{0.0f};
     float dashAnimationTimeSeconds_ = 0.0f;
     std::array<bool, kPlayerSkillCount> skillWasDown_{};
-    float basicAttackDuration_ = 0;
+    float basicAttackClipSeconds_ = 0;
+    bool basicAttacking_ = false;
+    bool basicAttackStarted_ = false;
     PlayerSkill activeSkill_ = PlayerSkill::None;
     PlayerSkill triggeredSkill_ = PlayerSkill::None;
     bool lookWasDown_ = false;

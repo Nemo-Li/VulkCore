@@ -48,6 +48,11 @@ void checkScene(const fs::path& path, bool exported) {
             require(patrol.walkClip == "Run_Base" && patrol.idleClip == "Idle1_Base", "planter clips");
         }
         require(source.characterCapsules.at(1).radius == 2.5f, "missing enemy collider");
+        for (const auto& model : source.modelReferences) {
+            if (model.path.filename() == "Enemy_Bokoblin.sbfres")
+                require(model.rootNodeId && source.characterCapsules.at(*model.rootNodeId).radius == 0.68f,
+                    "small camp collider");
+        }
         require(source.savedPatrols.contains(1) && source.savedPatrols.at(1).speed == 0.8f,
                 "missing enemy patrol");
         require(source.forestSpecies.size() == 3 && source.sceneHasPlayer, "terrain/player mismatch");

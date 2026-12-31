@@ -196,11 +196,15 @@ bool updateWeaponAttack(PatrolState& state, const SceneDocument& document, std::
     const glm::vec2 horizontal(delta.x, delta.z);
     const float distance = glm::length(delta);
     const float fromHome = glm::length(delta + glm::vec3(state.pursuit.x, 0, state.pursuit.y));
-    const bool nearby = input.playerPosition && (distance <= 7.f || (state.equipment && fromHome <= 7.f))
-        && fromHome <= 9.f;
+    bool nearby = input.playerPosition && distance <= 7.f && fromHome <= 9.f;
     if (state.equipment) {
         auto& gear = *state.equipment;
         using Phase = CampEquipment::Phase;
+        // A guard already fetching its weapon or in pursuit keeps following beyond the alert radius.
+        constexpr float alertRange = 11.f, followRange = 16.f, campLimit = 20.f;
+        const bool pursuing = gear.phase == Phase::Approach || gear.phase == Phase::Pickup || gear.phase == Phase::Held;
+        nearby = input.playerPosition && fromHome <= campLimit &&
+            (fromHome <= alertRange || distance <= (pursuing ? followRange : alertRange));
         if (gear.phase == Phase::Ground && nearby) gear.phase = Phase::Approach;
         if (gear.phase == Phase::Approach && !nearby) gear.phase = Phase::Ground;
         if (gear.phase == Phase::Held && !nearby && !state.swing) gear.phase = Phase::Return;
@@ -404,17 +408,84 @@ bool updateEnemyPatrol(SimulationWorld& world, const SceneDocument& document, co
 struct PatrolMotion {
     const ModelNode& node;
     PhysicsWorld::CapsuleMotion path;
+    float bodyRadius;
+    PatrolState* walkingGuard;
     PatrolState before;
     glm::vec3 correction{0.0f};
+    bool blocked = false;
     bool reverse = false;
 };
+
+// Try a sideways stride around a crowded approach before stopping a guard.
+// Check against the other planned strides, including stationary and airborne reservations.
+void steerGuards(std::vector<PatrolMotion>& motions, const TransformInput& input) {
+    for (auto& motion : motions) {
+        if (!motion.walkingGuard) continue;
+        auto& path = motion.path;
+        const auto blocked = [&](const PhysicsWorld::CapsuleMotion& candidate) {
+            return std::any_of(motions.begin(), motions.end(), [&](const auto& other) {
+                return &motion != &other && PhysicsWorld::characterPathsCollide(candidate, other.path);
+            });
+        };
+        const auto step = path.to - path.from;
+        auto& guard = *motion.walkingGuard;
+        auto& gear = *guard.equipment;
+        // Another guard may already be home, standing on the exact pickup mark.
+        // Allow the last arm's length of the return to be covered by the put-down.
+        if (gear.phase == CampEquipment::Phase::Return &&
+            glm::distance(motion.before.pursuit, gear.facing * pickupWalk) < motion.bodyRadius && blocked(path)) {
+            gear.phase = CampEquipment::Phase::PutDown;
+            guard.animationTime = 0;
+            continue;
+        }
+        auto probe = path;
+        const float length = glm::length(step);
+        if (length < 0.0001f) continue;
+        const float lookAhead = guard.engaged ? std::max(1.f, 0.55f / length) : 1.f;
+        probe.to = path.from + step * lookAhead;
+        if (!blocked(probe)) continue;
+        const glm::vec2 forward(step.x, step.z);
+        glm::vec2 right(step.z, -step.x);
+        // Prefer the open flank instead of sending an entire column around the same side.
+        float crowd = 0;
+        for (const auto& other : motions) {
+            if (&other == &motion) continue;
+            const auto delta = other.path.to - path.from;
+            const float distance = glm::length(delta);
+            if (distance > 0.001f && distance < path.radius + other.path.radius + 1.5f)
+                crowd += glm::dot(right, glm::vec2(delta.x, delta.z)) / (distance * distance);
+        }
+        // Stay on the chosen side of the approach line while rounding the front rank.
+        const float side = glm::dot(right, motion.before.pursuit);
+        const bool committed = guard.engaged && std::abs(side) > 0.1f * length;
+        if (committed ? side < 0 : crowd > 0) right = -right;
+        for (float angle : {30.f, 60.f, 90.f, 120.f, 150.f, -30.f, -60.f, -90.f, -120.f, -150.f}) {
+            const auto turn = glm::radians(angle);
+            const auto stride = forward * std::cos(turn) + right * std::sin(turn);
+            probe.to = path.from + glm::vec3(stride.x, step.y, stride.y) * lookAhead;
+            if (blocked(probe)) continue;
+            auto candidate = path;
+            candidate.to = path.from + glm::vec3(stride.x, step.y, stride.y);
+            if (input.groundHeight) {
+                const auto y = input.groundHeight({candidate.to.x, candidate.to.z});
+                if (!y) continue;
+                candidate.to.y = *y;
+            }
+            if (blocked(candidate)) continue;
+            motion.correction = candidate.to - path.to;
+            path.to = candidate.to;
+            break;
+        }
+    }
+}
 
 // Kinematic actors cannot push each other. Resolve all intended steps before
 // submitting targets, including chains where a stopped actor blocks a follower.
 void resolvePatrolContacts(std::vector<PatrolMotion>& motions) {
     const auto stop = [](PatrolMotion& motion, bool reverse) {
-        motion.correction = motion.path.from - motion.path.to;
+        motion.correction += motion.path.from - motion.path.to;
         motion.path.to = motion.path.from;
+        motion.blocked = true;
         motion.reverse = reverse;
     };
     bool changed;
@@ -593,8 +664,14 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
                             previous.y = input.groundHeight({previous.x, previous.z}).value_or(foot.y);
                         }
                     }
-                    motions.push_back({node, {previous, foot,
-                        capsule->second.height * scale, capsule->second.radius * scale}, before});
+                    const float height = capsule->second.height * scale;
+                    const float radius = capsule->second.radius * scale;
+                    auto* guard = patrolControlled && patrolStates.at(node.nodeId).equipment
+                        ? &patrolStates.at(node.nodeId) : nullptr;
+                    // Reserve elbow room between guards without expanding weapon or player hit tests.
+                    const float clearance = guard ? std::min(radius + 0.22f, height * 0.5f) : radius;
+                    motions.push_back({node, {previous, foot, height, clearance}, radius,
+                        guard && guard->walking ? guard : nullptr, before});
                 }
             } else if (auto body = gravity.find(node.nodeId); input.groundHeight && body != gravity.end()) {
                 updateModelGravity(input, root, body->second, node, objectTransform, transform, renderEnabled, patrolControlled);
@@ -616,11 +693,12 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
     for (ModelNode& node : document.mesh.additionalNodes) {
         updateNode(updateNode, node, glm::mat4(1.0f), true);
     }
+    steerGuards(motions, input);
     resolvePatrolContacts(motions);
     for (const auto& motion : motions) {
         const auto id = motion.node.nodeId;
         const auto& path = motion.path;
-        if (motion.correction != glm::vec3(0)) {
+        if (motion.blocked) {
             auto& state = patrolStates.at(id);
             // A blocked step must not rewind an attack or its cooldown.
             state.pursuit = motion.before.pursuit;
@@ -635,13 +713,17 @@ bool SimulationWorld::updateTransforms(SceneDocument& document, const TransformI
             }
             state.animationTime = motion.before.walking ? 0.f : motion.before.animationTime + input.deltaSeconds;
             state.walking = false;
+        } else if (motion.correction != glm::vec3(0)) {
+            patrolStates.at(id).pursuit += glm::vec2(motion.correction.x, motion.correction.z);
+        }
+        if (motion.correction != glm::vec3(0)) {
             const auto adjust = [&](const auto& self, const ModelNode& part) -> void {
                 transforms.at(part.nodeId)[3] += glm::vec4(motion.correction, 0);
                 for (const auto& child : part.children) self(self, child);
             };
             adjust(adjust, motion.node);
         }
-        input.physics->moveCharacterCapsule(id, path.to, path.height, path.radius);
+        input.physics->moveCharacterCapsule(id, path.to, path.height, motion.bodyRadius);
         auto it = patrolStates.find(id);
         if (it != patrolStates.end() && it->second.roamer && input.playerPosition) {
             auto& timer = it->second.roamer->plantIn;

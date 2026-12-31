@@ -90,6 +90,13 @@ public:
     struct AimRay {
         glm::vec3 origin, direction;
     };
+    struct CharacterTarget {
+        glm::vec3 foot;
+        float height, radius;
+    };
+    std::optional<CharacterTarget> characterTarget(std::uint32_t id) const;
+    // Picking a visible character is independent of E range and cooldown.
+    std::optional<float> characterHitDistance(std::uint32_t id, const AimRay& aim) const;
     static constexpr float kDashTargetRange = 4.0f;
     static constexpr float kDashTargetLockSeconds = 6.0f;
     // With a ray, rank by the first visible capsule hit. Otherwise rank by player distance.

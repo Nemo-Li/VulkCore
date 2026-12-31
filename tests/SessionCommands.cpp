@@ -49,7 +49,7 @@ void commands() {
         const auto capsule = bokoblin.document().characterCapsules.at(1);
         const auto& camp = bokoblin.document().patrols.at(1);
         check(camp.offset == glm::vec2(0) && camp.idleClip == "Dance_Loop", "Bokoblin camp defaults");
-        check(capsule.height == 2.4f && capsule.radius == 0.45f && bokoblin.document().patrols.contains(1) &&
+        check(capsule.height == 2.4f && capsule.radius == 0.68f && bokoblin.document().patrols.contains(1) &&
             !bokoblin.usesGravity(1) && !bokoblin.setGravity(root, true) &&
             bokoblin.node(root)->transformTranslation.y == 5, "Bokoblin collider setup");
         bokoblin.removeSubtree(root);

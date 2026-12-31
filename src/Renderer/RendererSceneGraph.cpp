@@ -14,6 +14,7 @@ using namespace renderer_detail;
 void Renderer::configurePlayerRunAnimation() {
     auto setup = preparePlayerAnimation(session_.document_.mesh, playerModelAutoScale_);
     session_.simulation_.playerClips = setup.clips;
+    playerController_.configureBasicAttack(setup.clips.basicAttackDuration);
     playerController_.setAerialUltimate(setup.clips.aerialUltimate);
     for (std::size_t i = 0; i < setup.skillDurations.size(); ++i) {
         if (setup.skillDurations[i]) {

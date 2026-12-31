@@ -268,6 +268,16 @@ int main() {
     physics.moveCharacterCapsule(10, {-4, 0, 1}, 2.4f, 0.45f);
     physics.moveCharacterCapsule(11, {-4, 0, -2}, 2.4f, 0.45f);
     using Ray = VulkCore::PhysicsWorld::AimRay;
+    const Ray aim{{-4, 1, 8}, {0, 0, -1}};
+    const auto front = physics.characterHitDistance(10, aim);
+    const auto back = physics.characterHitDistance(11, aim);
+    physics.moveCharacterCapsule(12, {-4, -4, 1}, 2.4f, 0.45f);
+    if (!front || !back || *front >= *back || physics.characterHitDistance(10, {{-2, 1, 8}, {0, 0, -1}}) ||
+        physics.characterHitDistance(12, {{-4, 2, 1}, {0, -1, 0}})) {
+        std::cerr << "Character picking ignored range, ordering, or terrain occlusion\n";
+        return 50;
+    }
+    physics.removeCharacterCapsule(12);
     if (!physics.dashTargetDistance(10, Ray{{-4, 1, 8}, {0, 0, -1}}) ||
         physics.dashTargetDistance(10, Ray{{-2, 1, 8}, {0, 0, -1}}) ||
         physics.startDashThrough(11, 0.25f) || physics.startDashThrough(99, 0.25f)) {
@@ -275,6 +285,7 @@ int main() {
         return 26;
     }
     if (!physics.startDashThrough(10, 0.25f)) return 27;
+    if (!physics.characterHitDistance(10, aim)) return 51;
     advance(15);
     if (physics.playerFootPosition().z > -1.1f || physics.startDashThrough(10, 0.25f) ||
         !physics.startDashThrough(11, 0.25f)) {

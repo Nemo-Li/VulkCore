@@ -15,6 +15,10 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kPlayerTurnSpeed = 10.0f;
+constexpr float kAttackTurnSpeed = 23.0f;
+constexpr float kDashRecoverySeconds = 0.13f;
+constexpr float kSwordReach = 1.15f; // Gap between the two capsules.
+constexpr float kBasicAttackPeriod = 0.75f;
 constexpr float kJumpSpeed = 6.2f;
 constexpr float kClickToMoveSpeedMultiplier = 2.0f;
 constexpr float kSprintSpeedMultiplier = 2.5f;
@@ -195,7 +199,7 @@ void PlayerController::clear() {
     dashing_ = dashStarted_ = false;
     dashAnimationTimeSeconds_ = 0.0f;
     skillWasDown_.fill(false);
-    basicAttackDuration_ = 0;
+    basicAttackClipSeconds_ = 0;
     activeSkill_ = PlayerSkill::None;
     triggeredSkill_ = PlayerSkill::None;
     aerialUltimate_ = false;
@@ -250,7 +254,6 @@ void PlayerController::reset(
     dashing_ = dashStarted_ = false;
     dashAnimationTimeSeconds_ = 0.0f;
     skillWasDown_.fill(false);
-    basicAttackDuration_ = 0;
     activeSkill_ = PlayerSkill::None;
     triggeredSkill_ = PlayerSkill::None;
     attackAnimationTimeSeconds_ = 0.0f;
@@ -300,7 +303,6 @@ bool PlayerController::teleport(
     moving_ = false;
     dashing_ = dashStarted_ = false;
     dashAnimationTimeSeconds_ = 0.0f;
-    basicAttackDuration_ = 0;
     activeSkill_ = PlayerSkill::None;
     triggeredSkill_ = PlayerSkill::None;
     attackAnimationTimeSeconds_ = 0.0f;
@@ -386,14 +388,76 @@ void PlayerController::configureSkillAnimation(PlayerSkill skill, float duration
     }
 }
 
-bool PlayerController::beginBasicAttack(float duration) {
-    if (!active_ || !grounded_ || attacking() || dashing_ || debugModeEnabled_ ||
-        !std::isfinite(duration) || duration <= 0) return false;
+void PlayerController::configureBasicAttack(float clipSeconds) {
+    basicAttackClipSeconds_ = std::isfinite(clipSeconds) && clipSeconds > 0 ? clipSeconds : 0;
+}
+
+void PlayerController::cancelMove() {
+    if (attackTarget_ && !dashing_ && activeSkill_ == PlayerSkill::E) activeSkill_ = PlayerSkill::None;
+    moveDestination_.reset();
+    attackTarget_.reset();
+    basicAttackStarted_ = basicAttacking_ = false;
+}
+
+void PlayerController::setMoveDestination(const glm::vec2& destination) {
     cancelMove();
+    moveDestination_ = destination;
+}
+
+bool PlayerController::setAttackTarget(std::uint32_t id) {
+    if (!active_ || !clickToMove_ || debugModeEnabled_ || basicAttackClipSeconds_ <= 0) return false;
+    if (attackTarget_ != id) {
+        moveDestination_.reset();
+        basicAttackStarted_ = basicAttacking_ = false;
+        attackTarget_ = id;
+    }
+    return true;
+}
+
+bool PlayerController::beginBasicAttack() {
+    if (!active_ || !grounded_ || attacking() || dashing_ || debugModeEnabled_ || basicAttackClipSeconds_ <= 0)
+        return false;
+    moveDestination_.reset();
     moving_ = false;
-    basicAttackDuration_ = duration;
+    basicAttackStarted_ = basicAttacking_ = true;
     attackAnimationTimeSeconds_ = 0;
     return true;
+}
+
+void PlayerController::turnToward(glm::vec2 direction, float maximumTurn) {
+    const float targetYaw = std::atan2(direction.x, direction.y);
+    const float delta = std::remainder(targetYaw - facingYawRadians_, 2.0f * kPi);
+    facingYawRadians_ = std::remainder(facingYawRadians_ +
+        std::clamp(delta, -maximumTurn, maximumTurn), 2.0f * kPi);
+}
+
+std::optional<glm::vec2> PlayerController::updateAttackTarget(const PhysicsWorld& physics, float deltaSeconds) {
+    if (!attackTarget_ || dashing_ ||
+        (activeSkill_ != PlayerSkill::None && activeSkill_ != PlayerSkill::E)) return {};
+    const auto target = physics.characterTarget(*attackTarget_);
+    if (!target || debugModeEnabled_) {
+        cancelMove();
+        return {};
+    }
+    const auto offset = target->foot - physics.playerFootPosition();
+    const glm::vec2 direction(offset.x, offset.z);
+    const float distance = glm::length(direction);
+    if (activeSkill_ == PlayerSkill::E) {
+        // Ease into the turn while the feet settle, before running or swinging.
+        const float t = (attackAnimationTimeSeconds_ - kDashDurationSeconds) / kDashRecoverySeconds;
+        if (distance > 0.001f) turnToward(direction, kAttackTurnSpeed * glm::smoothstep(0.f, 1.f, t) * deltaSeconds);
+        return {};
+    }
+    const float reach = PlayerSettings::kBotwLinkRadius + target->radius + kSwordReach;
+    // Allow pursuit during recovery, with a little slack at the edge of reach.
+    const bool recovering = attackAnimationTimeSeconds_ >= basicAttackClipSeconds_ * 0.4f;
+    if (distance > reach && (!basicAttacking_ || (recovering && distance > reach + 0.15f))) {
+        basicAttacking_ = false;
+        return glm::vec2(target->foot.x, target->foot.z);
+    }
+    if (distance > 0.001f) turnToward(direction, kAttackTurnSpeed * deltaSeconds);
+    if (!basicAttacking_ && std::abs(offset.y) <= 2.0f) beginBasicAttack();
+    return {};
 }
 
 float PlayerController::airStrikePhase() const {
@@ -448,6 +512,7 @@ void PlayerController::update(
     deltaSeconds = std::clamp(deltaSeconds, 0.0f, 0.1f);
     grounded_ = physics.playerGrounded();
     dashStarted_ = false;
+    basicAttackStarted_ = false;
     dashing_ = physics.playerDashing();
     triggeredSkill_ = PlayerSkill::None;
     constexpr std::array skillKeys{Key::SkillQ, Key::SkillW, Key::SkillE, Key::SkillR};
@@ -475,13 +540,14 @@ void PlayerController::update(
         dashAnimationTimeSeconds_ = 0.0f;
         dashStarted_ = dashing_ = true;
         facingYawRadians_ = std::atan2(direction.x, direction.y);
-        basicAttackDuration_ = 0;
         activeSkill_ = PlayerSkill::None;
         cancelMove();
     };
+    float swingRemainder = 0;
     if (triggeredSkill_ == PlayerSkill::E && dashTarget) {
         if (const auto direction = physics.startDashThrough(*dashTarget, kDashDurationSeconds)) {
             beginDash(*direction);
+            setAttackTarget(*dashTarget);
             // Keep the attack clock in sync with the lunge through the last physics step.
             activeSkill_ = PlayerSkill::E;
             attackAnimationTimeSeconds_ = deltaSeconds;
@@ -489,15 +555,19 @@ void PlayerController::update(
             triggeredSkill_ = PlayerSkill::None;
         }
     } else if (triggeredSkill_ != PlayerSkill::None) {
-        basicAttackDuration_ = 0;
+        basicAttacking_ = false;
         activeSkill_ = triggeredSkill_;
         attackAnimationTimeSeconds_ = 0.0f;
     } else if (attacking()) {
-        attackAnimationTimeSeconds_ += deltaSeconds;
-        const float duration = basicAttacking() ? basicAttackDuration_
+        const float duration = basicAttacking() ? basicAttackClipSeconds_
+            : activeSkill_ == PlayerSkill::E && attackTarget_ ? kDashDurationSeconds + kDashRecoverySeconds
             : skillAnimationSeconds_[static_cast<std::size_t>(activeSkill_)];
-        if (attackAnimationTimeSeconds_ >= duration) {
-            basicAttackDuration_ = 0;
+        // Sample the entire swing, including recovery, at the combat cadence.
+        const float rate = basicAttacking() ? std::max(1.f, duration / kBasicAttackPeriod) : 1.f;
+        attackAnimationTimeSeconds_ += deltaSeconds * rate;
+        if (!dashing_ && attackAnimationTimeSeconds_ >= duration) {
+            if (basicAttacking_) swingRemainder = attackAnimationTimeSeconds_ - duration;
+            basicAttacking_ = false;
             activeSkill_ = PlayerSkill::None;
         }
     }
@@ -551,8 +621,14 @@ void PlayerController::update(
     bool arrived = false;
     std::optional<glm::vec2> activeDestination;
     if (clickToMove_ && !stickMoving) {
-        if (moveDestination_ && (!attacking() || wantsDash) && !keyboardCaptured) {
+        if (!keyboardCaptured && !wantsDash && attackTarget_) {
+            activeDestination = updateAttackTarget(physics, deltaSeconds);
+            // Carry fractional frames into the next swing instead of losing time every cycle.
+            if (basicAttackStarted_) attackAnimationTimeSeconds_ = swingRemainder;
+        } else if ((!attacking() || wantsDash) && !keyboardCaptured) {
             activeDestination = moveDestination_;
+        }
+        if (activeDestination) {
             const glm::vec3 position = physics.playerFootPosition();
             const glm::vec2 offset = *activeDestination - glm::vec2(position.x, position.z);
             destinationDistance = glm::length(offset);
@@ -604,11 +680,7 @@ void PlayerController::update(
 
     moving_ = movementDirection2D != glm::vec2(0.0f);
     if (moving_) {
-        const float targetFacingYaw = std::atan2(movementDirection2D.x, movementDirection2D.y);
-        const float facingDelta = std::remainder(targetFacingYaw - facingYawRadians_, 2.0f * kPi);
-        const float maximumTurn = kPlayerTurnSpeed * deltaSeconds;
-        facingYawRadians_ = std::remainder(facingYawRadians_ +
-            std::clamp(facingDelta, -maximumTurn, maximumTurn), 2.0f * kPi);
+        turnToward(movementDirection2D, (attackTarget_ ? kAttackTurnSpeed : kPlayerTurnSpeed) * deltaSeconds);
     }
     const bool sprinting = moving_ && !dashing_ && !keyboardCaptured &&
         (keyPressed(window, Key::LeftShift) || keyPressed(window, Key::RightShift));
@@ -643,14 +715,21 @@ void PlayerController::update(
         );
     }
     physics.simulate(deltaSeconds);
+    const bool finishingE = dashing_ && activeSkill_ == PlayerSkill::E;
     dashing_ = physics.playerDashing();
-    if (activeDestination && (debugModeEnabled_ ? arrived : physics.playerReachedMoveDestination())) {
+    if (moveDestination_ && activeDestination && (debugModeEnabled_ ? arrived : physics.playerReachedMoveDestination())) {
         cancelMove();
         moving_ = false;
     }
     position_ = physics.playerRenderFootPosition();
     velocity_ = physics.playerLinearVelocity();
     grounded_ = physics.playerGrounded();
+    if (finishingE && !dashing_) {
+        // Continue the same clip from the final dash pose. A ground order skips recovery.
+        attackAnimationTimeSeconds_ = kDashDurationSeconds;
+        if (!attackTarget_) activeSkill_ = PlayerSkill::None;
+        moving_ = !keyboardCaptured && moveDestination_.has_value();
+    }
     if (cameraFollowDistance_) updateFollowCamera(physics, deltaSeconds, orbitChanged);
 }
 

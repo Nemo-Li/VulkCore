@@ -127,10 +127,11 @@ void replayCamp() {
     const auto shieldSpot = world.transforms.at(1);
     check(world.visibility.at(1) && shieldSpot[3].x > spot.x && shieldSpot[3].z > 2, "shield not beside weapon");
     check(state.equipment && state.equipment->onGround() && spot.z > 2 && spot.y < 0.2f, "weapon not on ground");
-    input.playerPosition = glm::vec3(4, 0, 0);
+    input.playerPosition = glm::vec3(10, 0, 0);
     tick();
     check(!state.attack && state.walking && state.pursuit.y > 0 && near(state.pursuit.x, 0),
         "did not approach weapon first");
+    input.playerPosition = glm::vec3(4, 0, 0);
     for (int i = 0; i < 100 && state.equipment->onGround(); ++i) {
         check(weaponPosition() == spot && !state.attack && !state.swing, "weapon moved before grab");
         tick();
@@ -142,7 +143,10 @@ void replayCamp() {
     check(state.swing && !state.walking && !state.attack, "missing weapon swing");
     check(weaponPosition() != spot && world.visibility.at(1) && world.transforms.at(1) != shieldSpot,
         "equipment not carried in combat");
-    input.playerPosition = glm::vec3(0, 0, 12);
+    input.playerPosition = glm::vec3(15, 0, 0);
+    for (int i = 0; i < 120; ++i) tick();
+    check(state.engaged && state.walking && state.pursuit.x > 2.5f, "guard dropped pursuit outside alert range");
+    input.playerPosition = glm::vec3(21, 0, 0);
     bool returning = false, putDownShield = false;
     for (int i = 0; i < 420; ++i) {
         tick();
@@ -155,7 +159,7 @@ void replayCamp() {
     check(returning && putDownShield && weaponPosition() == spot && world.transforms.at(1) == shieldSpot,
         "equipment did not return to its original ground positions");
     check(!state.walking && !state.swing && glm::length(state.pursuit) < 0.001f, "failed to return to camp");
-    input.playerPosition->z = 1;
+    input.playerPosition = glm::vec3(0, 0, 1);
     tick();
     check(!state.swing && state.walking && state.equipment->onGround(), "skipped second pickup");
     for (int i = 0; i < 170 && !state.swing; ++i) tick();
@@ -173,6 +177,54 @@ void replayCamp() {
     for (int i = 0; i < 150; ++i) tick();
     check(state.equipment->onGround() && !state.walking && weaponPosition() == spot &&
         !world.visibility.at(1), "weapon-only return or unequipped shield visible");
+}
+
+void replayGuardSpacing() {
+    PhysicsWorld physics;
+    SceneDocument doc;
+    SimulationWorld world;
+    TransformInput input;
+    input.physics = &physics;
+    input.playerPosition = glm::vec3(0, 0, 3.5f);
+    input.groundHeight = [](glm::vec2 p) { return p.x * 0.05f; };
+    // All four chase from the same side. The rear guards must pass the first one.
+    for (unsigned id = 1; id <= 4; ++id) {
+        auto& node = doc.mesh.hierarchy.children.emplace_back();
+        node.nodeId = id;
+        node.hasBounds = true;
+        node.boundsMinimum = {-0.5f, 0, -0.5f};
+        node.boundsMaximum = {0.5f, 2.4f, 0.5f};
+        node.transformTranslation.z = -2.4f * (id - 1);
+        doc.characterCapsules[id] = {2.4f, 0.68f};
+        doc.patrols[id].offset = {0, 0};
+        doc.patrols[id].speed = 1.8f;
+        doc.attachments.push_back({id, id + 10, "Weapon_R", true});
+    }
+    const auto tick = [&] {
+        world.updateTransforms(doc, input);
+        physics.simulate(input.deltaSeconds);
+        for (unsigned id = 1; id <= 4; ++id) {
+            const auto body = physics.characterTarget(id).value();
+            check(near(body.radius, 0.68f) && glm::distance(body.foot, glm::vec3(world.transforms.at(id)[3])) < 0.001f,
+                "steering desynchronized guard body and pose");
+            for (unsigned other = 1; other < id; ++other) {
+                auto d = body.foot - physics.characterTarget(other)->foot;
+                check(std::hypot(d.x, d.z) >= 1.799f, "guards crowded each other");
+            }
+        }
+    };
+    for (int i = 0; i < 480; ++i) {
+        input.deltaSeconds = i % 2 ? 1.f / 60 : 1.f / 30;
+        tick();
+    }
+    for (unsigned id = 1; id <= 4; ++id) {
+        check(glm::distance(physics.characterTarget(id)->foot, *input.playerPosition) < 2.3f,
+            "guard queued behind the leader instead of spreading out");
+    }
+    input.playerPosition = glm::vec3(0, 0, 30);
+    for (int i = 0; i < 600; ++i) tick();
+    for (unsigned id = 1; id <= 4; ++id)
+        check(glm::length(world.patrolStates.at(id).pursuit) < 0.01f, "guard blocked on the way home");
 }
 
 void replayPatrol() {
@@ -469,6 +521,10 @@ void replaySkinning() {
         "walk fallback, single or blended bone");
     for (int i : {0, 3, 4}) check(near(mesh.vertices[i].position.x, 1), "outside range or unweighted vertex");
     check(instance.activeClip == 1 && near(instance.timeSeconds, 0.125f), "override changed authored clip");
+    instance.playing = false;
+    updateSkeletalMesh(mesh, 0, 2, {}, {}, ClipBlend{0, 0, 0.5f, 0.5f});
+    check(near(mesh.vertices[1].position.x, 2), "transition did not blend a missing channel into bind pose");
+    instance.playing = true;
     patrol.walking = false;
     tick();
     check(near(mesh.vertices[1].position.x, 1), "idle clip");
@@ -608,6 +664,7 @@ int main() {
         replayPatrol();
         replayStoneAttack();
         replayCamp();
+        replayGuardSpacing();
         replayTransforms();
         replayGravity();
         replayCharacterContacts();

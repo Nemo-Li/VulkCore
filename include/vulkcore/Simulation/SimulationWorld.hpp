@@ -125,8 +125,16 @@ struct PlayerIdle {
     void update(bool resting, float deltaSeconds);
 };
 
+struct ClipBlend {
+    std::uint32_t ownerNodeId;
+    std::uint32_t sourceClip;
+    float sourceTime;
+    float progress;
+};
+
 struct PlayerClips {
     PlayerIdle idle;
+    std::optional<ClipBlend> dashExit;
     std::optional<std::uint32_t> basicAttack;
     float basicAttackDuration = 0;
     std::optional<std::uint32_t> run;
@@ -156,7 +164,8 @@ std::optional<std::uint32_t> patrolAnimationClip(const MeshData& mesh, const Ske
 using SkinningSink = std::function<bool(const SkeletalAnimationInstance&, std::span<const SkinMatrix>)>;
 void materializePose(MeshData& mesh, const SkeletalAnimationInstance& instance);
 std::vector<VertexRange> updateSkeletalMesh(MeshData& mesh, float deltaSeconds, std::uint32_t frameCount,
-    const std::function<bool(SkeletalAnimationInstance&)>& configure = {}, const SkinningSink& skin = {});
+    const std::function<bool(SkeletalAnimationInstance&)>& configure = {}, const SkinningSink& skin = {},
+    const std::optional<ClipBlend>& blend = {});
 
 std::optional<glm::mat4> boneSocket(const MeshData& mesh, const SkeletalAnimationInstance& instance,
     std::string_view name);

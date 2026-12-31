@@ -28,6 +28,18 @@ using namespace renderer_detail;
 
 namespace {
 
+std::optional<std::uint32_t> nearestEnemy(const SceneDocument& scene, const auto& distanceTo) {
+    std::optional<std::uint32_t> enemy;
+    float nearest = std::numeric_limits<float>::max();
+    for (const auto& [id, patrol] : scene.patrols) {
+        const auto distance = distanceTo(id);
+        if (distance && (*distance < nearest || (*distance == nearest && enemy && id < *enemy))) {
+            nearest = *distance;
+            enemy = id;
+        }
+    }
+    return enemy;
+}
 
 } // namespace
 
@@ -770,6 +782,11 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) 
 #endif
     const bool keyboardCaptured = editor_.sceneEditMode_ || effectCamera_ || io.WantTextInput;
     const auto gamepad = readGamepad(window_);
+#ifdef VULKCORE_DESKTOP_EDITOR
+    // Pick against the displayed camera before simulating this frame, like E.
+    if (playerAimClip_ && !keyboardCaptured && !terrainEditorActive())
+        updatePlayerMoveClick(*playerAimClip_, viewportHovered);
+#endif
     if (editor_.sceneEditMode_ || effectCamera_ || (!keyboardCaptured && gamepad.moving())) {
         playerController_.cancelMove();
         playerMoveMarker_.reset();
@@ -793,14 +810,9 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) 
 #endif
         if (!keyboardCaptured && !terrainEditorActive() && !playerController_.debugModeEnabled() &&
             (automatic || aim)) {
-            float nearest = std::numeric_limits<float>::max();
-            for (const auto& [id, patrol] : session_.document_.patrols) {
-                const auto distance = physicsWorld_->dashTargetDistance(id, aim);
-                if (distance && *distance < nearest) {
-                    nearest = *distance;
-                    dashTarget = id;
-                }
-            }
+            dashTarget = nearestEnemy(session_.document_, [&](std::uint32_t id) {
+                return physicsWorld_->dashTargetDistance(id, aim);
+            });
         }
         skillEnabled[static_cast<std::size_t>(PlayerSkill::E)] = dashTarget.has_value();
 #ifdef VULKCORE_DESKTOP_EDITOR
@@ -826,10 +838,8 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) 
         session_.simulation_.movementFactor()
     );
     if (playerController_.dashStarted()) playerMoveMarker_.reset();
-#ifndef VULKCORE_OHOS
-    if (playerAudio_) {
-        bool basicStarted = false;
 #ifdef VULKCORE_DESKTOP_EDITOR
+    {
         // A click swings the sword. Dragging the same button still orbits the camera.
         const bool available = canIssuePlayerMove() && viewportHovered && !terrainEditorActive() &&
             !keyboardCaptured && !ImGui::IsAnyItemActive() && !ImGui::GetDragDropPayload() &&
@@ -837,17 +847,20 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered) 
         if (!available || ImGui::IsMouseDragging(ImGuiMouseButton_Left)) basicAttackPressed_ = false;
         if (available && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) basicAttackPressed_ = true;
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-            basicStarted = basicAttackPressed_ &&
+            const bool basicStarted = basicAttackPressed_ &&
                 io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < io.MouseDragThreshold * io.MouseDragThreshold &&
-                playerController_.beginBasicAttack(session_.simulation_.playerClips.basicAttackDuration);
+                playerController_.beginBasicAttack();
             basicAttackPressed_ = false;
             if (basicStarted) playerMoveMarker_.reset();
         }
+    }
 #endif
+#ifndef VULKCORE_OHOS
+    if (playerAudio_) {
         const auto& idle = session_.simulation_.playerClips.idle;
         const bool resting = !editor_.sceneEditMode_ && !effectCamera_ && !playerController_.moving() &&
             !playerController_.attacking() && !playerController_.dashing() && playerController_.grounded() && idle.current;
-        playerAudio_->update({basicStarted, playerController_.triggeredSkill(),
+        playerAudio_->update({playerController_.basicAttackStarted(), playerController_.triggeredSkill(),
             playerController_.dashAnimationTimeSeconds(), playerController_.airStrikePhase(),
             resting, idle.elapsed, resting ? idle.current->gesture : PlayerGesture::None});
     }
@@ -880,6 +893,15 @@ void Renderer::updatePlayerMoveClick(const glm::mat4& clipFromScene, bool viewpo
         return;
     }
 
+    if (const auto ray = screenAimRay(clipFromScene, {mouse.x, mouse.y})) {
+        const auto enemy = nearestEnemy(session_.document_, [&](std::uint32_t id) {
+            return physicsWorld_->characterHitDistance(id, *ray);
+        });
+        if (enemy && playerController_.setAttackTarget(*enemy)) {
+            playerMoveMarker_ = PlayerMoveMarker{physicsWorld_->characterTarget(*enemy)->foot};
+            return;
+        }
+    }
     if (const auto hit = terrainHitAtMouse(clipFromScene)) issuePlayerMove(*hit);
 }
 

@@ -165,9 +165,12 @@ glm::quat sampleRotationKeys(
 glm::mat4 animatedLocalTransform(
     const ModelNode& node,
     const SkeletalAnimationChannel* channel,
-    double timeTicks
+    double timeTicks,
+    const SkeletalAnimationChannel* source = nullptr,
+    double sourceTicks = 0,
+    float progress = 1
 ) {
-    if (channel == nullptr) {
+    if (!channel && !source) {
         return node.localTransform;
     }
 
@@ -185,30 +188,24 @@ glm::mat4 animatedLocalTransform(
         perspective
     );
 
-    const glm::vec3 translation = sampleVectorKeys(
-        channel->positionKeys,
-        timeTicks,
-        channel->preBehavior,
-        channel->postBehavior,
-        baseTranslation
-    );
-    const glm::vec3 scale = sampleVectorKeys(
-        channel->scalingKeys,
-        timeTicks,
-        channel->preBehavior,
-        channel->postBehavior,
-        baseScale
-    );
-    const glm::quat rotation = sampleRotationKeys(
-        channel->rotationKeys,
-        timeTicks,
-        channel->preBehavior,
-        channel->postBehavior,
-        baseRotation
-    );
-    return glm::translate(glm::mat4(1.0f), translation) *
-        glm::mat4_cast(rotation) *
-        glm::scale(glm::mat4(1.0f), scale);
+    struct Pose { glm::vec3 position, scale; glm::quat rotation; };
+    const auto sample = [&](const SkeletalAnimationChannel* track, double ticks) -> Pose {
+        if (!track) return {baseTranslation, baseScale, baseRotation};
+        const auto pre = track->preBehavior, post = track->postBehavior;
+        return {sampleVectorKeys(track->positionKeys, ticks, pre, post, baseTranslation),
+            sampleVectorKeys(track->scalingKeys, ticks, pre, post, baseScale),
+            sampleRotationKeys(track->rotationKeys, ticks, pre, post, baseRotation)};
+    };
+    auto pose = sample(channel, timeTicks);
+    if (progress < 1) {
+        const auto from = sample(source, sourceTicks);
+        pose.position = glm::mix(from.position, pose.position, progress);
+        pose.scale = glm::mix(from.scale, pose.scale, progress);
+        pose.rotation = glm::slerp(from.rotation, pose.rotation, progress);
+    }
+    return glm::translate(glm::mat4(1.0f), pose.position) *
+        glm::mat4_cast(pose.rotation) *
+        glm::scale(glm::mat4(1.0f), pose.scale);
 }
 
 std::string normalizedAnimationName(const std::string& name) {
@@ -719,7 +716,8 @@ void materializePose(MeshData& mesh, const SkeletalAnimationInstance& instance) 
 
 std::vector<VertexRange> updateSkeletalMesh(
     MeshData& mesh, float deltaSeconds, std::uint32_t frameCount,
-    const std::function<bool(SkeletalAnimationInstance&)>& configure, const SkinningSink& skin
+    const std::function<bool(SkeletalAnimationInstance&)>& configure, const SkinningSink& skin,
+    const std::optional<ClipBlend>& blend
 ) {
     if (mesh.skeletalAnimationInstances.empty() ||
         mesh.bindPoseVertices.size() != mesh.vertices.size() ||
@@ -820,8 +818,19 @@ std::vector<VertexRange> updateSkeletalMesh(
                 channels[channel.nodeId] = &channel;
             }
         }
+        decltype(channels) sourceChannels;
+        float progress = 1;
+        double sourceTicks = 0;
+        if (blend && blend->ownerNodeId == instance.ownerNodeId && blend->sourceClip < instance.animationCount) {
+            const auto& source = mesh.skeletalAnimations[animationStart + blend->sourceClip];
+            sourceTicks = std::min(source.durationTicks,
+                blend->sourceTime * (source.ticksPerSecond > 0 ? source.ticksPerSecond : 25.0));
+            progress = glm::smoothstep(0.f, 1.f, blend->progress);
+            sourceChannels.reserve(source.channels.size());
+            for (const auto& track : source.channels) sourceChannels[track.nodeId] = &track;
+        }
         std::unordered_map<std::uint32_t, glm::mat4> animatedGlobals;
-        const auto evaluateNode = [&channels, timeTicks, &animatedGlobals](
+        const auto evaluateNode = [&](
                                        const auto& self,
                                        const ModelNode& node,
                                        const glm::mat4& parentTransform
@@ -830,11 +839,9 @@ std::vector<VertexRange> updateSkeletalMesh(
             const SkeletalAnimationChannel* channel = channelIt == channels.end()
                 ? nullptr
                 : channelIt->second;
-            const glm::mat4 globalTransform = parentTransform * animatedLocalTransform(
-                node,
-                channel,
-                timeTicks
-            );
+            const auto source = sourceChannels.empty() ? sourceChannels.end() : sourceChannels.find(node.nodeId);
+            const glm::mat4 globalTransform = parentTransform * animatedLocalTransform(node, channel, timeTicks,
+                source == sourceChannels.end() ? nullptr : source->second, sourceTicks, progress);
             animatedGlobals[node.nodeId] = globalTransform;
             for (const ModelNode& child : node.children) {
                 self(self, child, globalTransform);
@@ -1005,7 +1012,18 @@ std::vector<VertexRange> SimulationWorld::updateAnimations(SceneDocument& docume
         instance.timeSeconds = state.animationTime;
         return true;
     };
-    auto ranges = updateSkeletalMesh(mesh, deltaSeconds, frameCount, configure, skin);
+    // Fade from the last displayed E pose into the first strides or swing, in local bone space.
+    auto& exit = playerClips.dashExit;
+    const auto eClip = playerClips.skills[static_cast<std::size_t>(PlayerSkill::E)];
+    if (!player.active() || player.dashing() || preview == kPlayerSceneNodeId) exit.reset();
+    else if (player.activeSkill() == PlayerSkill::E && eClip)
+        exit = ClipBlend{kPlayerSceneNodeId, *eClip, player.attackAnimationTimeSeconds(), 0};
+    else if (exit) {
+        exit->progress += deltaSeconds / 0.1f;
+        if (exit->progress >= 1 || player.activeSkill() != PlayerSkill::None) exit.reset();
+    }
+    auto ranges = updateSkeletalMesh(mesh, deltaSeconds, frameCount, configure, skin,
+        exit && exit->progress > 0 ? exit : std::nullopt);
     // Apply after both patrol contact correction and this frame's pose evaluation.
     for (const auto& a : document.attachments) {
         const auto* model = document.resolve(document.reference(a.model));

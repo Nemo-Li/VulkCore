@@ -104,7 +104,7 @@ void SceneSession::configureCharacterCollision(std::uint32_t id, const std::file
             [](unsigned char c) { return static_cast<char8_t>(std::tolower(c)); });
         // Model-space torso dimensions exclude the outstretched arms and the pipe accessory.
         if (name == u8"enemy_bokoblin.sbfres") {
-            document_.characterCapsules.try_emplace(id, CharacterCapsule{2.4f, 0.45f});
+            document_.characterCapsules.try_emplace(id, CharacterCapsule{2.4f, 0.68f});
         }
     }
 }

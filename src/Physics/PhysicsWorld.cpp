@@ -991,6 +991,28 @@ bool PhysicsWorld::startPlayerDash(const glm::vec2& horizontalVelocity, float du
     return true;
 }
 
+std::optional<PhysicsWorld::CharacterTarget> PhysicsWorld::characterTarget(std::uint32_t id) const {
+    const auto it = impl_->characters.find(id);
+    if (it == impl_->characters.end()) return {};
+    const auto& body = it->second;
+    auto foot = fromPhysX(body.target) - glm::vec3(0, body.height * 0.5f, 0);
+    if (body.previousAirborneY) foot.y = *airborneFootHeight(id);
+    return CharacterTarget{foot, body.height, body.radius};
+}
+
+std::optional<float> PhysicsWorld::characterHitDistance(std::uint32_t id, const AimRay& aim) const {
+    const auto target = characterTarget(id);
+    if (!target) return {};
+    const auto center = target->foot + glm::vec3(0, target->height * 0.5f, 0);
+    physx::PxGeomRaycastHit hit;
+    if (!physx::PxGeometryQuery::raycast(toPhysX(aim.origin), toPhysX(aim.direction),
+            characterGeometry(target->height, target->radius),
+            physx::PxTransform(toPhysX(center), uprightCapsuleRotation()), 1000.0f,
+            physx::PxHitFlag::eDEFAULT, 1, &hit)) return {};
+    if (hit.distance > 0 && raycastTerrain(aim.origin, aim.direction, hit.distance)) return {};
+    return hit.distance;
+}
+
 std::optional<float> PhysicsWorld::dashTargetDistance(std::uint32_t id, const std::optional<AimRay>& aim) const {
     const auto it = impl_->characters.find(id);
     if (it == impl_->characters.end() || !impl_->playerActor || !impl_->grounded || playerDashing()) return {};
@@ -1000,14 +1022,8 @@ std::optional<float> PhysicsWorld::dashTargetDistance(std::uint32_t id, const st
     const float distance = glm::length(glm::vec2(offset.x, offset.z));
     if (distance < 0.001f || distance > kDashTargetRange ||
         std::abs(offset.y - target.height * 0.5f) > 2.0f) return {};
-    if (!aim) return distance;
-    physx::PxGeomRaycastHit hit;
-    if (!physx::PxGeometryQuery::raycast(toPhysX(aim->origin), toPhysX(aim->direction),
-            characterGeometry(target.height, target.radius),
-            physx::PxTransform(target.target, uprightCapsuleRotation()), 1000.0f,
-            physx::PxHitFlag::eDEFAULT, 1, &hit)) return {};
-    if (raycastTerrain(aim->origin, aim->direction, hit.distance)) return {};
-    return hit.distance;
+    if (aim) return characterHitDistance(id, *aim);
+    return distance;
 }
 
 std::optional<glm::vec2> PhysicsWorld::startDashThrough(std::uint32_t id, float duration) {

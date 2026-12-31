@@ -28,7 +28,7 @@ void require(bool condition, const char* message) {
 }
 bool near(float value, float expected) { return std::abs(value - expected) < 0.00001f; }
 
-void checkSprint() {
+void checkPlayerControls() {
     using namespace VulkCore;
     const auto terrain = TerrainScene::generateMeadow({1729, 2.65f, 8.5f, 42, 2.4f});
     PhysicsWorld physics;
@@ -58,6 +58,114 @@ void checkSprint() {
         "Releasing Shift did not restore the configured speed");
     input[Key::RightShift] = true;
     require(speed(true) < 0.1f && !player.moving(), "Captured keyboard moved the player");
+
+    input = {};
+    player.setMoveSpeedMultiplier(1);
+    player.configureBasicAttack(1.66667f);
+    player.configureSkillAnimation(PlayerSkill::E, 1.06667f);
+    std::array<bool, kPlayerSkillCount> skills{};
+    skills[static_cast<unsigned>(PlayerSkill::E)] = true;
+    const auto tick = [&](int frames = 1) {
+        for (int i = 0; i < frames; ++i)
+            player.update(&input, 1.f / 60, physics, false, false, {}, skills, 10);
+    };
+    const auto spawn = [&] {
+        player.reset(*terrain, physics, glm::vec3(0, 10, 9.5f), true);
+        tick(30);
+    };
+    const auto enemy = [&](unsigned id, float x, float z) {
+        physics.moveCharacterCapsule(id, {x, terrain->renderedHeightAtWorld({x, z}).value(), z}, 1.8f, 0.4f);
+    };
+    spawn();
+    enemy(10, 0, 8.2f);
+    require(player.setAttackTarget(10), "Attack order rejected");
+    tick();
+    require(player.basicAttackStarted() && !player.moving(), "In-range attack did not start immediately");
+    int swings = 1;
+    for (int i = 0; i < 100; ++i) {
+        player.setAttackTarget(10);
+        tick();
+        require(player.basicAttacking(), "Idle frame between repeated swings");
+        if (player.basicAttackStarted()) ++swings;
+    }
+    require(swings == 3, "Repeated clicks restarted or stalled the attack cycle");
+    enemy(10, 5, 8.2f);
+    tick(18);
+    require(player.moving() && !player.attacking(), "Did not chase a retreating enemy");
+    for (int i = 0; i < 120 && !player.basicAttacking(); ++i) tick();
+    require(player.basicAttackStarted() && std::sin(player.facingYawRadians()) > 0.8f,
+        "Failed to face and attack after closing the gap");
+    player.setMoveDestination({0, 9.5f});
+    tick();
+    require(player.moving() && !player.attacking(), "Ground order did not interrupt the swing");
+    tick(150);
+    require(!player.attacking() && !player.moving(), "Attack resumed after a ground order");
+
+    spawn();
+    enemy(10, 0, 6.5f);
+    input[Key::SkillE] = true;
+    tick();
+    require(player.dashStarted(), "Targeted E did not start");
+    input[Key::SkillE] = false;
+    tick(14);
+    require(!player.dashing() && player.activeSkill() == PlayerSkill::E && !player.moving() &&
+        near(player.attackAnimationTimeSeconds(), PlayerController::kDashDurationSeconds),
+        "E did not continue from its final dash pose");
+    tick(7);
+    require(player.activeSkill() == PlayerSkill::E && !player.basicAttacking() &&
+        player.attackAnimationTimeSeconds() > 0.36f, "E recovery ended early or froze");
+    tick();
+    require(player.activeSkill() == PlayerSkill::None && (player.moving() || player.basicAttacking()),
+        "E recovery stalled the follow-up");
+    for (int i = 0; i < 50 && !player.basicAttacking(); ++i) tick();
+    require(player.basicAttackStarted() && std::cos(player.facingYawRadians()) > 0.9f,
+        "E did not turn back and attack its target");
+    physics.removeCharacterCapsule(10);
+    tick();
+    require(!player.attacking() && !player.moving(), "Removed enemy kept the attack alive");
+
+    spawn();
+    enemy(10, 0, 6.5f);
+    input[Key::SkillE] = true;
+    tick();
+    input[Key::SkillE] = false;
+    require(player.dashing(), "Second E did not start");
+    player.setMoveDestination({4, 3.5f});
+    tick(80);
+    require(!player.attacking() && player.position().x > 2, "E overrode a newer ground order");
+
+    physics.removeCharacterCapsule(10);
+    spawn();
+    enemy(10, 0, 6.5f);
+    enemy(11, 1.3f, 3.6f);
+    input[Key::SkillE] = true;
+    tick();
+    input[Key::SkillE] = false;
+    require(player.dashing() && player.setAttackTarget(11), "Could not retarget during E");
+    // Uneven frame times straddle the last fixed dash step and successive attack periods.
+    float elapsed = 0;
+    float recovery = 0;
+    bool landed = false;
+    swings = 0;
+    for (int i = 0; i < 100; ++i) {
+        const float dt = i % 2 ? 0.025f : 0.06f;
+        player.update(&input, dt, physics, false, false, {}, skills, 10);
+        if (player.dashing()) continue;
+        if (landed) recovery += dt;
+        landed = true;
+        if (player.activeSkill() == PlayerSkill::E) {
+            require(recovery < 0.13f && !player.basicAttacking(), "E held too long on slow frames");
+            continue;
+        }
+        require(recovery >= 0.13f, "Attack skipped E recovery on slow frames");
+        require(player.basicAttacking(), "Lost the new target at the end of E");
+        if (swings) elapsed += dt;
+        if (player.basicAttackStarted()) {
+            require(std::abs(elapsed - swings * 0.75f) < 0.061f, "Attack rhythm drifted on slow frames");
+            ++swings;
+        }
+    }
+    require(swings >= 5 && std::sin(player.facingYawRadians()) > 0.9f, "E restored the old target");
 }
 }
 
@@ -87,8 +195,8 @@ int main() {
         const auto fullTilt = VulkCore::gamepadStickInput(-1, 1);
         require(fullTilt.right < 0 && fullTilt.forward > 0 &&
             near(std::hypot(fullTilt.right, fullTilt.forward), 1), "Full diagonal gamepad tilt exceeded unit speed");
-        checkSprint();
-        std::cout << "Analog movement, input validation and sprint checks passed\n";
+        checkPlayerControls();
+        std::cout << "Movement, sprint and attack checks passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

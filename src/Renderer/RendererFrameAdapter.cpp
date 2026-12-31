@@ -109,7 +109,6 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     if (clipFromScene) {
         if (terrainEditorActive()) editor_.updateTerrainEditorTool(*clipFromScene, viewportHovered);
         else {
-            updatePlayerMoveClick(*clipFromScene, viewportHovered);
             editor_.drawGameSelectionOutline(*clipFromScene);
         }
     }
