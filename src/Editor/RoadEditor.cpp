@@ -69,7 +69,7 @@ void DesktopEditor::updateTerrainEditorCamera(float deltaSeconds, bool viewportH
     }
     if (!active) {
         if (terrainEditorCamera_) {
-            if (!backend_.playerController_.active()) {
+            if (!backend_.playerController_.active() || sceneEditMode_) {
                 backend_.cameraPosition_ = terrainEditorCamera_->originalPosition;
                 backend_.cameraTarget_ = terrainEditorCamera_->originalTarget;
                 backend_.cameraBasisInitialized_ = false;

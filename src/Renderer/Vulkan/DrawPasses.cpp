@@ -354,6 +354,11 @@ void VulkanRenderer::recordCommandBuffer(
         MaterialPushConstants materialPushConstants{};
         materialPushConstants.nodeTransform = nodeTransform;
         materialPushConstants.baseColor = material.baseColor;
+        if (item.highlighted && !shadow) {
+            materialPushConstants.baseColor = glm::vec4(
+                glm::mix(glm::vec3(material.baseColor), glm::vec3(2.0f, 1.15f, 0.12f), 0.65f),
+                material.baseColor.a);
+        }
         if (shaders.shader(ShaderStage::Vertex) == "field_foliage.vert") {
             materialPushConstants.baseColor.w = item.foliageWidth;
         }

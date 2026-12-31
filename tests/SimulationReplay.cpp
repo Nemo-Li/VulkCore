@@ -448,7 +448,23 @@ void replayGravity() {
     check(!world.gravity.at(0) && world.transforms.at(0)[3].x > 0, "patrol collider handoff");
     input.editing = true;
     world.updateTransforms(doc, input);
-    check(world.gravity.at(0).has_value(), "dynamic collider not restored");
+    input.selected = doc.reference(0);
+    input.editMovement = {0, 2, 0};
+    world.updateTransforms(doc, input);
+    input.editMovement = {};
+    const float raised = node.transformTranslation.y;
+    physics.simulate(input.deltaSeconds);
+    world.updateTransforms(doc, input);
+    check(raised > 2 && node.transformTranslation.y == raised && physics.gravityBoxRenderCenter(0),
+        "gravity changed the edited height");
+    input.editMovement = {0, -2, 0};
+    world.updateTransforms(doc, input);
+    input.editMovement = {};
+    input.selected.reset();
+    input.editing = false;
+    doc.patrols.clear();
+    world.updateTransforms(doc, input);
+    check(world.gravity.at(0).has_value(), "dynamic collider not restored after editing");
     node.renderEnabled = false;
     world.updateTransforms(doc, input);
     check(!physics.gravityBoxRenderCenter(0), "hidden collider retained");

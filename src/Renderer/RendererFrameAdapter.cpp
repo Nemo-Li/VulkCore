@@ -184,6 +184,21 @@ RenderPacket Renderer::extractFrame(const FrameTiming& timing, bool viewportHove
     if (resourcePreview_.draw) world.preview.emplace(previewView());
 #endif
     packet = RenderExtract::extract(world, storage, packet);
+#ifdef VULKCORE_DESKTOP_EDITOR
+    if (editor_.sceneEditMode_ && !terrainEditorActive() && mode_ == Mode::Scene) {
+        const auto* selected = editor_.selection();
+        if (selected && sceneModelResourceForNode(*selected)) {
+            std::unordered_set<std::uint32_t> ids;
+            const auto collect = [&](const auto& self, const ModelNode& node) -> void {
+                ids.insert(node.nodeId);
+                for (const auto& child : node.children) self(self, child);
+            };
+            collect(collect, *selected);
+            for (auto& item : storage.opaque) item.highlighted = ids.contains(item.nodeId);
+            for (auto& item : storage.transparent) item.highlighted = ids.contains(item.nodeId);
+        }
+    }
+#endif
     terrainDrawCandidates_ = packet.terrainCandidates;
     terrainDrawCulled_ = packet.terrainCulled;
     if (!fixedFrameOutput_.empty()) {

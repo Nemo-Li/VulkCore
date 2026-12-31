@@ -16,6 +16,7 @@ constexpr std::uint32_t kShadowCutoutFlag = 1u << 28;
 constexpr std::uint32_t kTerrainGrassAlbedoBinding = 9;
 constexpr std::uint32_t kAlphaMaskBinding = 8;
 constexpr std::uint32_t kAlphaTestFlag = 64u;
+constexpr std::uint32_t kOpaquePreviewFlag = 1u << 26;
 
 struct MaterialPushConstants {
     glm::mat4 nodeTransform{1.0f};

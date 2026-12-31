@@ -1,6 +1,9 @@
 #include "vulkcore/Scene/SceneSerializer.hpp"
 #include "vulkcore/Renderer/Renderer.hpp"
 #include "RendererPrivate.hpp"
+#ifdef VULKCORE_DESKTOP_EDITOR
+#include "ScreenRay.hpp"
+#endif
 #include "vulkcore/Utils/ModelLoader.hpp"
 #include <imgui.h>
 #include <iostream>
@@ -746,23 +749,6 @@ void Renderer::appendGrassToScene(const TerrainScene& terrain, bool terrainDetai
     session_.document_.mesh.additionalNodes.push_back(std::move(grassNode));
 }
 
-#ifdef VULKCORE_DESKTOP_EDITOR
-static std::optional<PhysicsWorld::AimRay> screenAimRay(const glm::mat4& clipFromScene, glm::vec2 mouse) {
-    const auto* viewport = ImGui::GetMainViewport();
-    const glm::dvec2 size(viewport->Size.x, viewport->Size.y);
-    if (size.x <= 0.0 || size.y <= 0.0) return std::nullopt;
-    const glm::dvec2 uv = glm::dvec2(mouse.x - viewport->Pos.x, mouse.y - viewport->Pos.y) / size;
-    if (uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return std::nullopt;
-    const glm::dvec2 ndc = uv * 2.0 - 1.0;
-    const glm::dmat4 sceneFromClip = glm::inverse(glm::dmat4(clipFromScene));
-    const glm::dvec4 near = sceneFromClip * glm::dvec4(ndc, 0.0, 1.0);
-    const glm::dvec4 ahead = sceneFromClip * glm::dvec4(ndc, 0.99, 1.0);
-    const glm::dvec3 origin = glm::dvec3(near) / near.w;
-    const glm::vec3 direction(glm::normalize(glm::dvec3(ahead) / ahead.w - origin));
-    return PhysicsWorld::AimRay{glm::vec3(origin), direction};
-}
-#endif
-
 void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered, bool castQ) {
     if (!terrainScene_ || !playerController_.active()) {
         if (terrainScene_ && !session_.simulation_.gravity.empty()) physicsWorld_->simulate(deltaSeconds);
@@ -833,7 +819,7 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered, 
         deltaSeconds,
         *physicsWorld_,
         keyboardCaptured,
-        !viewportHovered || effectCamera_ || terrainEditorActive(),
+        !viewportHovered || effectCamera_ || editor_.sceneEditMode_,
         gamepad,
         skillEnabled,
         dashTarget,
@@ -868,7 +854,7 @@ void Renderer::updatePlayerController(float deltaSeconds, bool viewportHovered, 
     }
 #endif
     updatePlayerSkillEffects();
-    if (!terrainEditorActive()) updatePlayerCamera();
+    if (!editor_.sceneEditMode_) updatePlayerCamera();
 }
 
 bool Renderer::canIssuePlayerMove() const {
@@ -963,7 +949,10 @@ void Renderer::clearSceneData(bool rebuildResources) {
     editor_.editorShaderApplyRequested_ = false;
     editor_.editorFilePicker_ = {};
     editor_.terrainEditorCamera_.reset();
-    editor_.sceneEditTool_ = DesktopEditor::SceneEditTool::LocatePlayer;
+    editor_.sceneEditTool_ = DesktopEditor::SceneEditTool::SelectTransform;
+    editor_.modelDrag_.reset();
+    editor_.gizmo_.reset();
+    editor_.originalView_.reset();
     editor_.selectedPlacement_.reset();
     editor_.placementClick_ = DesktopEditor::PlacementClick::Select;
     editor_.placementImports_.clear();
@@ -2570,6 +2559,10 @@ SceneSnapshot Renderer::sceneSnapshot(const std::filesystem::path& target) const
         savedCamera = previousSceneCamera_->position;
     }
 #ifdef VULKCORE_DESKTOP_EDITOR
+    if (!saveInitialCamera && editor_.originalView_ && !previousSceneCamera_) {
+        savedCamera = editor_.originalView_->position;
+        savedTarget = editor_.originalView_->target;
+    }
     if (!saveInitialCamera && editor_.terrainEditorCamera_) {
         savedCamera = editor_.terrainEditorCamera_->originalPosition;
         savedTarget = editor_.terrainEditorCamera_->originalTarget;

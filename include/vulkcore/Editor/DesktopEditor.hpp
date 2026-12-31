@@ -71,7 +71,26 @@ private:
     };
     std::vector<PendingPlacementImport> placementImports_;
     std::string placementStatus_;
-    SceneEditTool sceneEditTool_ = SceneEditTool::LocatePlayer;
+    SceneEditTool sceneEditTool_ = SceneEditTool::SelectTransform;
+    struct ModelDrag {
+        NodeRef model;
+        glm::vec3 point, normal;
+        int axis = -1;
+        glm::vec2 screenStep{0};
+    };
+    struct MoveGizmo {
+        NodeRef model;
+        glm::vec2 origin;
+        std::array<glm::vec2, 3> directions;
+        std::array<float, 3> pixelsPerUnit;
+        int hit(glm::vec2 mouse) const;
+    };
+    std::optional<MoveGizmo> gizmo_;
+    void drawMoveGizmo(const glm::mat4& clipFromScene, glm::vec3 center);
+    struct CameraPose { glm::vec3 position, target; };
+    std::optional<CameraPose> originalView_;
+    std::optional<ModelDrag> modelDrag_;
+    bool beginModelDrag();
     struct TerrainEditorCamera {
         glm::vec3 originalPosition;
         glm::vec3 originalTarget;

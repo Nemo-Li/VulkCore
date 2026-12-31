@@ -107,7 +107,10 @@ void main() {
         (1.0 - metallic * 0.35);
     litColor += specularLight * specularFactor * mix(0.12, 0.5, metallic) * specularMapFactor * sunlightVisibility;
     litColor += max(material.waterSurface.rgb, vec3(0.0)) * max(material.waterSurface.a, 0.0);
-    outColor = vec4(applySceneFog(litColor, sceneFogAt(fragWorldPosition)), baseColor.a * opacity);
+    // ImGui composites the preview by alpha. Opaque fragments surviving the cutout cover the background.
+    const uint opaquePreviewFlag = 1u << 26;
+    float alpha = (material.textureFlags & opaquePreviewFlag) != 0u ? 1.0 : baseColor.a * opacity;
+    outColor = vec4(applySceneFog(litColor, sceneFogAt(fragWorldPosition)), alpha);
 #ifdef VULKCORE_SNAPSHOT
     snapshotColor = outColor;
 #endif

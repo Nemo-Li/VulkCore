@@ -1,5 +1,6 @@
 #include "vulkcore/Editor/BrowserModel.hpp"
 #include "vulkcore/Editor/EditorSession.hpp"
+#include "vulkcore/Editor/ModelPicking.hpp"
 
 #if defined(VK_VERSION_1_0) || defined(IMGUI_VERSION)
 #error Session commands must compile without Vulkan and ImGui
@@ -28,6 +29,42 @@ MeshData tree() {
     enemy.children.emplace_back().nodeId = 2;
     mesh.additionalNodes.emplace_back().nodeId = kTerrainSceneNodeId;
     return mesh;
+}
+
+void picking() {
+    SceneDocument scene;
+    auto& mesh = scene.mesh;
+    mesh.vertices.resize(3);
+    mesh.vertices[0].position = {-1, -1, 0};
+    mesh.vertices[1].position = {1, -1, 0};
+    mesh.vertices[2].position = {0, 1, 0};
+    mesh.indices = {0, 1, 2};
+    mesh.parts.push_back({0, 3});
+    for (unsigned id : {1u, 3u}) {
+        scene.models.push_back({id});
+        auto& root = mesh.hierarchy.children.emplace_back();
+        root.nodeId = id;
+        auto& child = root.children.emplace_back();
+        child.nodeId = id + 1;
+        child.meshPartIndices.push_back(0);
+    }
+    const auto pick = [&](float x, float limit, unsigned hidden = 0) {
+        return pickModel(scene, {x, 0, 10}, {0, 0, -1}, limit,
+            [&](auto id) { return id != hidden; }, [](auto id) {
+                glm::mat4 transform(1);
+                transform[3].z = id == 4 ? 6.f : 3.f;
+                transform[2].z = id == 4 ? 0.25f : 2.f;
+                return transform;
+            });
+    };
+    const auto hit = pick(0, 20);
+    check(hit && hit->root == 3 && hit->point.z == 6, "nearest scaled child selects model");
+    check(!pick(0.9f, 20) && !pick(0, 3), "triangle miss and terrain occlusion");
+    const auto behind = pick(0, 20, 4);
+    check(behind && behind->root == 1, "hidden mesh blocked selection");
+    const auto point = dragPoint({0, 4, 0}, {1, -1, 2}, {0, 2, 0}, {0, 1, 0});
+    check(point && *point == glm::vec3(2, 2, 4), "drag plane through grab point");
+    check(!dragPoint({0, 4, 0}, {1, 0, 0}, {}, {0, 1, 0}), "parallel drag ray");
 }
 
 void commands() {
@@ -139,6 +176,7 @@ void browser() {
 
 int main() {
     try {
+        picking();
         commands();
         browser();
     } catch (const std::exception& e) {

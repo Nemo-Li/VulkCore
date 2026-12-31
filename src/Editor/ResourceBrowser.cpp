@@ -43,6 +43,12 @@ void DesktopEditor::queueEditorDrop(std::vector<std::filesystem::path> paths, do
         }
         if (!placementImports_.empty()) return;
     }
+    if (sceneEditMode_ && paths.size() == 1 && isModelAssetPath(paths.front()) &&
+        x >= sceneEditorViewport_.x && x < sceneEditorViewport_.z &&
+        y >= sceneEditorViewport_.y && y < sceneEditorViewport_.w) {
+        queueModelDrop(paths.front());
+        return;
+    }
     if (!paths.empty()) queueSceneOpen(paths.front());
 }
 
@@ -89,7 +95,10 @@ void DesktopEditor::processSceneModelDrop() {
         drop.terrainCenter = backend_.terrainScene_->centerPosition();
         drop.height = [this](glm::vec2 point) { return backend_.terrainScene_->renderedHeightAtWorld(point); };
     }
-    if (session_.placeImportedNode(ref, path, drop)) select(session_, ref);
+    if (session_.placeImportedNode(ref, path, drop)) {
+        if (sceneEditMode_) activateTool(SceneEditTool::SelectTransform);
+        select(session_, ref);
+    }
     backend_.sceneStatusFailed_ = false;
     backend_.sceneStatus_ = "Added " + utf8(path.filename()) + " to the scene.";
 }

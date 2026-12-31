@@ -46,6 +46,7 @@ struct DrawItem {
     float foliageWidth = 1.0f; // Compensate for fewer leaf sprays in a distant crown.
     bool sliced = false; // Non-indexed triangles in the runtime slice buffer.
     float cutHeat = 0.0f;
+    bool highlighted = false;
 };
 
 enum class VertexTarget { Scene, Preview };

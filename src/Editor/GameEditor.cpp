@@ -1,5 +1,7 @@
 #include "vulkcore/Renderer/Renderer.hpp"
 #include "../Renderer/RendererPrivate.hpp"
+#include "../Renderer/ScreenRay.hpp"
+#include "vulkcore/Editor/ModelPicking.hpp"
 #include "vulkcore/Utils/ModelLoader.hpp"
 #include <imgui.h>
 #include <utility>
@@ -117,12 +119,14 @@ void DesktopEditor::drawEditorFilePicker() {
 
 void DesktopEditor::setSceneEditMode(bool enabled) {
     if (enabled && !sceneEditMode_) {
-        sceneEditTool_ = SceneEditTool::LocatePlayer;
+        sceneEditTool_ = SceneEditTool::SelectTransform;
         backend_.toolUiVisible_ = true;
 #ifdef VULKCORE_HAS_EFFECT_EDITOR
         backend_.selectSceneWorkspace_ = true;
 #endif
     }
+    modelDrag_.reset();
+    gizmo_.reset();
     sceneEditMode_ = enabled;
 }
 
@@ -360,12 +364,53 @@ bool DesktopEditor::drawGameEditor() {
     drawEditorFilePicker();
     drawEditorShaderDialog();
     // The root covers the game. Hovering a child or a popup belongs to the editor.
-    const bool hovered = ImGui::IsWindowHovered();
+    const bool hovered = ImGui::IsWindowHovered(modelDrag_ || backend_.cameraOrbitDragging_
+        ? ImGuiHoveredFlags_AllowWhenBlockedByActiveItem : 0);
     ImGui::PopStyleColor(5);
     ImGui::End();
     const bool miniMapHovered = backend_.drawMiniMap({sceneViewport.Min.x, sceneViewport.Min.y},
         {sceneViewport.GetWidth(), sceneViewport.GetHeight()});
-    return (backend_.terrainEditorActive() ? terrainViewportHovered : hovered) && !miniMapHovered;
+    if (backend_.terrainEditorActive()) return terrainViewportHovered && !miniMapHovered;
+    if (sceneEditMode_ && hovered && !miniMapHovered && sceneViewport.Contains(io.MousePos) &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemActive() &&
+        !ImGui::GetDragDropPayload() && !modalOpen && !io.KeyMods && !io.WantTextInput &&
+        session_.pending() == SceneChange::None && !pendingSceneNodeRemoval_ && beginModelDrag()) {
+        // Neither orbit controller should latch onto this press.
+        return false;
+    }
+    return hovered && !miniMapHovered;
+}
+
+bool DesktopEditor::beginModelDrag() {
+    if (!backend_.playerAimClip_) return false;
+    const auto mouse = ImGui::GetIO().MousePos;
+    if (gizmo_ && selectedNode_ == gizmo_->model) {
+        const int axis = gizmo_->hit({mouse.x, mouse.y});
+        if (axis >= 0) {
+            modelDrag_ = ModelDrag{gizmo_->model, {mouse.x, mouse.y, 0}, {}, axis,
+                gizmo_->directions[axis] / gizmo_->pixelsPerUnit[axis]};
+            return true;
+        }
+    }
+    const auto& clip = *backend_.playerAimClip_;
+    const auto ray = screenAimRay(clip, {mouse.x, mouse.y});
+    if (!ray) return false;
+    float limit = std::numeric_limits<float>::max();
+    if (backend_.terrainScene_) {
+        if (const auto ground = backend_.terrainHitAtMouse(clip)) limit = glm::distance(ray->origin, *ground);
+    }
+    const auto hit = pickModel(session_.document(), ray->origin, ray->direction, limit,
+        [&](auto id) { return backend_.isSceneNodeRenderEnabled(id); },
+        [&](auto id) { return backend_.transformForSceneNode(id); });
+    if (!hit) return false;
+    const auto ref = session_.document().reference(hit->root);
+    if (!select(session_, ref)) return false;
+    glm::vec3 normal = backend_.terrainScene_ ? glm::vec3(0, 1, 0) :
+        (backend_.authoredView_.enabled ? backend_.authoredView_.up : kDefaultSceneUp);
+    // A horizontal plane is unstable when viewed edge-on.
+    if (std::abs(glm::dot(normal, ray->direction)) < 0.12f) normal = backend_.cameraForward_;
+    modelDrag_ = ModelDrag{ref, hit->point, normal};
+    return true;
 }
 
 bool DesktopEditor::movePlayerSpawn(const glm::vec2& position) {
@@ -377,25 +422,39 @@ bool DesktopEditor::movePlayerSpawn(const glm::vec2& position) {
 
 glm::vec3 DesktopEditor::updateGameEditorSelection(float deltaSeconds, bool viewportHovered) {
     const auto& io = ImGui::GetIO();
-    if (!sceneEditMode_ || backend_.terrainEditorActive() || editorSelection_ != EditorSelection::Node || !selection() ||
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) ||
+        (modelDrag_ && modelDrag_->model != selectedNode_)) modelDrag_.reset();
+    if (!sceneEditMode_ || backend_.terrainEditorActive() ||
         session_.pending() != SceneChange::None || pendingSceneNodeRemoval_ ||
-        io.KeyMods != 0 || io.WantTextInput || ImGui::IsAnyItemActive() || ImGui::GetDragDropPayload() ||
+        io.KeyMods != 0 || io.WantTextInput || (!modelDrag_ && ImGui::IsAnyItemActive()) || ImGui::GetDragDropPayload() ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+        modelDrag_.reset();
         return glm::vec3(0.0f);
     }
 
-    auto& node = *selection();
-    const auto id = node.nodeId;
+    const auto* selected = selection();
+    const auto id = selected ? selected->nodeId : 0;
     const bool terrain = id >= kTerrainSceneNodeId && id < kPlayerSceneNodeId;
     const bool grass = id == kGrassSceneNodeId || grassLodForLayer(id - kGrassLodNodeBase).has_value();
     if (terrain || grass || id == kTerrainRoadSceneNodeId || id == kTornadoPreviewNodeId ||
-        (&node == &session_.document().mesh.hierarchy && node.name == "Scene")) {
-        return glm::vec3(0.0f);
-    }
+        (selected == &session_.document().mesh.hierarchy && selected->name == "Scene")) selected = nullptr;
 
     const ImRect viewport({sceneEditorViewport_.x, sceneEditorViewport_.y},
         {sceneEditorViewport_.z, sceneEditorViewport_.w});
-    if (viewportHovered && viewport.Contains(io.MousePos) && io.MouseWheel != 0.0f) {
+    const bool overScene = viewportHovered && viewport.Contains(io.MousePos);
+    if (!selected && !overScene) return glm::vec3(0);
+    if (!selected && io.MouseWheel != 0.0f) {
+        const auto offset = backend_.cameraPosition_ - backend_.cameraTarget_;
+        const float distance = glm::length(offset);
+        const float minimum = backend_.playerController_.active() ?
+            std::max(0.00002f, backend_.modelScale_ * 0.1f) : 0.055f;
+        if (distance > 0) {
+            const float zoom = std::clamp(distance * std::exp(-0.12f * io.MouseWheel), minimum, 95.f);
+            backend_.cameraPosition_ = backend_.cameraTarget_ + offset * (zoom / distance);
+        }
+    }
+    if (selected && overScene && io.MouseWheel != 0.0f) {
+        const auto& node = *selected;
         const float scale = std::clamp(node.transformScaleFactor * std::exp(0.12f * io.MouseWheel),
             kMinimumModelScaleFactor,
             node.objectType == SceneObjectType::RealtimeEffect ? kMaximumRealtimeEffectScale : kMaximumModelScaleFactor);
@@ -407,6 +466,38 @@ glm::vec3 DesktopEditor::updateGameEditorSelection(float deltaSeconds, bool view
         }
     }
 
+    const auto move = [&](glm::vec3 movement) {
+        if (!selected) {
+            backend_.cameraPosition_ += movement;
+            backend_.cameraTarget_ += movement;
+        } else if (selected->objectType == SceneObjectType::Player && backend_.playerController_.active()) {
+            const auto dest = backend_.playerController_.position() + movement / backend_.modelScale_;
+            movePlayerSpawn({dest.x, dest.z});
+        } else if (selected->objectType == SceneObjectType::RealtimeEffect ||
+                   selected->objectType == SceneObjectType::ParticleSystem) {
+            session_.editNode(*selectedNode_, [&](ModelNode& target) {
+                target.transformTranslation += movement / backend_.modelScale_;
+                return true;
+            });
+        } else return movement;
+        return glm::vec3(0);
+    };
+    if (selected && modelDrag_ && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+        if (!overScene || !backend_.playerAimClip_) return glm::vec3(0);
+        if (modelDrag_->axis >= 0) {
+            const glm::vec3 mouse(io.MousePos.x, io.MousePos.y, 0);
+            const glm::vec2 delta(mouse - std::exchange(modelDrag_->point, mouse));
+            glm::vec3 displacement(0);
+            displacement[modelDrag_->axis] = glm::dot(delta, modelDrag_->screenStep);
+            return move(displacement * backend_.modelScale_);
+        }
+        const auto ray = screenAimRay(*backend_.playerAimClip_, {io.MousePos.x, io.MousePos.y});
+        if (!ray) return glm::vec3(0);
+        const auto point = dragPoint(ray->origin, ray->direction, modelDrag_->point, modelDrag_->normal);
+        if (!point) return glm::vec3(0);
+        const auto delta = *point - std::exchange(modelDrag_->point, *point);
+        return move(delta * backend_.modelScale_);
+    }
     const auto axis = [](ImGuiKey positive, ImGuiKey negative) {
         return static_cast<float>(ImGui::IsKeyDown(positive)) - static_cast<float>(ImGui::IsKeyDown(negative));
     };
@@ -425,26 +516,85 @@ glm::vec3 DesktopEditor::updateGameEditorSelection(float deltaSeconds, bool view
     const float speed = glm::length(backend_.cameraTarget_ - backend_.cameraPosition_) * 0.85f;
     const glm::vec3 movement = glm::normalize(right * input.x + forward * input.y) * speed * deltaSeconds;
 
-    if (node.objectType == SceneObjectType::Player && backend_.playerController_.active()) {
-        // Keep the physics capsule and the saved spawn in sync with the edited player position.
-        const glm::vec3 destination = backend_.playerController_.position() + movement / backend_.modelScale_;
-        if (movePlayerSpawn({destination.x, destination.z})) {
-            backend_.updatePlayerCamera();
-            backend_.updateCameraBasis();
+    return move(movement);
+}
+
+int DesktopEditor::MoveGizmo::hit(glm::vec2 mouse) const {
+    const auto offset = mouse - origin;
+    int closest = -1;
+    float best = 10.f;
+    for (int i = 0; i < 3; ++i) {
+        const float along = glm::dot(offset, directions[i]);
+        if (along < 10.f || along > 100.f) continue;
+        const float distance = glm::length(offset - directions[i] * along);
+        if (distance < best) {
+            closest = i;
+            best = distance;
         }
-        return glm::vec3(0.0f);
     }
-    if (node.objectType == SceneObjectType::RealtimeEffect || node.objectType == SceneObjectType::ParticleSystem) {
-        session_.editNode(*selectedNode_, [&](ModelNode& target) {
-            target.transformTranslation += movement / backend_.modelScale_;
-            return true;
-        });
-        return glm::vec3(0.0f);
+    return closest;
+}
+
+void DesktopEditor::drawMoveGizmo(const glm::mat4& clipFromScene, glm::vec3 center) {
+    const glm::vec4 clip = clipFromScene * glm::vec4(center, 1);
+    if (clip.w <= 0 || clip.z < 0 || clip.z > clip.w) return;
+    const auto* viewport = ImGui::GetMainViewport();
+    const glm::vec2 halfSize(viewport->Size.x * .5f, viewport->Size.y * .5f);
+    const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+    MoveGizmo g{*selectedNode_, glm::vec2(viewport->Pos.x, viewport->Pos.y) + (ndc + 1.f) * halfSize};
+    float largest = 0;
+    for (int i = 0; i < 3; ++i) {
+        // Differentiate the perspective divide at the pivot, in pixels per scene unit.
+        const auto column = clipFromScene[i];
+        const auto step = halfSize * (glm::vec2(column) - ndc * column.w) / clip.w;
+        largest = std::max(largest, g.pixelsPerUnit[i] = glm::length(step));
+        if (g.pixelsPerUnit[i] > 0) g.directions[i] = step / g.pixelsPerUnit[i];
     }
-    return movement;
+    if (!(largest > 0)) return;
+    // Give an end-on axis a reachable diagonal handle and separate overlapping arrows.
+    for (int i = 0; i < 3; ++i) {
+        const int a = (i + 1) % 3, b = (i + 2) % 3;
+        if (g.pixelsPerUnit[i] < largest * .08f) {
+            g.directions[i] = -glm::normalize(g.directions[a] + g.directions[b]);
+            g.pixelsPerUnit[i] = largest;
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        auto& dir = g.directions[i];
+        for (int j = 0; j < i; ++j) {
+            if (glm::dot(dir, g.directions[j]) > .94f)
+                dir = glm::normalize(dir + .55f * glm::vec2(-dir.y, dir.x));
+        }
+        g.pixelsPerUnit[i] = std::max(g.pixelsPerUnit[i], largest * .25f);
+    }
+    gizmo_ = g;
+    const auto mouse = ImGui::GetIO().MousePos;
+    const int active = modelDrag_ ? modelDrag_->axis : g.hit({mouse.x, mouse.y});
+    constexpr ImU32 colors[] = {IM_COL32(255, 79, 73, 255), IM_COL32(72, 234, 124, 255),
+        IM_COL32(68, 159, 255, 255)};
+    constexpr ImU32 dark = IM_COL32(12, 18, 27, 220);
+    auto* draw = ImGui::GetBackgroundDrawList();
+    const auto at = [](glm::vec2 p) { return ImVec2(p.x, p.y); };
+    for (int i = 0; i < 3; ++i) {
+        const auto d = g.directions[i];
+        const auto side = glm::vec2(-d.y, d.x);
+        const auto color = i == active ? IM_COL32(255, 221, 68, 255) : colors[i];
+        const auto base = g.origin + d * 64.f;
+        const auto label = g.origin + d * 91.f;
+        draw->AddLine(at(g.origin), at(base), dark, 6.f);
+        draw->AddLine(at(g.origin), at(base), color, i == active ? 4.f : 3.f);
+        draw->AddTriangleFilled(at(base + d * 15.f), at(base + side * 7.f), at(base - side * 7.f), color);
+        draw->AddCircleFilled(at(label), 10.f, dark);
+        const char text[] = {static_cast<char>('X' + i), 0};
+        const auto size = ImGui::CalcTextSize(text);
+        draw->AddText(at(label - glm::vec2(size.x, size.y) * .5f), color, text);
+    }
+    draw->AddCircleFilled(at(g.origin), 5.f, dark);
+    draw->AddCircleFilled(at(g.origin), 3.f, IM_COL32_WHITE);
 }
 
 void DesktopEditor::drawGameSelectionOutline(const glm::mat4& clipFromScene) {
+    gizmo_.reset();
     if (!sceneEditMode_ || editorSelection_ != EditorSelection::Node || !selection()) return;
     const auto& node = *selection();
     if (!backend_.isSceneNodeRenderEnabled(node.nodeId)) return;
@@ -528,6 +678,9 @@ void DesktopEditor::drawGameSelectionOutline(const glm::mat4& clipFromScene) {
             drawList->AddLine(screenPoint(clippedStart), screenPoint(clippedEnd), IM_COL32(255, 209, 65, 255), 2.5f);
         }
     }
+    if (backend_.sceneModelResourceForNode(node)) {
+        drawMoveGizmo(clipFromScene, glm::vec3(transform * glm::vec4((minimum + maximum) * 0.5f, 1)));
+    }
     drawList->PopClipRect();
 }
 
@@ -545,7 +698,10 @@ bool DesktopEditor::editorDeletePressed() const {
 
 void DesktopEditor::drawGameOutliner() {
     ImGui::SeparatorText("Scene");
-    if (sceneEditMode_ && !backend_.terrainEditorActive()) ImGui::TextDisabled("WASD Move / Wheel Scale");
+    if (sceneEditMode_ && !backend_.terrainEditorActive()) {
+        ImGui::TextDisabled(selection() ? "Drag axis / Wheel scale" : "WASD move / Wheel zoom");
+        ImGui::TextDisabled("Drag empty space to orbit");
+    }
     const auto select = [&](const char* label, EditorSelection kind) {
         if (ImGui::Selectable(label, editorSelection_ == kind)) {
             clearSelection(kind);

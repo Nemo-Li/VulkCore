@@ -94,7 +94,7 @@ void Renderer::updateTransition(float seconds) {
     transitionCameraFov_ = std::lerp(transitionCameraFov_,
         transitionPlayer_.active ? transitionSettings_.activeFov : authoredView_.fov, amount);
     // A player camera's position is constrained by terrain collision.
-    if (playerController_.active() || terrainEditorActive()) return;
+    if (playerController_.active() || editor_.sceneEditMode_) return;
 
     transitionCameraOffset_ = std::lerp(transitionCameraOffset_,
         transitionPlayer_.active ? transitionSettings_.distanceOffset : 0.0f, amount);
@@ -108,7 +108,31 @@ void Renderer::updateTransition(float seconds) {
 }
 
 void Renderer::updateCameraOrbit(bool viewportHovered) {
-    if (terrainEditorActive() || (!effectCamera_ && (!authoredView_.orbitEnabled || playerController_.active())) ||
+    const bool editing = editor_.sceneEditMode_ && !terrainEditorActive();
+#ifdef VULKCORE_DESKTOP_EDITOR
+    if (editing && !editor_.originalView_ && !editor_.terrainEditorCamera_) {
+        editor_.originalView_ = DesktopEditor::CameraPose{cameraPosition_, cameraTarget_};
+        cameraOrbitDragging_ = false;
+    } else if (!editing && editor_.originalView_) {
+        cameraPosition_ = editor_.originalView_->position;
+        cameraTarget_ = editor_.originalView_->target;
+        cameraBasisInitialized_ = false;
+        editor_.originalView_.reset();
+        cameraOrbitDragging_ = false;
+    }
+    if (editing) {
+        const auto& io = ImGui::GetIO();
+        const auto area = editor_.sceneEditorViewport_;
+        viewportHovered = viewportHovered && io.MousePos.x >= area.x && io.MousePos.x < area.z &&
+            io.MousePos.y >= area.y && io.MousePos.y < area.w && !io.KeyMods && !io.WantTextInput &&
+            !ImGui::GetDragDropPayload() && session_.pending() == SceneChange::None &&
+            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        if (cameraOrbitDragging_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && viewportHovered &&
+            io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < io.MouseDragThreshold * io.MouseDragThreshold)
+            editor_.clearSelection();
+    }
+#endif
+    if (terrainEditorActive() || (!editing && !effectCamera_ && (!authoredView_.orbitEnabled || playerController_.active())) ||
         !fixedFrameOutput_.empty()) {
         cameraOrbitDragging_ = false;
         return;
@@ -132,6 +156,7 @@ void Renderer::updateCameraOrbit(bool viewportHovered) {
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         cameraOrbitDragging_ = false;
     }
+    if (editing && !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) return;
     const ImVec2 delta = ImGui::GetIO().MouseDelta;
     if (!cameraOrbitDragging_ || (delta.x == 0.0f && delta.y == 0.0f)) {
         return;
@@ -139,10 +164,11 @@ void Renderer::updateCameraOrbit(bool viewportHovered) {
 
     const glm::vec3 offset = cameraPosition_ - cameraTarget_;
     const float radius = glm::length(offset);
-    if (radius < (effectCamera_ ? 0.0001f * modelScale_ : 0.05f)) return;
+    if (radius < (effectCamera_ || editing ? 0.0001f * modelScale_ : 0.05f)) return;
 
     const glm::vec3 up = effectCamera_ ? effectCamera_->up :
-        (authoredView_.enabled ? authoredView_.up : kDefaultSceneUp);
+        (authoredView_.enabled ? authoredView_.up :
+            (playerController_.active() ? glm::vec3(0, 1, 0) : kDefaultSceneUp));
     const float height = glm::dot(offset, up);
     glm::vec3 horizontal = offset - up * height;
     if (glm::length(horizontal) < 0.0001f) {
@@ -152,7 +178,7 @@ void Renderer::updateCameraOrbit(bool viewportHovered) {
     }
 
     constexpr float kRadiansPerPixel = 0.005f;
-    const glm::vec2 pitchLimits = glm::radians(effectCamera_ ? glm::vec2(-89.0f, 89.0f) : authoredView_.orbitPitchLimits);
+    const glm::vec2 pitchLimits = glm::radians(effectCamera_ || editing ? glm::vec2(-89.0f, 89.0f) : authoredView_.orbitPitchLimits);
     const float pitch = std::clamp(
         std::asin(std::clamp(height / radius, -1.0f, 1.0f)) + delta.y * kRadiansPerPixel,
         pitchLimits.x,
@@ -162,7 +188,7 @@ void Renderer::updateCameraOrbit(bool viewportHovered) {
     const glm::vec3 direction(yaw * glm::vec4(glm::normalize(horizontal), 0.0f));
     cameraPosition_ = cameraTarget_ + radius * (direction * std::cos(pitch) + up * std::sin(pitch));
     cameraBasisInitialized_ = false;
-    if (effectCamera_ && !playerController_.active() && !transitionSettings_.enabled) session_.changed();
+    if (!editing && effectCamera_ && !playerController_.active() && !transitionSettings_.enabled) session_.changed();
 }
 
 // Sample once on the scene preparation thread. Hill shading and shorelines

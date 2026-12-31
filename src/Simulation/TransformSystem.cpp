@@ -530,7 +530,8 @@ void updateModelGravity(
     }
 
     const glm::vec3 center(transform * glm::vec4((node.boundsMinimum + node.boundsMaximum) * 0.5f, 1.0f));
-    if (patrolControlled || !lastTransform || *lastTransform != transform) {
+    const bool kinematic = patrolControlled || input.editing;
+    if (kinematic || !lastTransform || *lastTransform != transform) {
         const glm::vec3 halfSize = (node.boundsMaximum - node.boundsMinimum) * 0.5f;
         const glm::vec3 halfExtents = glm::max(glm::vec3(0.02f),
             glm::abs(glm::vec3(transform[0])) * halfSize.x +
@@ -539,13 +540,13 @@ void updateModelGravity(
         glm::vec3 bodyCenter = center;
         // An editor move or resize can place the box under a rising terrain surface.
         if (const auto ground = input.groundHeight({center.x, center.z});
-            ground && center.y - halfExtents.y < *ground - 0.03f) {
+            !input.editing && ground && center.y - halfExtents.y < *ground - 0.03f) {
             bodyCenter.y = *ground + halfExtents.y + 0.02f;
         }
-        input.physics->placeGravityBox(node.nodeId, bodyCenter, halfExtents, patrolControlled);
+        input.physics->placeGravityBox(node.nodeId, bodyCenter, halfExtents, kinematic);
     }
-    if (patrolControlled) {
-        // Restore the editable pose and a dynamic collider when play is paused.
+    if (kinematic) {
+        // Recreate the dynamic pose on the first frame back in play.
         lastTransform.reset();
         return;
     }

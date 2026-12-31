@@ -75,7 +75,7 @@ constexpr VkExtent2D kPreviewExtent{768, 480};
 void VulkanRenderer::recordResourcePreview(VkCommandBuffer commandBuffer, const PreviewPacket& packet) {
     auto& preview = *hooks.preview;
     const auto& target = preview.targets[frames.currentFrame_];
-    const std::array<VkClearValue, 2> clear{{{{{0.028f, 0.036f, 0.051f, 1.0f}}}, {{{1.0f, 0}}}}};
+    const std::array<VkClearValue, 2> clear{{{{{0.0f, 0.0f, 0.0f, 0.0f}}}, {{{1.0f, 0}}}}};
     VkRenderPassBeginInfo pass{};
     pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     pass.renderPass = targets.sceneRenderPass_;
@@ -95,8 +95,8 @@ void VulkanRenderer::recordResourcePreview(VkCommandBuffer commandBuffer, const 
         const auto& part = *draw;
         const auto& material = packet.materials[part.materialIndex];
         const auto& textures = preview.textures[part.materialIndex];
-        const auto pipeline = graphicsPipelineForMaterial(material, false,
-            material.doubleSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
+        // An isolated asset can be inspected from either side, including open shells.
+        const auto pipeline = graphicsPipelineForMaterial(material, false, VK_CULL_MODE_NONE);
         if (!pipeline) continue;
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         const auto set = preview.descriptorSets[frames.currentFrame_ * packet.materials.size() + part.materialIndex];
@@ -110,6 +110,7 @@ void VulkanRenderer::recordResourcePreview(VkCommandBuffer commandBuffer, const 
         params.opacity = material.opacity;
         params.waterSurface = glm::vec4(material.emissionColor, material.emissionStrength);
         params.textureFlags = (textures[0] ? 1u : 0u) | (textures[1] ? 2u : 0u) | (textures[2] ? 4u : 0u);
+        if (!isTransparentMaterial(material)) params.textureFlags |= kOpaquePreviewFlag;
         if (material.alphaCutoff >= 0.0f) {
             params.textureFlags |= kAlphaTestFlag;
             params.waterFlow.x = material.alphaCutoff;

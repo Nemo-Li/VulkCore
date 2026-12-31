@@ -1,230 +1,228 @@
 # VulkCore scene
 scene_placements "game.placements.yml"
 skybox 1 ""
-grass_settings 0.51 ""
-terrain_meadow_shading 1
+grass_settings 0.50999999 ""
+grass_growth 8 27 3.20000005
+grass_blade_width 0.0359999985 0.0590000004
 terrain_details 1
-grass_growth 8 27 3.2
-grass_blade_width 0.036 0.059
+terrain_meadow_shading 1
 terrain_road_layout "../assets/road_layouts/game.yml"
 terrain_resource "../assets/terrain"
 player_present 1
 player_click_to_move 1
 player_move_speed_multiplier 1
-player_camera_follow_distance 8.52000046
-player_camera_height 3.4000001
-player_spawn_position -180.0 129.4 420.0
+player_camera_follow_distance 3.79999995
+player_camera_height 2.1099999
+player_spawn_position -162.819778 128.176651 382.773773
 player_model_resource "../assets/models/yasuo/high_noon_yasuo.glb"
-model_resource_path "../assets/models/local/howls_moving_castle/howls_moving_castle.glb" 1
 water_resource "../assets/terrain/terrain_water"
+mushroom_model_resource "../assets/models/local/teemo/teemo_mushroom.glb"
 forest_patch 104837 20 9 2750 10 145
-forest_species "../assets/anime_meadow/meadow.yml" "clearing_0" 0.81 1.17 5
-forest_species "../assets/anime_meadow/meadow.yml" "clearing_1" 1.05 1.35 2
-forest_species "../assets/anime_meadow/meadow.yml" "clearing_7" 0.51 0.89 4
-hdr_composition 5 0.92 0.01 0.34 0.55 1.05 1 0 0 0 1
-distance_fog 26 520 0.90 0.64 0.84 0.96 0.35 0.68 0.92
-environment_fog 22 2250 0.84 0.18 0.43 0.65 104 240 0.47 0.76 0.88 0.29
-floating_mist 0.16
+forest_species "../assets/anime_meadow/meadow.yml" "clearing_0" 0.810000002 1.16999996 5
+forest_species "../assets/anime_meadow/meadow.yml" "clearing_1" 1.04999995 1.35000002 2
+forest_species "../assets/anime_meadow/meadow.yml" "clearing_7" 0.50999999 0.889999986 4
+model_resource_path "../assets/models/local/howls_moving_castle/howls_moving_castle.glb" 1
+node_capsule 1 14 2.5
+node_patrol 1 1 -140 20 0.800000012 0 0 "Walk" "Idle"
+model_resource_path "../assets/models/local/teemo/teemo.glb" 66000001
+node_capsule 66000001 1.41999996 0.430000007
+node_spore_patrol 66000001 1 0 0 1.54999995 1.29999995 0 "Run_Base" "Idle1_Base"
+model_resource_path "../assets/models/local/teemo/teemo.glb" 67000001
+node_capsule 67000001 1.41999996 0.430000007
+node_spore_patrol 67000001 1 0 0 1.54999995 1.29999995 0 "Run_Base" "Idle1_Base"
+model_resource_path "../assets/models/local/teemo/teemo.glb" 68000001
+node_capsule 68000001 1.41999996 0.430000007
+node_spore_patrol 68000001 1 0 0 1.54999995 1.29999995 0 "Run_Base" "Idle1_Base"
+model_resource_path "../assets/models/local/teemo/teemo.glb" 69000001
+node_capsule 69000001 1.41999996 0.430000007
+node_spore_patrol 69000001 1 0 0 1.54999995 1.29999995 0 "Run_Base" "Idle1_Base"
+model_resource_path "../assets/models/local/teemo/teemo.glb" 70000001
+node_capsule 70000001 1.41999996 0.430000007
+node_spore_patrol 70000001 1 0 0 1.54999995 1.29999995 0 "Run_Base" "Idle1_Base"
+model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 1000001
+node_capsule 1000001 2.4000001 0.680000007
+node_patrol 1000001 1 0 0 1.59500003 1.38600004 0 "Walk" "Talk_Loop_Stand"
+model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 2000001
+node_capsule 2000001 2.4000001 0.680000007
+node_patrol 2000001 1 0 0 1.72300005 2.16400003 0 "Walk" "Wait_Squat_Loop"
+model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 3000001
+node_capsule 3000001 2.4000001 0.680000007
+node_patrol 3000001 1 0 0 1.63399994 1.75399995 0 "Walk" "Dance_Loop"
+model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 4000001
+node_capsule 4000001 2.4000001 0.680000007
+node_patrol 4000001 1 0 0 1.89400005 2.1730001 0 "Walk" "Talk_Loop_Stand"
+model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 5000001
+node_capsule 5000001 2.4000001 0.680000007
+node_patrol 5000001 1 0 0 1.63100004 1.40600002 0 "Walk" "Wait_Squat_Loop"
+model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 6000001
+node_capsule 6000001 2.4000001 0.680000007
+node_patrol 6000001 1 0 0 1.85599995 1.13699996 0 "Walk" "Dance_Loop"
+model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 7000001
+node_capsule 7000001 2.4000001 0.680000007
+node_patrol 7000001 1 0 0 1.73000002 1.92400002 0 "Walk" "Talk_Loop_Stand"
+model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 8000001
+node_capsule 8000001 2.4000001 0.680000007
+node_patrol 8000001 1 0 0 1.82700002 1.01999998 0 "Walk" "Wait_Squat_Loop"
+model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 9000001
+node_capsule 9000001 2.4000001 0.680000007
+node_patrol 9000001 1 0 0 1.53699994 0.93900001 0 "Walk" "Dance_Loop"
+model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 10000001
+node_capsule 10000001 2.4000001 0.680000007
+node_patrol 10000001 1 0 0 1.57599998 2.375 0 "Walk" "Talk_Loop_Stand"
+model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 11000001
+node_capsule 11000001 2.4000001 0.680000007
+node_patrol 11000001 1 0 0 1.61699998 1.04100001 0 "Walk" "Wait_Squat_Loop"
+model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 12000001
+node_capsule 12000001 2.4000001 0.680000007
+node_patrol 12000001 1 0 0 1.54299998 1.86399996 0 "Walk" "Dance_Loop"
+model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 13000001
+node_capsule 13000001 2.4000001 0.680000007
+node_patrol 13000001 1 0 0 1.82200003 1.34099996 0 "Walk" "Talk_Loop_Stand"
+model_resource_path "../assets/models/equipment/Longsword.glb" 14000001
+model_resource_path "../assets/models/equipment/Warclub.glb" 15000001
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 16000001
+model_resource_path "../assets/models/equipment/RoundShield.glb" 17000001
+model_resource_path "../assets/models/equipment/Longsword.glb" 18000001
+model_resource_path "../assets/models/equipment/Warclub.glb" 19000001
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 20000001
+model_resource_path "../assets/models/equipment/RoundShield.glb" 21000001
+model_resource_path "../assets/models/equipment/Longsword.glb" 22000001
+model_resource_path "../assets/models/equipment/Warclub.glb" 23000001
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 24000001
+model_resource_path "../assets/models/equipment/RoundShield.glb" 25000001
+model_resource_path "../assets/models/equipment/Longsword.glb" 26000001
+model_resource_path "../assets/models/equipment/Warclub.glb" 27000001
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 28000001
+model_resource_path "../assets/models/equipment/RoundShield.glb" 29000001
+model_resource_path "../assets/models/equipment/Longsword.glb" 30000001
+model_resource_path "../assets/models/equipment/Warclub.glb" 31000001
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 32000001
+model_resource_path "../assets/models/equipment/RoundShield.glb" 33000001
+model_resource_path "../assets/models/equipment/Longsword.glb" 34000001
+model_resource_path "../assets/models/equipment/Warclub.glb" 35000001
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 36000001
+model_resource_path "../assets/models/equipment/RoundShield.glb" 37000001
+model_resource_path "../assets/models/equipment/Longsword.glb" 38000001
+model_resource_path "../assets/models/equipment/Warclub.glb" 39000001
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 40000001
+model_resource_path "../assets/models/equipment/RoundShield.glb" 41000001
+model_resource_path "../assets/models/equipment/Longsword.glb" 42000001
+model_resource_path "../assets/models/equipment/Warclub.glb" 43000001
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 44000001
+model_resource_path "../assets/models/equipment/RoundShield.glb" 45000001
+model_resource_path "../assets/models/equipment/Longsword.glb" 46000001
+model_resource_path "../assets/models/equipment/Warclub.glb" 47000001
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 48000001
+model_resource_path "../assets/models/equipment/RoundShield.glb" 49000001
+model_resource_path "../assets/models/equipment/Longsword.glb" 50000001
+model_resource_path "../assets/models/equipment/Warclub.glb" 51000001
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 52000001
+model_resource_path "../assets/models/equipment/RoundShield.glb" 53000001
+model_resource_path "../assets/models/equipment/Longsword.glb" 54000001
+model_resource_path "../assets/models/equipment/Warclub.glb" 55000001
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 56000001
+model_resource_path "../assets/models/equipment/RoundShield.glb" 57000001
+model_resource_path "../assets/models/equipment/Longsword.glb" 58000001
+model_resource_path "../assets/models/equipment/Warclub.glb" 59000001
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 60000001
+model_resource_path "../assets/models/equipment/RoundShield.glb" 61000001
+model_resource_path "../assets/models/equipment/Longsword.glb" 62000001
+model_resource_path "../assets/models/equipment/Warclub.glb" 63000001
+model_resource_path "../assets/models/equipment/FlangedMace.glb" 64000001
+model_resource_path "../assets/models/equipment/RoundShield.glb" 65000001
+model_resource_path "../build/windows/Release/resource/FldObj_SkullRock_A.sbfres" 72000001
+node_attachment 1000001 "Weapon_R" 14000001 1 0 0 0 52 0 0 1
+node_attachment 1000001 "Weapon_R" 15000001 0 0 0 0 52 0 0 1
+node_attachment 1000001 "Weapon_R" 16000001 0 0 0 0 52 0 0 1
+node_attachment 1000001 "Weapon_L" 17000001 1 0 0 0 0 0 0 1
+node_attachment 2000001 "Weapon_R" 18000001 0 0 0 0 52 0 0 1
+node_attachment 2000001 "Weapon_R" 19000001 1 0 0 0 52 0 0 1
+node_attachment 2000001 "Weapon_R" 20000001 0 0 0 0 52 0 0 1
+node_attachment 2000001 "Weapon_L" 21000001 0 0 0 0 0 0 0 1
+node_attachment 3000001 "Weapon_R" 22000001 0 0 0 0 52 0 0 1
+node_attachment 3000001 "Weapon_R" 23000001 0 0 0 0 52 0 0 1
+node_attachment 3000001 "Weapon_R" 24000001 1 0 0 0 52 0 0 1
+node_attachment 3000001 "Weapon_L" 25000001 1 0 0 0 0 0 0 1
+node_attachment 4000001 "Weapon_R" 26000001 1 0 0 0 52 0 0 1
+node_attachment 4000001 "Weapon_R" 27000001 0 0 0 0 52 0 0 1
+node_attachment 4000001 "Weapon_R" 28000001 0 0 0 0 52 0 0 1
+node_attachment 4000001 "Weapon_L" 29000001 0 0 0 0 0 0 0 1
+node_attachment 5000001 "Weapon_R" 30000001 0 0 0 0 52 0 0 1
+node_attachment 5000001 "Weapon_R" 31000001 1 0 0 0 52 0 0 1
+node_attachment 5000001 "Weapon_R" 32000001 0 0 0 0 52 0 0 1
+node_attachment 5000001 "Weapon_L" 33000001 1 0 0 0 0 0 0 1
+node_attachment 6000001 "Weapon_R" 34000001 0 0 0 0 52 0 0 1
+node_attachment 6000001 "Weapon_R" 35000001 0 0 0 0 52 0 0 1
+node_attachment 6000001 "Weapon_R" 36000001 1 0 0 0 52 0 0 1
+node_attachment 6000001 "Weapon_L" 37000001 0 0 0 0 0 0 0 1
+node_attachment 7000001 "Weapon_R" 38000001 1 0 0 0 52 0 0 1
+node_attachment 7000001 "Weapon_R" 39000001 0 0 0 0 52 0 0 1
+node_attachment 7000001 "Weapon_R" 40000001 0 0 0 0 52 0 0 1
+node_attachment 7000001 "Weapon_L" 41000001 1 0 0 0 0 0 0 1
+node_attachment 8000001 "Weapon_R" 42000001 0 0 0 0 52 0 0 1
+node_attachment 8000001 "Weapon_R" 43000001 1 0 0 0 52 0 0 1
+node_attachment 8000001 "Weapon_R" 44000001 0 0 0 0 52 0 0 1
+node_attachment 8000001 "Weapon_L" 45000001 0 0 0 0 0 0 0 1
+node_attachment 9000001 "Weapon_R" 46000001 0 0 0 0 52 0 0 1
+node_attachment 9000001 "Weapon_R" 47000001 0 0 0 0 52 0 0 1
+node_attachment 9000001 "Weapon_R" 48000001 1 0 0 0 52 0 0 1
+node_attachment 9000001 "Weapon_L" 49000001 1 0 0 0 0 0 0 1
+node_attachment 10000001 "Weapon_R" 50000001 1 0 0 0 52 0 0 1
+node_attachment 10000001 "Weapon_R" 51000001 0 0 0 0 52 0 0 1
+node_attachment 10000001 "Weapon_R" 52000001 0 0 0 0 52 0 0 1
+node_attachment 10000001 "Weapon_L" 53000001 0 0 0 0 0 0 0 1
+node_attachment 11000001 "Weapon_R" 54000001 0 0 0 0 52 0 0 1
+node_attachment 11000001 "Weapon_R" 55000001 1 0 0 0 52 0 0 1
+node_attachment 11000001 "Weapon_R" 56000001 0 0 0 0 52 0 0 1
+node_attachment 11000001 "Weapon_L" 57000001 1 0 0 0 0 0 0 1
+node_attachment 12000001 "Weapon_R" 58000001 0 0 0 0 52 0 0 1
+node_attachment 12000001 "Weapon_R" 59000001 0 0 0 0 52 0 0 1
+node_attachment 12000001 "Weapon_R" 60000001 1 0 0 0 52 0 0 1
+node_attachment 12000001 "Weapon_L" 61000001 0 0 0 0 0 0 0 1
+node_attachment 13000001 "Weapon_R" 62000001 1 0 0 0 52 0 0 1
+node_attachment 13000001 "Weapon_R" 63000001 0 0 0 0 52 0 0 1
+node_attachment 13000001 "Weapon_R" 64000001 0 0 0 0 52 0 0 1
+node_attachment 13000001 "Weapon_L" 65000001 1 0 0 0 0 0 0 1
+node_skeletal 1 0 "Walk" 1 1 1 1
+hdr_composition 5 0.920000017 0.00999999978 0.340000004 0.550000012 1.04999995 1 0 0 0 1
+distance_fog 26 520 0.899999976 0.639999986 0.839999974 0.959999979 0.349999994 0.680000007 0.920000017
+environment_fog 22 2250 0.839999974 0.180000007 0.430000007 0.649999976 104 240 0.469999999 0.75999999 0.879999995 0.289999992
+floating_mist 0.159999996
 sun_present 0
-camera_position -0.128706053 -0.0631894767 0.181814298
-ambient_color 0.56 0.78 0.96
-ambient_intensity 0.92
-sun_light_direction -0.60 0.70 0.38
-sun_light_color 1 0.94 0.76
-sun_light_intensity 2.08
+camera_position -0.0577275343 -0.0633905083 0.097972773
+ambient_color 0.560000002 0.779999971 0.959999979
+ambient_intensity 0.920000017
+sun_light_direction -0.601687133 0.701968312 0.381068528
+sun_light_color 1 0.939999998 0.75999999
+sun_light_intensity 2.07999992
 shader_demo 0 1 0.25 0.5 0
 node_removed 4026531840
-realtime_effect 3489660928 "../assets/effects/player/sword-wave.vfx3d" 0 0 skill Q 2.05 1.12 0 travel 29 0.22
-realtime_effect 3489660929 "../assets/effects/player/air_strike.vfx3d" 0 0 skill R 1.02 1.05 1
-node_transform 3489660928 0 0 0 0 0 0 1
-node_transform 1 -0.04224 0.03024 0.0816 0 0 0 1.3
-node_skeletal 1 0 "Walk" 1 1 1 1
-node_capsule 1 14 2.5
-node_patrol 1 1 -140 20 0.8 0 0 "Walk" "Idle"
-
+realtime_effect 3489660928 "../assets/effects/player/sword-wave.vfx3d" 0 0 skill Q 2.04999995 1.12 0 travel 29 0.219999999
+realtime_effect 3489660929 "../assets/effects/player/air_strike.vfx3d" 0 0 skill R 1.01999998 1.04999995 1
+node_transform 1 -0.0422400013 0.0302399993 0.0816000029 0 0 0 1.29999995
+node_transform 66000001 -0.0446400009 0.0310559999 0.0983999968 0 0 0 1
+node_transform 67000001 -0.0439199992 0.0310559999 0.0983999968 0 0 0 1
+node_transform 68000001 -0.0432000011 0.0310559999 0.0983999968 0 0 0 1
+node_transform 69000001 -0.0424799994 0.0310559999 0.0983999968 0 0 0 1
+node_transform 70000001 -0.0417600013 0.0310559999 0.0983999968 0 0 0 1
+node_transform 1000001 -0.044883687 0.0309911482 0.0957363024 0 63.0029984 0 0.99000001
+node_transform 2000001 -0.0428617001 0.0310071129 0.0963481218 0 73.4810028 0 0.987999976
+node_transform 3000001 -0.0433603153 0.0309814364 0.0956866071 0 172.690994 0 0.927999973
+node_transform 4000001 -0.0440699831 0.0309394803 0.0947550088 0 -99.6320038 0 0.925000012
+node_transform 5000001 -0.0380982831 0.0311426762 0.101674959 0 -16.6509991 0 1.02600002
+node_transform 6000001 -0.0375990421 0.0310615785 0.100619607 0 -70.7180023 0 1.03900003
+node_transform 7000001 -0.0378812738 0.031018015 0.0998988971 0 84.8379974 0 0.91900003
+node_transform 8000001 -0.0409124568 0.0315734558 0.106191657 0 -92.6190033 0 0.927999973
+node_transform 9000001 -0.0412984788 0.0316475108 0.106903113 0 -70.5410004 0 1.03299999
+node_transform 10000001 -0.0405494235 0.0315163247 0.105621189 0 154.660004 0 0.994000018
+node_transform 11000001 -0.0468662865 0.0313405618 0.102716617 0 -90.6480026 0 0.968999982
+node_transform 12000001 -0.0485257544 0.0313173719 0.102003634 0 -16.257 0 1.02199996
+node_transform 13000001 -0.0481695272 0.0314601883 0.103881776 0 107.810997 0 1.00100005
+node_transform 72000001 -0.054997772 0.0313440189 0.100915045 0 63 0 0.618783414
 # Roaming spore planters. Runtime positions are relative to the player spawn.
-mushroom_model_resource "../assets/models/local/teemo/teemo_mushroom.glb"
-model_resource_path "../assets/models/local/teemo/teemo.glb" 66000001
-node_transform 66000001 -0.0446400 0.031056 0.0984 0 0 0 1
-node_capsule 66000001 1.42 0.43
-node_spore_patrol 66000001 1 0 0 1.55 1.3 0 "Run_Base" "Idle1_Base"
-model_resource_path "../assets/models/local/teemo/teemo.glb" 67000001
-node_transform 67000001 -0.0439200 0.031056 0.0984 0 0 0 1
-node_capsule 67000001 1.42 0.43
-node_spore_patrol 67000001 1 0 0 1.55 1.3 0 "Run_Base" "Idle1_Base"
-model_resource_path "../assets/models/local/teemo/teemo.glb" 68000001
-node_transform 68000001 -0.0432000 0.031056 0.0984 0 0 0 1
-node_capsule 68000001 1.42 0.43
-node_spore_patrol 68000001 1 0 0 1.55 1.3 0 "Run_Base" "Idle1_Base"
-model_resource_path "../assets/models/local/teemo/teemo.glb" 69000001
-node_transform 69000001 -0.0424800 0.031056 0.0984 0 0 0 1
-node_capsule 69000001 1.42 0.43
-node_spore_patrol 69000001 1 0 0 1.55 1.3 0 "Run_Base" "Idle1_Base"
-model_resource_path "../assets/models/local/teemo/teemo.glb" 70000001
-node_transform 70000001 -0.0417600 0.031056 0.0984 0 0 0 1
-node_capsule 70000001 1.42 0.43
-node_spore_patrol 70000001 1 0 0 1.55 1.3 0 "Run_Base" "Idle1_Base"
-
 # Bokoblin camps around player spawn (seed 261228)
 # Camp 1 | 4 enemies | ~20 m from spawn
-model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 1000001
-node_transform 1000001 -0.044883687 0.030991148 0.095736302 0 63.003 0 0.990
-node_capsule 1000001 2.4 0.68
-node_patrol 1000001 1 0 0 1.595 1.386 0 "Walk" "Talk_Loop_Stand"
-model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 2000001
-node_transform 2000001 -0.042861700 0.031007113 0.096348122 0 73.481 0 0.988
-node_capsule 2000001 2.4 0.68
-node_patrol 2000001 1 0 0 1.723 2.164 0 "Walk" "Wait_Squat_Loop"
-model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 3000001
-node_transform 3000001 -0.043360315 0.030981436 0.095686607 0 172.691 0 0.928
-node_capsule 3000001 2.4 0.68
-node_patrol 3000001 1 0 0 1.634 1.754 0 "Walk" "Dance_Loop"
-model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 4000001
-node_transform 4000001 -0.044069983 0.030939480 0.094755009 0 -99.632 0 0.925
-node_capsule 4000001 2.4 0.68
-node_patrol 4000001 1 0 0 1.894 2.173 0 "Walk" "Talk_Loop_Stand"
 # Camp 2 | 3 enemies | ~20 m from spawn
-model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 5000001
-node_transform 5000001 -0.038098283 0.031142676 0.101674959 0 -16.651 0 1.026
-node_capsule 5000001 2.4 0.68
-node_patrol 5000001 1 0 0 1.631 1.406 0 "Walk" "Wait_Squat_Loop"
-model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 6000001
-node_transform 6000001 -0.037599042 0.031061579 0.100619607 0 -70.718 0 1.039
-node_capsule 6000001 2.4 0.68
-node_patrol 6000001 1 0 0 1.856 1.137 0 "Walk" "Dance_Loop"
-model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 7000001
-node_transform 7000001 -0.037881274 0.031018015 0.099898897 0 84.838 0 0.919
-node_capsule 7000001 2.4 0.68
-node_patrol 7000001 1 0 0 1.730 1.924 0 "Walk" "Talk_Loop_Stand"
 # Camp 3 | 3 enemies | ~24 m from spawn
-model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 8000001
-node_transform 8000001 -0.040912457 0.031573456 0.106191657 0 -92.619 0 0.928
-node_capsule 8000001 2.4 0.68
-node_patrol 8000001 1 0 0 1.827 1.020 0 "Walk" "Wait_Squat_Loop"
-model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 9000001
-node_transform 9000001 -0.041298479 0.031647511 0.106903113 0 -70.541 0 1.033
-node_capsule 9000001 2.4 0.68
-node_patrol 9000001 1 0 0 1.537 0.939 0 "Walk" "Dance_Loop"
-model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 10000001
-node_transform 10000001 -0.040549424 0.031516325 0.105621189 0 154.660 0 0.994
-node_capsule 10000001 2.4 0.68
-node_patrol 10000001 1 0 0 1.576 2.375 0 "Walk" "Talk_Loop_Stand"
 # Camp 4 | 3 enemies | ~23 m from spawn
-model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 11000001
-node_transform 11000001 -0.046866287 0.031340562 0.102716617 0 -90.648 0 0.969
-node_capsule 11000001 2.4 0.68
-node_patrol 11000001 1 0 0 1.617 1.041 0 "Walk" "Wait_Squat_Loop"
-model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 12000001
-node_transform 12000001 -0.048525754 0.031317372 0.102003634 0 -16.257 0 1.022
-node_capsule 12000001 2.4 0.68
-node_patrol 12000001 1 0 0 1.543 1.864 0 "Walk" "Dance_Loop"
-model_resource_path "../assets/models/local/local_sbfres/enemies/bokoblin/Enemy_Bokoblin.sbfres" 13000001
-node_transform 13000001 -0.048169527 0.031460188 0.103881776 0 107.811 0 1.001
-node_capsule 13000001 2.4 0.68
-node_patrol 13000001 1 0 0 1.822 1.341 0 "Walk" "Talk_Loop_Stand"
-
 # Equipment candidates | owner, bone, model, equipped, local XYZ, rotation XYZ, scale
-model_resource_path "../assets/models/equipment/Longsword.glb" 14000001
-node_attachment 1000001 "Weapon_R" 14000001 1 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/Warclub.glb" 15000001
-node_attachment 1000001 "Weapon_R" 15000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/FlangedMace.glb" 16000001
-node_attachment 1000001 "Weapon_R" 16000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/RoundShield.glb" 17000001
-node_attachment 1000001 "Weapon_L" 17000001 1 0 0 0 0 0 0 1
-model_resource_path "../assets/models/equipment/Longsword.glb" 18000001
-node_attachment 2000001 "Weapon_R" 18000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/Warclub.glb" 19000001
-node_attachment 2000001 "Weapon_R" 19000001 1 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/FlangedMace.glb" 20000001
-node_attachment 2000001 "Weapon_R" 20000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/RoundShield.glb" 21000001
-node_attachment 2000001 "Weapon_L" 21000001 0 0 0 0 0 0 0 1
-model_resource_path "../assets/models/equipment/Longsword.glb" 22000001
-node_attachment 3000001 "Weapon_R" 22000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/Warclub.glb" 23000001
-node_attachment 3000001 "Weapon_R" 23000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/FlangedMace.glb" 24000001
-node_attachment 3000001 "Weapon_R" 24000001 1 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/RoundShield.glb" 25000001
-node_attachment 3000001 "Weapon_L" 25000001 1 0 0 0 0 0 0 1
-model_resource_path "../assets/models/equipment/Longsword.glb" 26000001
-node_attachment 4000001 "Weapon_R" 26000001 1 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/Warclub.glb" 27000001
-node_attachment 4000001 "Weapon_R" 27000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/FlangedMace.glb" 28000001
-node_attachment 4000001 "Weapon_R" 28000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/RoundShield.glb" 29000001
-node_attachment 4000001 "Weapon_L" 29000001 0 0 0 0 0 0 0 1
-model_resource_path "../assets/models/equipment/Longsword.glb" 30000001
-node_attachment 5000001 "Weapon_R" 30000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/Warclub.glb" 31000001
-node_attachment 5000001 "Weapon_R" 31000001 1 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/FlangedMace.glb" 32000001
-node_attachment 5000001 "Weapon_R" 32000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/RoundShield.glb" 33000001
-node_attachment 5000001 "Weapon_L" 33000001 1 0 0 0 0 0 0 1
-model_resource_path "../assets/models/equipment/Longsword.glb" 34000001
-node_attachment 6000001 "Weapon_R" 34000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/Warclub.glb" 35000001
-node_attachment 6000001 "Weapon_R" 35000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/FlangedMace.glb" 36000001
-node_attachment 6000001 "Weapon_R" 36000001 1 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/RoundShield.glb" 37000001
-node_attachment 6000001 "Weapon_L" 37000001 0 0 0 0 0 0 0 1
-model_resource_path "../assets/models/equipment/Longsword.glb" 38000001
-node_attachment 7000001 "Weapon_R" 38000001 1 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/Warclub.glb" 39000001
-node_attachment 7000001 "Weapon_R" 39000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/FlangedMace.glb" 40000001
-node_attachment 7000001 "Weapon_R" 40000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/RoundShield.glb" 41000001
-node_attachment 7000001 "Weapon_L" 41000001 1 0 0 0 0 0 0 1
-model_resource_path "../assets/models/equipment/Longsword.glb" 42000001
-node_attachment 8000001 "Weapon_R" 42000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/Warclub.glb" 43000001
-node_attachment 8000001 "Weapon_R" 43000001 1 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/FlangedMace.glb" 44000001
-node_attachment 8000001 "Weapon_R" 44000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/RoundShield.glb" 45000001
-node_attachment 8000001 "Weapon_L" 45000001 0 0 0 0 0 0 0 1
-model_resource_path "../assets/models/equipment/Longsword.glb" 46000001
-node_attachment 9000001 "Weapon_R" 46000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/Warclub.glb" 47000001
-node_attachment 9000001 "Weapon_R" 47000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/FlangedMace.glb" 48000001
-node_attachment 9000001 "Weapon_R" 48000001 1 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/RoundShield.glb" 49000001
-node_attachment 9000001 "Weapon_L" 49000001 1 0 0 0 0 0 0 1
-model_resource_path "../assets/models/equipment/Longsword.glb" 50000001
-node_attachment 10000001 "Weapon_R" 50000001 1 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/Warclub.glb" 51000001
-node_attachment 10000001 "Weapon_R" 51000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/FlangedMace.glb" 52000001
-node_attachment 10000001 "Weapon_R" 52000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/RoundShield.glb" 53000001
-node_attachment 10000001 "Weapon_L" 53000001 0 0 0 0 0 0 0 1
-model_resource_path "../assets/models/equipment/Longsword.glb" 54000001
-node_attachment 11000001 "Weapon_R" 54000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/Warclub.glb" 55000001
-node_attachment 11000001 "Weapon_R" 55000001 1 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/FlangedMace.glb" 56000001
-node_attachment 11000001 "Weapon_R" 56000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/RoundShield.glb" 57000001
-node_attachment 11000001 "Weapon_L" 57000001 1 0 0 0 0 0 0 1
-model_resource_path "../assets/models/equipment/Longsword.glb" 58000001
-node_attachment 12000001 "Weapon_R" 58000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/Warclub.glb" 59000001
-node_attachment 12000001 "Weapon_R" 59000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/FlangedMace.glb" 60000001
-node_attachment 12000001 "Weapon_R" 60000001 1 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/RoundShield.glb" 61000001
-node_attachment 12000001 "Weapon_L" 61000001 0 0 0 0 0 0 0 1
-model_resource_path "../assets/models/equipment/Longsword.glb" 62000001
-node_attachment 13000001 "Weapon_R" 62000001 1 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/Warclub.glb" 63000001
-node_attachment 13000001 "Weapon_R" 63000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/FlangedMace.glb" 64000001
-node_attachment 13000001 "Weapon_R" 64000001 0 0 0 0 52 0 0 1
-model_resource_path "../assets/models/equipment/RoundShield.glb" 65000001
-node_attachment 13000001 "Weapon_L" 65000001 1 0 0 0 0 0 0 1
